@@ -6,15 +6,19 @@ name: Migration fixtures
 # each format and runs the scripted histories of corpus/histories as real
 # commands. This is the one place that script runs.
 #
-# - Weekly (and by hand), `--check`: every committed store is regenerated and
-#   compared, byte for byte, with the committed one, so a yanked crate or a
-#   vanished revision shows within a week and not when a fixture is needed.
-#   The committed stores don't depend on it. With no store committed there is
-#   nothing to compare.
+# - Weekly (and by hand), `--check`: the CLI of every format CLI_REV records
+#   is installed, and every committed store is regenerated and compared,
+#   byte for byte, with the committed one, so a yanked crate or a vanished
+#   revision shows within a week and not when a fixture is needed. These runs
+#   never use the cache of the installed binary, because a hit would hide
+#   exactly that. The committed stores don't depend on it. With no store
+#   committed there is nothing to compare, and the run says that the
+#   revisions install.
 # - On a pull request that touches the script, the histories or the corpus,
 #   `--self-check`: the histories are generated twice, in two directories, and
 #   the two must be the same bytes. That is reproducibility, shown before and
-#   without a committed store.
+#   without a committed store. The installed binary is cached, by the
+#   revisions CLI_REV records.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -50,8 +54,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The toolchain core pins, the one `cargo install` runs under when the
-      # script installs the CLI.
+      # The toolchain core pins, for core's own tests and tools. The CLI is
+      # installed under the toolchain its own revision names, which the script
+      # installs with rustup when it is missing.
       - name: Read the toolchain core pins
         id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -60,15 +65,18 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
 
-      # The installed `comline` (the script's default cache), one directory per CLI
-      # revision. Keyed on the
-      # revisions CLI_REV records, so an unchanged record costs no build and a
-      # new one rebuilds.
+      # The installed `comline` (the script's default cache), one directory per
+      # CLI revision, on a pull request only: the weekly and manual runs
+      # install fresh, because a cache hit would hide a yanked crate or a
+      # vanished revision, which is what they are for. Keyed on the revisions
+      # CLI_REV records, so an unchanged record costs no build and a new one
+      # rebuilds.
       - name: Cache the installed comline binaries
+        if: github.event_name == 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/comline-fixtures
-          key: comline-fixtures-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('core/tests/migrations/fixtures/CLI_REV') }}
+          key: comline-fixtures-${{ runner.os }}-${{ hashFiles('core/tests/migrations/fixtures/CLI_REV') }}
 
       - name: Regenerate and compare
         env:

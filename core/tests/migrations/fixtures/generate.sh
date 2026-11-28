@@ -17,9 +17,17 @@
 # Nothing in core builds a store except this script, and only its CI job
 # (.github/workflows/migration-fixtures.yml) runs it. It installs `comline`
 # at the revision CLI_REV records for the format, with that revision's
-# lockfile (`cargo install --locked`), and runs each scripted history in
+# lockfile (`cargo install --locked`) and under the toolchain that revision's
+# rust-toolchain.toml names (installed with rustup when it is missing; a
+# revision without the file is an error), and runs each scripted history in
 # corpus/histories/ as real commands. A format's CLI revision is the one
 # whose lockfile pins the core that wrote that format.
+#
+# --check installs the CLI of every format CLI_REV records, even one with no
+# committed store, which it then says has nothing to compare: a revision or a
+# crate that can't be installed any more shows up before a store is
+# committed. CI's weekly run doesn't restore the cache of installs, so a
+# yanked crate or a vanished revision can't hide behind it.
 #
 # Core's only inputs besides the sources are the commit's author and its
 # timestamp: the author is set here (USER) and the timestamp is
@@ -96,13 +104,23 @@ cli_binary() {
   rev="$(rev_of "$format")"
   root="$cache/cli-$rev"
   if [[ ! -x "$root/bin/comline" ]]; then
-    echo "installing comline at $rev" >&2
+    local raw="https://raw.githubusercontent.com/ComlineProject/cli/$rev" channel
     rm -rf "$root.partial"
-    # In core's checkout: its rust-toolchain.toml picks the toolchain.
-    (cd "$here" && cargo install --git "$cli_repo" --rev "$rev" --locked --root "$root.partial" comline >&2)
-    curl --fail --silent --show-error --location \
-      "https://raw.githubusercontent.com/ComlineProject/cli/$rev/Cargo.lock" -o "$root.partial/Cargo.lock"
-    (cd "$here" && rustc --version) > "$root.partial/TOOLCHAIN"
+    mkdir -p "$root.partial"
+    # The CLI's own toolchain, and not core's: its lockfile was made with it.
+    curl --fail --silent --show-error --location "$raw/rust-toolchain.toml" -o "$root.partial/rust-toolchain.toml" \
+      || die "CLI $rev has no rust-toolchain.toml to say which toolchain installs it"
+    channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root.partial/rust-toolchain.toml")"
+    [[ -n "$channel" ]] || die "CLI $rev: rust-toolchain.toml names no channel"
+    curl --fail --silent --show-error --location "$raw/Cargo.lock" -o "$root.partial/Cargo.lock" \
+      || die "CLI $rev has no Cargo.lock: it can't be installed with --locked"
+    if ! RUSTUP_TOOLCHAIN="$channel" rustc --version > /dev/null 2>&1; then
+      echo "installing the toolchain $channel" >&2
+      rustup toolchain install "$channel" --profile minimal >&2
+    fi
+    echo "installing comline at $rev with $channel" >&2
+    RUSTUP_TOOLCHAIN="$channel" cargo install --git "$cli_repo" --rev "$rev" --locked --root "$root.partial" comline >&2
+    RUSTUP_TOOLCHAIN="$channel" rustc --version > "$root.partial/TOOLCHAIN"
     rm -rf "$root"
     mv "$root.partial" "$root"
   fi
@@ -279,12 +297,22 @@ case "$mode" in
 
   check)
     [[ -z "$format" ]] || die "--check checks every committed format"
-    checked=0
+    # A committed format has to be one CLI_REV records.
     for dest in "$stores"/format-*/; do
       [[ -d "$dest" ]] || continue
       dest="${dest%/}"
-      format="${dest##*-}"
+      rev_of "${dest##*-}" > /dev/null
+    done
+    recorded_formats="$(recorded | awk '{ print $1 }' | sort -n)"
+    [[ -n "$recorded_formats" ]] || echo "CLI_REV records no revision: nothing to check"
+    for format in $recorded_formats; do
+      dest="$stores/format-$format"
       rev="$(rev_of "$format")"
+      if [[ ! -d "$dest" ]]; then
+        cli_binary "$format" > /dev/null
+        echo "format $format: CLI $rev installs; no store is committed to compare"
+        continue
+      fi
       grep -qx "cli-rev: $rev" "$dest/PRODUCED_BY" || die "$dest/PRODUCED_BY names another CLI revision than CLI_REV does"
       # The histories this format was generated with: a history added later
       # has no store here.
@@ -304,8 +332,6 @@ case "$mode" in
         same "$dest/$name" "$scratch/f$format/$name" || die "format $format: the store of $name differs from a regeneration"
       done
       echo "format $format: ${#histories_of[@]} stores are what CLI $rev writes"
-      checked=$((checked + 1))
     done
-    [[ $checked -gt 0 ]] || echo "no store is committed: nothing to check"
     ;;
 esac
