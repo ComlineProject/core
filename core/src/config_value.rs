@@ -25,6 +25,29 @@
 
 use std::fmt;
 
+/// The most levels of nested dictionaries a configuration value may have: a
+/// `settings` dictionary in `config.idp`, an `unverified` one, or a dotted
+/// `settings` key in a schema (`a.b.c = 1` is three levels). Both parsers
+/// refuse a deeper one with a diagnostic (`parse::value-too-deep`), and
+/// nothing deeper reaches the store.
+///
+/// The stored value is CBOR, and the decoder reads at most
+/// [`MAX_DECODE_DEPTH`](comline_ir_formats::v3::codec::MAX_DECODE_DEPTH)
+/// (256) arrays and maps nested in one another. A level of a
+/// `SettingsDict` is two of them (the dictionary's map, and the map the
+/// `SettingsValue::Dict` variant is written as), and a level of a
+/// `ConfigValue` is three (the variant's map, the array of entries, and the
+/// entry's pair), the worse of the two. The value at the bottom is a variant
+/// too, one more map. Around a value the format 3 types put at most eight (a
+/// `Property` in a `Function` in a `Protocol`: the protocol's variant and its
+/// struct, the `functions` array, the function's variant and its struct, the
+/// `parameters` array, the property's variant and its struct), so the
+/// deepest a value can be written is `3 * 64 + 1 + 8 = 201`, 55 below the
+/// limit. Without this a `ConfigValue` of 85 levels (`3 * 85 + 1 + 2` in a
+/// config's `unverified`) or a `SettingsDict` of 128 (`2 * 128 + 2`) could be
+/// written to the store and not read back.
+pub const MAX_VALUE_DEPTH: usize = 64;
+
 /// What a configuration key accepts. Declared as data in a registry, so a
 /// compiler pass, a code generator, and the editor all read one answer
 /// instead of three hand-written ones.

@@ -176,6 +176,23 @@ A `config` blob is a list of `ConfigUnit`, in the order the config was frozen:
 | `Encoding` | `name`, `kind` (`format`, `framing` or `handshake`), `profile_hash`, `map: { name: { type, package?, version? } }`, `establishes: [Guarantee]` and `has_vectors` (*defaults*), `grammar?`, `calls?`, `directions?` (*defaults, skipped when absent*) |
 | `Unverified(ConfigValue)` | |
 
+### How deep a value nests
+
+Every blob is CBOR, and a reader of this format reads at most **256 arrays and maps nested in one
+another** (ciborium's recursion limit, `codec::MAX_DECODE_DEPTH`). A blob nested deeper is not a value
+of format 3, since it could be written and never read back: `codec::encode` and core's own encoder
+refuse it with an error, and no store holds one. This clarifies what the format always was. It
+changes no bytes, since every blob that decodes is under it, and so it has no ledger row.
+
+What a build can put there is much less. A configuration value (a `settings` dictionary in a
+`config.idp`, an `unverified` dictionary, and a dotted `settings` key in a schema, which freezes
+into a dictionary a level to a segment) nests at most **64** dictionaries (`MAX_VALUE_DEPTH`), and
+both parsers refuse a deeper one with `parse::value-too-deep`. A level is two arrays and maps for a
+`SettingsDict` and three for a `ConfigValue` (the variant's map, the array of entries, the pair),
+and the value at the bottom is a variant, one more. At most eight more are around a `Property` (in a
+function's `parameters` in a protocol's `functions`), so the deepest a build writes is
+`3 * 64 + 1 + 8 = 201`.
+
 ## The `docs` blob
 
 `FrozenDocs { package?, modules }`: the `//!` header of `config.idp`, and each

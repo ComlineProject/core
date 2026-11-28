@@ -26,14 +26,104 @@ impl fmt::Display for CodecError {
 
 impl std::error::Error for CodecError {}
 
-/// `value` as CBOR.
+/// How many arrays and maps the decoder reads nested in one another:
+/// ciborium's recursion limit, which [`decode`] doesn't change. A value
+/// nested deeper than this can be written and not read back, so [`encode`]
+/// refuses it. This adds a refusal and changes no bytes: every value that
+/// decodes is under it. What a configuration value may nest is far below it
+/// (`MAX_VALUE_DEPTH` in core's `config_value`: 64 levels, at most 201 here).
+pub const MAX_DECODE_DEPTH: usize = 256;
+
+/// `value` as CBOR, or why it can't be read back: nested deeper than
+/// [`MAX_DECODE_DEPTH`].
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, CodecError> {
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes).map_err(|e| CodecError {
         what: "value",
         reason: e.to_string(),
     })?;
+    check_depth(&bytes)?;
     Ok(bytes)
+}
+
+/// The most arrays and maps nested in one another in `cbor`, as the decoder
+/// counts them, found without recursing. Strings, numbers and tags add none.
+/// Bytes that end inside an item are counted as far as they go.
+pub fn depth(cbor: &[u8]) -> usize {
+    // For each array or map being read: the items left in it, `None` while
+    // it has no length.
+    let mut open: Vec<Option<u64>> = Vec::new();
+    let mut deepest = 0;
+    let mut at = 0;
+    // After an item is whole, it is one of its parent's.
+    fn done(open: &mut Vec<Option<u64>>) {
+        while let Some(Some(left)) = open.last_mut() {
+            *left -= 1;
+            if *left > 0 {
+                return;
+            }
+            open.pop();
+        }
+    }
+    while at < cbor.len() {
+        let head = cbor[at];
+        at += 1;
+        if head == 0xff {
+            open.pop();
+            done(&mut open);
+            continue;
+        }
+        let (major, info) = (head >> 5, head & 0x1f);
+        let width = match info {
+            24 => 1,
+            25 => 2,
+            26 => 4,
+            27 => 8,
+            _ => 0,
+        };
+        let Some(bytes) = cbor.get(at..at + width) else { break };
+        at += width;
+        let argument = match info {
+            0..=23 => Some(u64::from(info)),
+            24..=27 => Some(bytes.iter().fold(0, |n, b| n << 8 | u64::from(*b))),
+            _ => None,
+        };
+        match (major, argument) {
+            (4 | 5, argument) => {
+                deepest = deepest.max(open.len() + 1);
+                let items = argument.map(|n| if major == 5 { n.saturating_mul(2) } else { n });
+                match items {
+                    Some(0) => done(&mut open),
+                    items => open.push(items),
+                }
+            }
+            // A string's length is in bytes, which are not heads.
+            (2 | 3, Some(length)) => {
+                at = at.saturating_add(usize::try_from(length).unwrap_or(usize::MAX));
+                done(&mut open);
+            }
+            // A string of chunks ends in a break, like a container.
+            (2 | 3, None) => open.push(None),
+            // A tag is followed by the item it tags: not an item of its own.
+            (6, _) => {}
+            _ => done(&mut open),
+        }
+    }
+    deepest
+}
+
+/// `Ok` unless `cbor` is nested deeper than the decoder reads.
+pub fn check_depth(cbor: &[u8]) -> Result<(), CodecError> {
+    match depth(cbor) {
+        depth if depth > MAX_DECODE_DEPTH => Err(CodecError {
+            what: "value",
+            reason: format!(
+                "it is nested {depth} arrays and maps deep, and a decoder reads {MAX_DECODE_DEPTH} \
+                 at most, so it could be written and never read back"
+            ),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// A `T` from CBOR, naming `what` it was meant to be when it isn't one.
@@ -78,6 +168,43 @@ pub fn decode_produced_by(bytes: &[u8]) -> Result<ProducedBy, CodecError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `depth` nested one-element arrays, around a number.
+    fn nested(depth: usize) -> Vec<u8> {
+        let mut bytes = vec![0x81; depth];
+        bytes.push(0x01);
+        bytes
+    }
+
+    #[test]
+    fn depth_counts_arrays_and_maps_and_nothing_else() {
+        assert_eq!(depth(&[]), 0);
+        assert_eq!(depth(&[0x01]), 0);
+        assert_eq!(depth(b"\x63abc"), 0, "a string's bytes are not heads");
+        assert_eq!(depth(&[0x80]), 1, "an empty array is a level");
+        assert_eq!(depth(&nested(5)), 5);
+        // {"a": [1, {"b": 2}]}: a map, an array and a map in it.
+        assert_eq!(depth(&[0xa1, 0x61, b'a', 0x82, 0x01, 0xa1, 0x61, b'b', 0x02]), 3);
+        // The same, with no lengths: breaks close the containers.
+        assert_eq!(depth(&[0xbf, 0x61, b'a', 0x9f, 0x01, 0xbf, 0x61, b'b', 0x02, 0xff, 0xff, 0xff]), 3);
+        // Two arrays side by side are one level, not two.
+        assert_eq!(depth(&[0x82, 0x81, 0x01, 0x81, 0x01]), 2);
+        // A tag adds none.
+        assert_eq!(depth(&[0xc1, 0x81, 0x01]), 1);
+        // A truncated item counts as far as it goes.
+        assert_eq!(depth(&[0x81, 0x81, 0x81]), 3);
+    }
+
+    #[test]
+    fn the_decoders_limit_is_the_one_encode_enforces() {
+        // The decoder reads 256 nested arrays and refuses 257: `encode`
+        // refuses exactly what it would.
+        let read = |bytes: &[u8]| ciborium::de::from_reader::<ciborium::value::Value, _>(bytes);
+        assert!(read(&nested(MAX_DECODE_DEPTH)).is_ok());
+        assert!(read(&nested(MAX_DECODE_DEPTH + 1)).is_err());
+        assert!(check_depth(&nested(MAX_DECODE_DEPTH)).is_ok());
+        assert!(check_depth(&nested(MAX_DECODE_DEPTH + 1)).is_err());
+    }
 
     fn record() -> UnknownRecord {
         UnknownRecord {

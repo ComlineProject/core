@@ -8,11 +8,15 @@
 //! language server, the playground (core#184). [`parse_schema`] measures the
 //! tree's depth first, without recursing, and refuses a tree deeper than
 //! [`MAX_SYNTAX_DEPTH`] with a diagnostic. It also refuses an integer
-//! literal too large to store (core#165), which the grammar saturates.
+//! literal too large to store (core#165), which the grammar saturates, and a
+//! `settings` key with more segments than a configuration value may nest
+//! (`a.b.c = 1` is a dictionary three deep once it is frozen), which no
+//! depth of syntax shows: the segments are siblings.
 
 use rust_sitter::tree_sitter::{Node, Parser};
 
 use super::grammar::{self, Document};
+use crate::config_value::MAX_VALUE_DEPTH;
 use crate::diagnostics::{self, Diagnostic};
 
 /// The deepest a schema's syntax tree may be. An array (`[]`) adds three
@@ -55,13 +59,69 @@ pub fn parse_schema(source: &str) -> Result<Document, Vec<Diagnostic>> {
         return Err(vec![diagnostics::from_schema_parse_failure(source, &errors)]);
     }
 
+    if let Some(node) = value_deeper_than(root, MAX_VALUE_DEPTH) {
+        return Err(vec![diagnostics::value_too_deep(
+            "settings key",
+            (node.start_byte(), node.end_byte()),
+            MAX_VALUE_DEPTH,
+        )]);
+    }
+
     // What `grammar::parse` does once the tree is known to be safe.
     Ok(<Document as rust_sitter::Extract<_>>::extract(Some(root), source.as_bytes(), 0, None))
 }
 
+/// The first segment past `limit` of a `settings` key, found without
+/// recursing. A key `a.b.c` is one `SettingsKey` with two
+/// `SettingsKeyPathSegment`s after its first segment.
+fn value_deeper_than(root: Node<'_>, limit: usize) -> Option<Node<'_>> {
+    let mut segments = 0usize;
+    find(root, |node, entering| {
+        if !entering {
+            return false;
+        }
+        match node.kind() {
+            "SettingsKey" => segments = 1,
+            "SettingsKeyPathSegment" => {
+                segments += 1;
+                return segments > limit;
+            }
+            _ => {}
+        }
+        false
+    })
+}
+
+/// The first node `found` says yes to, in document order, found without
+/// recursing. `found(node, true)` is called as each node is entered, and
+/// `found(node, false)` as it is left, after its children (a node with none is
+/// not reported as left).
+pub(crate) fn find<'tree>(
+    root: Node<'tree>,
+    mut found: impl FnMut(Node<'tree>, bool) -> bool,
+) -> Option<Node<'tree>> {
+    let mut cursor = root.walk();
+    let mut entering = true;
+    loop {
+        if found(cursor.node(), entering) {
+            return Some(cursor.node());
+        }
+        if entering && cursor.goto_first_child() {
+            continue;
+        }
+        if cursor.goto_next_sibling() {
+            entering = true;
+        } else if cursor.goto_parent() {
+            entering = false;
+        } else {
+            return None;
+        }
+    }
+}
+
 /// The first node deeper than `limit` levels below `root`, found without
 /// recursing.
-fn deeper_than(root: Node<'_>, limit: usize) -> Option<Node<'_>> {
+pub(crate) fn deeper_than(root: Node<'_>, limit: usize) -> Option<Node<'_>> {
     let mut cursor = root.walk();
     let mut depth = 0usize;
     loop {
@@ -124,6 +184,26 @@ mod tests {
             .unwrap()
             .join()
             .expect("no stack overflow on 1 MiB");
+    }
+
+    fn settings_key(segments: usize) -> String {
+        format!("settings {{\n    {} = 1\n}}\n", vec!["a"; segments].join("."))
+    }
+
+    #[test]
+    fn a_settings_key_is_a_value_no_deeper_than_the_limit() {
+        assert!(parse_schema(&settings_key(MAX_VALUE_DEPTH)).is_ok());
+        for segments in [MAX_VALUE_DEPTH + 1, 300, 10_000] {
+            let errors = parse_schema(&settings_key(segments)).map(|_| ()).expect_err("too deep");
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].code.id, "parse::value-too-deep");
+            assert!(errors[0].span.is_some());
+        }
+        // The segments of one key count, and the keys of a block don't add up.
+        let many: String = (0..500).map(|i| format!("    k{i}.a.b = 1\n")).collect();
+        assert!(parse_schema(&format!("settings {{\n{many}}}\n")).is_ok());
+        let named = format!("settings Strict {{\n    {} = 1\n}}\n", vec!["a"; 65].join("."));
+        assert_eq!(parse_schema(&named).map(|_| ()).unwrap_err()[0].code.id, "parse::value-too-deep");
     }
 
     #[test]

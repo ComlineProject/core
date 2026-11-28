@@ -217,6 +217,7 @@ const UNCLOSED_BRACKET: DiagnosticCode = DiagnosticCode::error("parse::unclosed-
 const MISSING_RETURN_TYPE: DiagnosticCode = DiagnosticCode::error("parse::missing-return-type");
 const INTEGER_OUT_OF_RANGE: DiagnosticCode = DiagnosticCode::error("parse::integer-out-of-range");
 const NESTING_TOO_DEEP: DiagnosticCode = DiagnosticCode::error("parse::nesting-too-deep");
+const VALUE_TOO_DEEP: DiagnosticCode = DiagnosticCode::error("parse::value-too-deep");
 
 /// Collapse a grammar's raw `Vec<ParseError>` (both the `.ids` schema
 /// grammar and the `.idp` package-config grammar share this exact
@@ -418,6 +419,29 @@ pub fn nesting_too_deep(span: (usize, usize), limit: usize) -> Diagnostic {
             "name an inner part with a `type` alias: a type can nest about 80 arrays or 60 \
              unions deep",
         )
+}
+
+/// A `config.idp` nested past `limit` levels of syntax, at the first node
+/// beyond it (see `package::config::idl::parse::MAX_SYNTAX_DEPTH`).
+pub fn config_nesting_too_deep(span: (usize, usize), limit: usize) -> Diagnostic {
+    Diagnostic::new(NESTING_TOO_DEEP, "this package configuration is nested too deeply")
+        .with_context(format!("past {limit} levels of syntax here"))
+        .with_span(span)
+        .with_help("a value in config.idp nests dictionaries and lists far less than this")
+}
+
+/// A configuration value nested past `limit` levels of dictionaries, at the
+/// first one beyond it (see `config_value::MAX_VALUE_DEPTH`). `what` says
+/// where it is: the dictionary of a `config.idp`, or the dotted key of a
+/// schema's `settings`.
+pub fn value_too_deep(what: &str, span: (usize, usize), limit: usize) -> Diagnostic {
+    Diagnostic::new(VALUE_TOO_DEEP, format!("this {what} is nested too deeply"))
+        .with_context(format!("past {limit} levels here"))
+        .with_span(span)
+        .with_help(format!(
+            "a configuration value can nest {limit} dictionaries (or dotted key segments) deep, \
+             which stays well within what the store can read back"
+        ))
 }
 
 /// The one diagnostic for a `.ids` schema that failed to parse: an

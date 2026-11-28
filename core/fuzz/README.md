@@ -25,7 +25,7 @@ takes `&str`), and check two things:
 |---|---|
 | `ids_parse` | `schema::idl::parse::parse_schema`: the parser, the depth and integer-range checks, and the typed document. |
 | `ids_compile` | `parse_schema`, then `IncrementalInterpreter::check_and_from_declarations` on what parses: aliases, bounds and settings checked, the frozen units built. |
-| `idp_parse` | `package::config::idl::grammar::parse`, with the diagnostic `ProjectInterpreter::from_config_source` reports on a refusal, then `interpret_context` on what parses. |
+| `idp_parse` | `package::config::idl::parse::parse_config` (what `ProjectInterpreter::from_config_source` calls: the syntax and value depth checks, then the parser), then `interpret_context` on what parses. |
 | `unverified_oracle` | A graph of packages drawn from the bytes, built with `compile_package` and checked against an oracle (below). |
 
 ### `unverified_oracle`
