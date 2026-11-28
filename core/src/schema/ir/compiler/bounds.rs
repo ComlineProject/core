@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 
 mod coverage;
-pub use coverage::{acknowledged_declarations, Foreign};
+pub use coverage::{acknowledged_declarations, ChainsOutcome, Foreign};
 pub use super::strict::Strict;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
@@ -25,6 +25,7 @@ use crate::schema::idl::grammar::{Declaration, SizeValue, Type};
 use crate::schema::ir::compiler::import_resolver::size_constant;
 use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+pub use crate::schema::ir::unverified::chain::Tails;
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings, settings_annotation_of,
 };
@@ -494,6 +495,9 @@ pub struct Bounded {
     /// Where strict isn't in force, the same finding as advice
     /// (`unverified::narrower-placement`): it never fails a build.
     pub hints: Vec<Diagnostic>,
+    /// The chains to each cause of `bounded_size`, where they were asked for
+    /// ([`check_bounded_chained`]); empty otherwise. Never frozen.
+    pub chains: ChainsOutcome,
 }
 
 /// [`check_bounded`], with what another schema's types hold said as
@@ -517,10 +521,32 @@ pub fn check_bounded_in(units: &mut [FrozenUnit], foreign: &dyn Fn(&str) -> Fore
 /// its cause, and one that doesn't is `unverified::strict-scope`. Where it
 /// isn't, the same marker only draws the hint `unverified::narrower-placement`.
 pub fn check_bounded_with(units: &mut [FrozenUnit], foreign: &dyn Fn(&str) -> Foreign, strict: &Strict) -> Bounded {
+    let outcome = coverage::analyze(units, foreign, strict);
+    freeze_bounded(units, outcome, ChainsOutcome::default())
+}
+
+/// [`check_bounded_with`], and the chain to each cause of `bounded_size`
+/// ([`Bounded::chains`], core#314): of each protocol that gives it up, and of
+/// each declaration that holds a value without a maximum, for a schema that
+/// uses it. `tails` says what the chain behind a name another schema declares
+/// continues with ([`Tails`]); a name it can't say anything of is a part of the
+/// chain the build can't see, which counts as given up.
+///
+/// The judgement is [`check_bounded_with`]'s, whatever the chains are:
+/// they're found beside it, kept in memory and never frozen.
+pub fn check_bounded_chained(
+    units: &mut [FrozenUnit],
+    foreign: &dyn Fn(&str) -> Foreign,
+    tails: &dyn Fn(&str) -> Tails,
+    strict: &Strict,
+) -> Bounded {
+    let (outcome, chains) = coverage::analyze_with_chains(units, foreign, tails, strict);
+    freeze_bounded(units, outcome, chains)
+}
+
+fn freeze_bounded(units: &mut [FrozenUnit], outcome: coverage::Outcome, chains: ChainsOutcome) -> Bounded {
     use crate::schema::ir::frozen::unit::Guarantee;
     use crate::schema::ir::unverified;
-
-    let outcome = coverage::analyze(units, foreign, strict);
 
     // Each protocol giving up bounded size says so, beside the rest.
     for unit in units.iter_mut() {
@@ -536,7 +562,7 @@ pub fn check_bounded_with(units: &mut [FrozenUnit], foreign: &dyn Fn(&str) -> Fo
         }
         unverified::acknowledge(parameters, given.acknowledgements.iter().cloned());
     }
-    Bounded { errors: outcome.errors, warnings: outcome.warnings, strict: outcome.strict, hints: outcome.hints }
+    Bounded { errors: outcome.errors, warnings: outcome.warnings, strict: outcome.strict, hints: outcome.hints, chains }
 }
 
 /// The first string or dynamic array in `ty` without a maximum, as it's

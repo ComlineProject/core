@@ -1,0 +1,314 @@
+//! Guarantee chains: for each guarantee a protocol gives up, the path from the
+//! protocol to each of its causes, package by package (core#314, part of
+//! core#222).
+//!
+//! A chain is computed by each build, from what the build sees, and is
+//! **never stored**: nothing here is reachable from a frozen unit, and none of
+//! it implements `Serialize`. Format 3 records the set a protocol gives up,
+//! not the path to its causes; freezing chains is core#319.
+//!
+//! ```text
+//! c::api::Order.blob → b::api::Upload.data → a::api::Blob      (`u8[]` has no maximum)
+//!   `c` acknowledged on field `blob` of `Order`
+//!   `b` acknowledged on field `data` of `Upload`
+//!   `a` (the origin) acknowledged on type `Blob`, with its reason
+//! ```
+//!
+//! - **Hops** are the declarations the path passes through, outward from the
+//!   consumer. A hop names the package, the schema's namespace within it, the
+//!   type, and the member (a field) the path leaves it through. The function
+//!   and argument a protocol reaches the first type from are the chain's
+//!   **entries**: metadata, not part of its identity (two arguments reaching
+//!   the same type by the same hops are one chain with two entries).
+//! - **The cause** is where the path ends: a value without a maximum, a
+//!   struct with no depth limit, an encoding that ships no vectors, a package
+//!   or protocol setting, or something the build couldn't see
+//!   ([`ChainCause::Unseen`]), which counts as given up.
+//! - **A link** says, for one package on the chain, which markers in that
+//!   package acknowledge it. Each package whose types or protocols reach the
+//!   cause acknowledges it once; the origin's marker satisfies only the
+//!   origin. An empty `acknowledged_by` is a package that hasn't, which a
+//!   build refuses.
+//!
+//! A chain is **per path**: a diamond is two chains. At most [`MAX_CHAINS`]
+//! are kept for a protocol or declaration, and [`Chains::truncated`] says
+//! when there were more.
+
+use std::fmt;
+
+use crate::encodings::EncodingKind;
+use crate::schema::ir::frozen::unit::Guarantee;
+use crate::schema::ir::unverified::Acknowledgement;
+
+/// The most chains kept for one protocol (or one declaration's tails). A
+/// pinned entry (core#317) lists every chain, and refuses beyond this.
+pub const MAX_CHAINS: usize = 256;
+
+/// A package on a chain: the name its dependant calls it (the package being
+/// built is the one with an empty name until [`Chain::named_own`] names it),
+/// and its `id` where the build knows it.
+///
+/// Two packages that a chain names alike are told apart by [`PackageRef::id`]
+/// ([`PackageRef::label`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PackageRef {
+    pub name: String,
+    pub id: Option<String>,
+}
+
+impl PackageRef {
+    /// The package being compiled, before it is given its name.
+    pub fn own() -> Self {
+        PackageRef {
+            name: String::new(),
+            id: None,
+        }
+    }
+
+    pub fn named(name: impl Into<String>, id: Option<String>) -> Self {
+        PackageRef {
+            name: name.into(),
+            id,
+        }
+    }
+
+    /// Whether this is the package being compiled, not yet named.
+    pub fn is_own(&self) -> bool {
+        self.name.is_empty()
+    }
+
+    /// The name, with the first eight characters of the `id` after it where
+    /// `ambiguous` (another package on the chain has the same name).
+    pub fn label(&self, ambiguous: bool) -> String {
+        match (&self.id, ambiguous) {
+            (Some(id), true) => format!("{}#{}", self.name, &id[..id.len().min(8)]),
+            _ => self.name.clone(),
+        }
+    }
+}
+
+/// One declaration a chain passes through.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hop {
+    pub package: PackageRef,
+    /// The schema's namespace within its package (`api`, `billing::api`).
+    pub namespace: String,
+    /// The struct, error or type alias.
+    pub ty: String,
+    /// The field the path leaves it through, where it does.
+    pub member: Option<String>,
+}
+
+impl fmt::Display for Hop {
+    /// `c::api::Order.blob`: `::` between the package, the namespace and the
+    /// type, `.` before a member, as core prints a declaration elsewhere.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.package.name.is_empty() {
+            write!(f, "{}::", self.package.name)?;
+        }
+        if !self.namespace.is_empty() {
+            write!(f, "{}::", self.namespace)?;
+        }
+        write!(f, "{}", self.ty)?;
+        if let Some(member) = &self.member {
+            write!(f, ".{member}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Where a chain ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainCause {
+    /// A string or list without a maximum (`ty` as written: `u8[]`, `string`).
+    Unbounded { ty: String },
+    /// A struct that can contain itself, with no depth limit.
+    NoDepthLimit { ty: String },
+    /// A format or framing that ships no conformance vectors, with the
+    /// package that declared it (`None` for the package being built). An
+    /// encoding declaration carries no reason of its own.
+    Encoding {
+        kind: EncodingKind,
+        name: String,
+        declared_in: Option<PackageRef>,
+    },
+    /// A package setting a protocol takes (`handshake = "none"` in
+    /// `config.idp`): the key and the value as it is in effect.
+    PackageSetting { key: String, value: String },
+    /// A setting the protocol writes itself (`@handshake = "none"`).
+    ProtocolSetting { annotation: String, value: String },
+    /// Something the build couldn't see: the rest of the chain, or the
+    /// declaration a judgement needs, isn't known, which counts as given up
+    /// (fail closed).
+    Unseen {
+        package: Option<PackageRef>,
+        why: String,
+    },
+}
+
+/// What one package on a chain says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageLink {
+    pub package: PackageRef,
+    /// The markers in this package that acknowledge the chain: on a hop, or
+    /// on a protocol of the package that reaches it. Empty when none does.
+    pub acknowledged_by: Vec<Acknowledgement>,
+    /// Whether the cause itself is in this package: the last link of a chain
+    /// that ends at a value, and the package whose reason travels with it.
+    pub origin: bool,
+}
+
+/// One path from a protocol to a cause of one guarantee it gives up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain {
+    pub guarantee: Guarantee,
+    /// Where the protocol reaches the first hop: `Orders.send(o)`,
+    /// `Orders.send return`. Metadata, not identity: see [`Chain::same_path`].
+    pub entries: Vec<String>,
+    pub hops: Vec<Hop>,
+    pub cause: ChainCause,
+    /// One per package on the chain, consumer first.
+    pub links: Vec<PackageLink>,
+}
+
+impl Chain {
+    /// Whether `other` is the same path to the same cause: hops and cause,
+    /// whatever entries reach it.
+    pub fn same_path(&self, other: &Chain) -> bool {
+        self.guarantee == other.guarantee && self.hops == other.hops && self.cause == other.cause
+    }
+
+    /// Whether every package on the chain acknowledges it.
+    pub fn acknowledged(&self) -> bool {
+        self.links
+            .iter()
+            .all(|link| !link.acknowledged_by.is_empty())
+    }
+
+    /// The links that don't.
+    pub fn unacknowledged(&self) -> impl Iterator<Item = &PackageLink> {
+        self.links
+            .iter()
+            .filter(|link| link.acknowledged_by.is_empty())
+    }
+
+    /// The origin's reason, which travels with the chain: the reason of the
+    /// first marker of the origin link.
+    pub fn origin_reason(&self) -> Option<&str> {
+        let origin = self.links.iter().find(|link| link.origin)?;
+        origin
+            .acknowledged_by
+            .first()
+            .map(|ack| ack.reason.as_str())
+    }
+
+    /// Give the package being compiled `name` (and `id`), wherever the chain
+    /// says "this package". What a build does once it knows its own name.
+    pub fn named_own(&mut self, name: &str, id: Option<&str>) {
+        let own = PackageRef::named(name, id.map(str::to_string));
+        let name_it = |package: &mut PackageRef| {
+            if package.is_own() {
+                *package = own.clone();
+            }
+        };
+        for hop in &mut self.hops {
+            name_it(&mut hop.package);
+        }
+        for link in &mut self.links {
+            name_it(&mut link.package);
+        }
+        match &mut self.cause {
+            ChainCause::Encoding {
+                declared_in: Some(package),
+                ..
+            } => name_it(package),
+            ChainCause::Unseen {
+                package: Some(package),
+                ..
+            } => name_it(package),
+            _ => {}
+        }
+    }
+
+    /// This chain as a dependency's own build saw it, taken into a package
+    /// that names that dependency `package`: what was "this package" there is
+    /// `package` here.
+    pub fn rebased(mut self, package: &PackageRef) -> Chain {
+        self.named_own(&package.name, package.id.as_deref());
+        self
+    }
+
+    /// The hops as text, `a → b → c`.
+    pub fn path(&self) -> String {
+        self.hops
+            .iter()
+            .map(Hop::to_string)
+            .collect::<Vec<_>>()
+            .join(" → ")
+    }
+}
+
+/// What a protocol's chains came to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Chains {
+    pub chains: Vec<Chain>,
+    /// There were more than [`MAX_CHAINS`]; these are the first ones found.
+    pub truncated: bool,
+}
+
+impl Chains {
+    /// The chains of one guarantee.
+    pub fn of(&self, guarantee: Guarantee) -> impl Iterator<Item = &Chain> {
+        self.chains
+            .iter()
+            .filter(move |chain| chain.guarantee == guarantee)
+    }
+
+    /// Add `chain`, merging its entries into an existing chain of the same
+    /// path (and its acknowledgements, where one package acknowledges it in
+    /// more than one place). `false` once [`MAX_CHAINS`] are held and `chain`
+    /// is a new path.
+    pub fn add(&mut self, chain: Chain) -> bool {
+        if let Some(held) = self.chains.iter_mut().find(|held| held.same_path(&chain)) {
+            for entry in chain.entries {
+                if !held.entries.contains(&entry) {
+                    held.entries.push(entry);
+                }
+            }
+            for link in chain.links {
+                match held.links.iter_mut().find(|l| l.package == link.package) {
+                    Some(own) => {
+                        for ack in link.acknowledged_by {
+                            if !own.acknowledged_by.contains(&ack) {
+                                own.acknowledged_by.push(ack);
+                            }
+                        }
+                    }
+                    None => held.links.push(link),
+                }
+            }
+            return true;
+        }
+        if self.chains.len() >= MAX_CHAINS {
+            self.truncated = true;
+            return false;
+        }
+        self.chains.push(chain);
+        true
+    }
+}
+
+/// What a build knows of the chains behind a declaration another schema
+/// declares, which a chain through that declaration continues with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tails {
+    /// Each path from the declaration to a cause, as the schema's own
+    /// package saw it ([`Chain::rebased`] onto the package that uses it).
+    Seen(Chains),
+    /// Not known: the declaration's package wasn't compiled by this build, or
+    /// didn't say. Fail closed.
+    Unseen {
+        package: Option<PackageRef>,
+        why: String,
+    },
+}
