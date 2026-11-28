@@ -42,19 +42,11 @@ pub fn create_version_commit(
     create_commit(tree_hash, Some(parent_hash), version, message)
 }
 
-/// Get the current user as commit author
+/// The commit author: `USER`, then `USERNAME`, then "unknown".
 fn get_author() -> String {
-    // Use whoami crate if available, otherwise default
-    #[cfg(feature = "whoami")]
-    {
-        whoami::username()
-    }
-    #[cfg(not(feature = "whoami"))]
-    {
-        std::env::var("USER")
-            .or_else(|_| std::env::var("USERNAME"))
-            .unwrap_or_else(|_| "unknown".to_string())
-    }
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "unknown".to_string())
 }
 
 /// The Unix timestamp a new commit gets.
