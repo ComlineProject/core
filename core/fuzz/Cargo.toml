@@ -26,6 +26,7 @@ comline-core-oracle = { path = "../oracle", features = ["arbitrary"] }
 # (core#268); no dependency on core.
 comline-ir-formats = { path = "../formats", features = ["arbitrary"] }
 serde = "1"
+ciborium = "0.2"
 tempfile = "3.8"
 
 [[bin]]

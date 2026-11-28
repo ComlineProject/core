@@ -19,6 +19,8 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::Path;
 
+use ciborium::value::Value;
+use comline_core::config_value::MAX_VALUE_DEPTH;
 use comline_core::package::build::cas::migrate::{
     Consent, Container, Engine, Format, MemObjects, MigrateOptions, Migrated, Sink, V3,
 };
@@ -105,7 +107,9 @@ impl Role {
     }
 
     /// A value of the frozen type this role holds, drawn from `u` and
-    /// encoded. The value has to encode and decode back to itself.
+    /// encoded. The value has to encode and decode back to itself. A
+    /// configuration value nested past `MAX_VALUE_DEPTH` dictionaries is not
+    /// drawn (the input is refused): it is not part of the format.
     pub fn draw(self, u: &mut Unstructured) -> arbitrary::Result<Vec<u8>> {
         match self {
             Role::Unit => drawn::<SchemaUnit>(u),
@@ -125,12 +129,40 @@ where
     T: for<'a> Arbitrary<'a> + Serialize + DeserializeOwned + PartialEq + Debug,
 {
     let value = T::arbitrary(u)?;
+    if dictionaries(&value) > MAX_VALUE_DEPTH {
+        return Err(arbitrary::Error::IncorrectFormat);
+    }
     let content =
         codec::encode(&value).unwrap_or_else(|e| panic!("a value of a frozen type doesn't encode: {e}\n{value:?}"));
     let back: T = codec::decode("value", &content)
         .unwrap_or_else(|e| panic!("what a value of a frozen type encodes to doesn't decode: {e}\n{value:?}"));
     assert_eq!(back, value, "a value of a frozen type changed in its encoding");
     Ok(content)
+}
+
+/// The most `Dict` variants (of `ConfigValue` and of `SettingsValue`) on one
+/// path through `value`, found without recursing on the serialized form.
+/// Past `MAX_VALUE_DEPTH` of them a value is refused by both parsers and by
+/// the encoders (core#312), so it is not a value of the format.
+fn dictionaries<T: Serialize>(value: &T) -> usize {
+    let value = Value::serialized(value).expect("a frozen value serializes");
+    let mut deepest = 0;
+    let mut pending = vec![(&value, 0usize)];
+    while let Some((value, depth)) = pending.pop() {
+        match value {
+            Value::Map(entries) => {
+                // A variant with a value is a map of one entry, by name.
+                let named = matches!(entries.as_slice(), [(Value::Text(name), _)] if name == "Dict");
+                let depth = depth + usize::from(named);
+                deepest = deepest.max(depth);
+                pending.extend(entries.iter().map(|(_, inside)| (inside, depth)));
+            }
+            Value::Array(items) => pending.extend(items.iter().map(|inside| (inside, depth))),
+            Value::Tag(_, inside) => pending.push((inside, depth)),
+            _ => {}
+        }
+    }
+    deepest
 }
 
 /// A version's root tree holding `content` as `role`'s blob, in `objects`.
@@ -288,6 +320,22 @@ mod tests {
             count += 1;
         }
         assert!(count > 0, "no seeds");
+    }
+
+    #[test]
+    fn a_value_past_the_limit_is_not_drawn_and_one_at_it_is() {
+        use comline_ir_formats::v3::types::ConfigValue;
+        let nested = |levels| {
+            (0..levels).fold(ConfigValue::Integer(1), |inner, _| {
+                ConfigValue::Dict(vec![("a".into(), inner)])
+            })
+        };
+        assert_eq!(dictionaries(&nested(0)), 0);
+        assert_eq!(dictionaries(&nested(MAX_VALUE_DEPTH)), MAX_VALUE_DEPTH);
+        assert_eq!(dictionaries(&nested(MAX_VALUE_DEPTH + 1)), MAX_VALUE_DEPTH + 1);
+        // Siblings are not depth.
+        let wide = ConfigValue::Dict((0..100).map(|i| (format!("k{i}"), nested(3))).collect());
+        assert_eq!(dictionaries(&wide), 4);
     }
 
     #[test]

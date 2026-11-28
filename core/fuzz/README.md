@@ -63,7 +63,9 @@ frozen unit, the config, `docs`, `facts`, `unknown`, `produced_by`, a dependency
 - **A value of the frozen types**, drawn from the rest of the input with `Arbitrary` (the
   `arbitrary` feature of `comline-ir-formats`, which no release build carries). It has to encode and
   decode back to itself, and then goes the same way: totality over the whole format and not over
-  what a build happens to write.
+  what a build happens to write. A configuration value is drawn only up to `MAX_VALUE_DEPTH`
+  dictionaries (64, core#312): past it a value is refused by both parsers and by the encoders, so it
+  is not part of the format. The bytes form has no such bound.
 
 Only the real formats are reachable from here, format 3 now; a format that becomes the target needs
 its codec in `src/store.rs`, and the target fails until it has it. The formats that exist in the

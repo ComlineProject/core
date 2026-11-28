@@ -11,7 +11,12 @@
 //!   yet (format 3 is the first), the result must be the same bytes.
 //! - **A value of the frozen types**, drawn with `Arbitrary` from the rest
 //!   of the input: what no real build produces, so totality is tested over
-//!   the whole format and not over the versions a build happens to make.
+//!   the whole format and not over the versions a build happens to make. A
+//!   configuration value is drawn only up to `MAX_VALUE_DEPTH` dictionaries
+//!   (core#312): past it a value is refused by both parsers and by the
+//!   encoders, so it is not part of the format, and the input is dropped.
+//!   The bytes form has no such bound: it must refuse what doesn't decode,
+//!   whatever it is.
 //!
 //! Only the real formats are reachable (format 3 now). The formats that
 //! exist in the test tree only (core#268, step 1.4) are not, and are
