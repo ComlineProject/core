@@ -1,0 +1,153 @@
+name: Migration differential
+
+# The differential test of the IR migrations (core#268, proof.md,
+# "Differential property tests", core/tests/migrations/differential): random
+# histories of package graphs are built by the `comline` binary at the revision
+# CLI_REV records for each format, run as a process, and by the current core in
+# the test; the old store goes through the engine's chain and the two are
+# compared. Format 3 is current and has no step into it, so today the chain is
+# empty and the test says that what the recorded CLI writes is what this core
+# writes.
+#
+# - On a pull request that touches core, 256 histories, the test's default (a
+#   history takes about a quarter of a second). The binary is installed
+#   by core/tests/migrations/fixtures/generate.sh --install-only, which the
+#   fixtures' own job runs too, and cached by the revisions CLI_REV records,
+#   as it is there.
+# - Nightly (a little before the fuzz runs) and by hand, 4096; an issue is
+#   opened when it fails, as the fuzz runs do. PROPTEST_CASES is what the test
+#   reads.
+#
+# This is a workflow of its own, and not a job of migration-fixtures.yml,
+# because it runs on other changes (any in core, where that one runs on the
+# script, the histories and the corpus) and on another schedule (daily, where
+# that one is weekly), and a workflow's triggers are shared by its jobs.
+#
+# A failure is a history the recorded CLI and the current core disagree about,
+# shrunk. The test writes it as a new entry of corpus/histories under
+# COMLINE_DIFFERENTIAL_OUT, never into the checkout; the job uploads that
+# directory, for a human to commit.
+on:
+  pull_request:
+    paths:
+      - "core/**"
+      - "core_stdlib/**"
+      - "Cargo.toml"
+      - ".github/workflows/migration-differential.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run; the nightly and
+# manual runs of a branch queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  differential:
+    name: differential
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 180 }}
+    env:
+      PROPTEST_CASES: ${{ github.event_name == 'pull_request' && 256 || 4096 }}
+      COMLINE_DIFFERENTIAL_OUT: ${{ github.workspace }}/differential-out
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain core pins, for core's own tests. The CLI is installed
+      # under the toolchain its own revision names, which the script installs
+      # with rustup when it is missing.
+      - name: Read the toolchain core pins
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The installed `comline` (the script's default cache), one directory
+      # per CLI revision, keyed on the revisions CLI_REV records, as in
+      # migration-fixtures.yml, whose key this is: an unchanged record costs no
+      # build, here or there, and a new one rebuilds. The nightly run may use a
+      # hit: the weekly fixtures check is the one that notices a yanked crate.
+      - name: Cache the installed comline binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/comline-fixtures
+          key: comline-fixtures-${{ runner.os }}-${{ hashFiles('core/tests/migrations/fixtures/CLI_REV') }}
+
+      # Every format CLI_REV records: the store each one's CLI writes is
+      # migrated to what this core writes.
+      - name: Install the recorded CLIs
+        run: |
+          mapfile -t formats < <(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n)
+          for format in "${formats[@]}"; do
+            echo "format $format: $(bash core/tests/migrations/fixtures/generate.sh --install-only --format "$format")"
+          done
+
+      - name: Differential test
+        run: |
+          mapfile -t formats < <(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n)
+          for format in "${formats[@]}"; do
+            echo "::group::format $format"
+            COMLINE_DIFFERENTIAL_BIN="$(bash core/tests/migrations/fixtures/generate.sh --install-only --format "$format")" \
+              cargo test -p comline-core --features deps --test mod -- migrations::differential
+            echo "::endgroup::"
+          done
+
+      - name: Upload the history that disagrees
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-history
+          path: differential-out
+          if-no-files-found: ignore
+
+  # The nightly run's failure is an issue, and not a red mark on a pull
+  # request nobody opened; one at a time, as for the fuzz targets.
+  issue:
+    name: issue
+    needs: differential
+    if: ${{ always() && github.event_name == 'schedule' && needs.differential.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Nightly differential test failed"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json title --jq "map(select(.title == env.TITLE)) | length")
+          if [ "$open" != "0" ]; then
+            echo "An issue titled '$TITLE' is already open."
+            exit 0
+          fi
+          {
+            echo "The nightly differential test failed: $RUN"
+            echo
+            echo "The recorded CLI and the current core disagree about a history. The job's"
+            echo "\`differential-history\` artifact holds it as a new corpus history, shrunk;"
+            echo "the log says what each side said."
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"

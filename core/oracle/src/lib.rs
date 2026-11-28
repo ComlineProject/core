@@ -12,6 +12,8 @@
 //! - [`spec`]: the raw description a generator draws, and how it resolves.
 //! - [`oracle`]: the prediction. Reads only the model.
 //! - [`check`]: the comparison, and a whole run of a spec.
+//! - [`history`]: a graph and the edits made to it over time, which the
+//!   differential test of the IR migrations (core#268) builds with two cores.
 //! - `gen` (feature `proptest`) and `arb` (feature `arbitrary`): the same
 //!   [`Spec`](spec::Spec), drawn by proptest's strategies and by the fuzzer.
 //!
@@ -21,6 +23,7 @@
 //! crate that depends on core).
 
 pub mod check;
+pub mod history;
 pub mod model;
 pub mod oracle;
 pub mod spec;

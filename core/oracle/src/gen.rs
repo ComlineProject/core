@@ -11,6 +11,7 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 
+use crate::history::{Action, Edit, History, Level, Release};
 use crate::model::Handshake;
 use crate::spec::*;
 
@@ -121,4 +122,66 @@ fn change() -> impl Strategy<Value = Option<Change>> {
 /// Any graph.
 pub fn spec() -> impl Strategy<Value = Spec> {
     (vec(package(), 1..4), change()).prop_map(|(packages, change)| Spec { packages, change })
+}
+
+// ---- Histories ----
+
+/// A field or an argument an edit puts in: mostly bounded, so that a history
+/// mostly builds.
+fn edit_ty() -> impl Strategy<Value = TySpec> {
+    let kind = prop_oneof![
+        6 => Just(TyKind::Str { bounded: true }),
+        5 => Just(TyKind::Bytes { bounded: true }),
+        8 => Just(TyKind::Struct { array: false }),
+        2 => Just(TyKind::Struct { array: true }),
+        1 => Just(TyKind::Str { bounded: false }),
+        1 => Just(TyKind::Bytes { bounded: false }),
+    ];
+    (kind, any::<u8>()).prop_map(|(kind, pick)| TySpec { kind, pick })
+}
+
+fn edit() -> impl Strategy<Value = Edit> {
+    let (pkg, sc, strukt, field) = (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>());
+    prop_oneof![
+        4 => (pkg, sc, strukt, edit_ty()).prop_map(|(pkg, schema, strukt, ty)| Edit::AddField { pkg, schema, strukt, ty }),
+        4 => (pkg, sc, strukt, field, edit_ty()).prop_map(|(pkg, schema, strukt, field, ty)| Edit::SwapField { pkg, schema, strukt, field, ty }),
+        2 => (pkg, sc, strukt, field).prop_map(|(pkg, schema, strukt, field)| Edit::RemoveField { pkg, schema, strukt, field }),
+        3 => (pkg, sc, strukt, field, prop_oneof![1 => Just(false), 3 => Just(true)])
+            .prop_map(|(pkg, schema, strukt, field, bounded)| Edit::SetBound { pkg, schema, strukt, field, bounded }),
+        1 => (pkg, sc, strukt, any::<bool>()).prop_map(|(pkg, schema, strukt, on)| Edit::SetMaxDepth { pkg, schema, strukt, on }),
+        1 => (pkg, sc, vec(edit_ty(), 1..3)).prop_map(|(pkg, schema, fields)| Edit::AddStruct { pkg, schema, fields }),
+        2 => (pkg, sc, protocol()).prop_map(|(pkg, schema, protocol)| Edit::AddProtocol { pkg, schema, protocol }),
+        1 => (pkg, sc, any::<u8>()).prop_map(|(pkg, schema, protocol)| Edit::RemoveProtocol { pkg, schema, protocol }),
+        1 => (pkg, schema()).prop_map(|(pkg, schema)| Edit::AddSchema { pkg, schema }),
+        2 => (pkg, handshake()).prop_map(|(pkg, handshake)| Edit::SetHandshake { pkg, handshake }),
+        2 => (pkg, sc, any::<u8>(), handshake()).prop_map(|(pkg, schema, protocol, handshake)| Edit::SetProtocolHandshake { pkg, schema, protocol, handshake }),
+        2 => (pkg, dep()).prop_map(|(pkg, dep)| Edit::AddDependency { pkg, dep }),
+        1 => (pkg, any::<u8>()).prop_map(|(pkg, dep)| Edit::RemoveDependency { pkg, dep }),
+    ]
+}
+
+fn release() -> impl Strategy<Value = Release> {
+    prop_oneof![
+        8 => Just(Release::Plain),
+        2 => prop_oneof![Just(Level::Patch), Just(Level::Minor), Just(Level::Major)].prop_map(Release::Raise),
+        1 => Just(Release::Stable),
+    ]
+}
+
+fn action() -> impl Strategy<Value = Action> {
+    prop_oneof![
+        10 => edit().prop_map(Action::Edit),
+        4 => Just(Action::Build),
+        3 => release().prop_map(Action::Release),
+    ]
+}
+
+/// A history: a graph that is mostly well written, built, then up to ten
+/// edits, builds and releases. A shrunk one has the fewest actions, and
+/// the simplest graph, that still show what it shows.
+pub fn history() -> impl Strategy<Value = History> {
+    (vec(package(), 1..4), vec(action(), 0..10)).prop_map(|(packages, actions)| History {
+        spec: Spec { packages, change: None }.well_written().mostly_bounded(),
+        actions,
+    })
 }

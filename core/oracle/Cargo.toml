@@ -15,9 +15,11 @@ description = "Package graphs, rendered to disk, and an independent oracle for t
 # (`harness.rs`). See src/lib.rs.
 
 [features]
-# The strategies core/tests/package/unverified_oracle.rs draws from.
+# The strategies core/tests/package/unverified_oracle.rs and the differential
+# test (core/tests/migrations/differential) draw from.
 proptest = ["dep:proptest"]
-# `Spec: Arbitrary`, for core/fuzz's `unverified_oracle` target.
+# `Spec: Arbitrary`, for core/fuzz's `unverified_oracle` target, and `History:
+# Arbitrary` (core#268).
 arbitrary = ["dep:arbitrary"]
 
 [dependencies]

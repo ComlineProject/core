@@ -21,3 +21,7 @@ Every `build`, `release` and `reconcile` has its own `SOURCE_DATE_EPOCH`, an hou
 of a history never share a timestamp and the same history always writes the same bytes.
 
 A source of the corpus is never edited, only added to; a history changes a package with `overlay` and `remove`.
+
+The differential test (`differential/`) writes a history it found a disagreement on in this format, for a human to commit:
+the first graph as a source under `corpus/<name>/`, and `histories/<name>/history` with an `overlay` of the files each edit
+changed. It writes it under `COMLINE_DIFFERENTIAL_OUT` (never into this directory) and prints where.
