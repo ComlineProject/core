@@ -93,13 +93,15 @@ jobs:
       # migrated to what this core writes.
       - name: Install the recorded CLIs
         run: |
-          for format in $(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n); do
+          mapfile -t formats < <(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n)
+          for format in "${formats[@]}"; do
             echo "format $format: $(bash core/tests/migrations/fixtures/generate.sh --install-only --format "$format")"
           done
 
       - name: Differential test
         run: |
-          for format in $(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n); do
+          mapfile -t formats < <(awk '!/^[[:space:]]*(#|$)/ { print $1 }' core/tests/migrations/fixtures/CLI_REV | sort -n)
+          for format in "${formats[@]}"; do
             echo "::group::format $format"
             COMLINE_DIFFERENTIAL_BIN="$(bash core/tests/migrations/fixtures/generate.sh --install-only --format "$format")" \
               cargo test -p comline-core --features deps --test mod -- migrations::differential

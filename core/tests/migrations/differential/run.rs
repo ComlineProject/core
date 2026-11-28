@@ -451,7 +451,7 @@ fn an_entry_replays_to_the_history_it_was_written_from() {
                         path.strip_prefix(base)
                             .unwrap()
                             .to_string_lossy()
-                            .into_owned(),
+                            .replace('\\', "/"),
                         fs::read_to_string(&path).unwrap(),
                     ));
                 }
