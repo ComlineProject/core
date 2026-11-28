@@ -22,6 +22,10 @@ libfuzzer-sys = "0.4"
 comline-core = { path = "..", features = ["deps"] }
 # The oracle and the graphs it is checked over (core#223); no dependency on core.
 comline-core-oracle = { path = "../oracle", features = ["arbitrary"] }
+# `arbitrary`: the frozen format types, drawn by the store_migrate target
+# (core#268); no dependency on core.
+comline-ir-formats = { path = "../formats", features = ["arbitrary"] }
+serde = "1"
 tempfile = "3.8"
 
 [[bin]]
@@ -48,6 +52,22 @@ bench = false
 [[bin]]
 name = "unverified_oracle"
 path = "fuzz_targets/unverified_oracle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_migrate"
+path = "fuzz_targets/store_migrate.rs"
+test = false
+doc = false
+bench = false
+
+# Not a fuzz target: writes the store_migrate seeds (seeds/store_migrate/)
+# from the fixture histories. See README.md.
+[[bin]]
+name = "store_seeds"
+path = "src/bin/store_seeds.rs"
 test = false
 doc = false
 bench = false

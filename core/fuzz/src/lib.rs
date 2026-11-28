@@ -1,4 +1,7 @@
-//! What every target checks about the diagnostics it gets back.
+//! What every target checks about the diagnostics it gets back, and (in
+//! [`store`]) what the `store_migrate` target runs.
+
+pub mod store;
 
 use comline_core::diagnostics::Diagnostic;
 
