@@ -614,3 +614,76 @@ fn an_incomplete_view_counts_a_declaration_it_cant_find_as_given_up() {
         "{chains:?}"
     );
 }
+
+/// A schema that holds a value without a maximum and recorded no chain behind
+/// it: what `imports_tails` can't be told, so the chain through it is `Unseen`
+/// and counts as given up, whatever the consumer's marker covers.
+///
+/// A real build always records the chains of what it compiles, so this can't be
+/// reached through `compile_package`: the context is made by hand. `models` is
+/// compiled for real, then stands in for a schema another package compiled
+/// that recorded no chains (its `decl_chains` taken away, its `unbounded` set
+/// kept), and `api`, which uses it, is interpreted again against it.
+#[test]
+fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
+    use comline_core::package::config::ir::compiler::interpret::interpret_context;
+
+    let models = "struct Blob {\n    data: string\n}\n\n\
+         @unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n";
+    let api_schema = "use package::models::Blob\n\n\
+         @unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
+    let context = compile(&[("api", api_schema), ("models", models)]);
+
+    let by_namespace = |name: &str| {
+        context
+            .schema_contexts
+            .iter()
+            .find(|s| s.borrow().namespace == [name.to_string()])
+            .unwrap_or_else(|| panic!("no schema `{name}`"))
+    };
+    let models = by_namespace("models");
+    assert!(models
+        .borrow()
+        .unbounded
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .contains("Blob"));
+    assert!(models
+        .borrow()
+        .decl_chains
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .contains_key("Blob"));
+    *models.borrow().decl_chains.borrow_mut() = None;
+    // `api` is interpreted again; `models` stays as it was compiled, which is
+    // how a schema of another package reaches it.
+    by_namespace("api")
+        .borrow()
+        .compile_state
+        .borrow_mut()
+        .complete = false;
+    interpret_context(&context).unwrap();
+
+    let chains = api(&context, "Orders").unwrap();
+    let [chain] = &chains.chains[..] else {
+        panic!("{chains:?}")
+    };
+    assert_eq!(chain.guarantee, Guarantee::BoundedSize);
+    assert!(
+        matches!(&chain.cause, ChainCause::Unseen { why, .. } if why.contains("recorded no chain")),
+        "{:?}",
+        chain.cause
+    );
+    // Counted as given up, and what the package did acknowledge is there.
+    assert_eq!(
+        acks(chain, "app"),
+        [(
+            Scope::Protocol,
+            "Orders".to_string(),
+            "orders carry the upload".to_string()
+        )]
+    );
+    assert_eq!(chain.origin_reason(), None);
+}
