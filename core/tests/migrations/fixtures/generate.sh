@@ -13,6 +13,13 @@
 #                                  # generate twice in two directories and
 #                                  # diff: reproducibility, before and
 #                                  # without a committed store
+#   generate.sh --install-only [--format N]
+#                                  # install the CLI of the format (the
+#                                  # newest recorded one by default), if it
+#                                  # isn't in the cache, and print the path
+#                                  # of its binary: for the differential
+#                                  # test (core/tests/migrations/
+#                                  # differential), which runs it itself
 #
 # Nothing in core builds a store except this script, and only its CI job
 # (.github/workflows/migration-fixtures.yml) runs it. It installs `comline`
@@ -242,6 +249,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) mode=check ;;
     --self-check) mode=self-check ;;
+    --install-only) mode=install-only ;;
     --format) shift; format="${1:?--format needs a number}" ;;
     --only) shift; only="${1:?--only needs a history name}" ;;
     -h | --help) usage 0 ;;
@@ -257,6 +265,11 @@ if [[ -n "${COMLINE_FIXTURES_KEEP:-}" ]]; then
   trap 'echo "kept $scratch" >&2' EXIT
 else
   trap 'rm -rf "$scratch"' EXIT
+fi
+if [[ "$mode" == install-only ]]; then
+  [[ -z "$only" ]] || die "--install-only runs no history"
+  cli_binary "${format:-$(last_format)}"
+  exit 0
 fi
 mapfile -t all < <(all_histories)
 if [[ -n "$only" ]]; then

@@ -195,6 +195,11 @@ impl Model {
 
 const REASON: &str = "because";
 
+/// The `id` of package `p<pkg>`: 32 lowercase hex digits, fixed.
+pub fn package_id(pkg: usize) -> String {
+    format!("{:032x}", 0x00c0_ffee_0000_0000_u128 + pkg as u128)
+}
+
 fn ty_text(m: &Model, ty: &Ty) -> String {
     match ty {
         Ty::Str { bounded: true } => "char[max 64]".into(),
@@ -225,9 +230,20 @@ impl Model {
     /// The package's files as `(path relative to the graph's directory, text)`:
     /// `p0/config.idp`, `p0/src/s0.ids`, ...
     pub fn files(&self) -> Vec<(String, String)> {
+        self.render(false)
+    }
+
+    /// [`files`](Self::files), with each package's `id` ([`package_id`]) in
+    /// its config: a build writes a random one into a package that has none,
+    /// which a history built twice can't have.
+    pub fn files_with_ids(&self) -> Vec<(String, String)> {
+        self.render(true)
+    }
+
+    fn render(&self, ids: bool) -> Vec<(String, String)> {
         let mut files = vec![];
         for (pkg, package) in self.packages.iter().enumerate() {
-            files.push((format!("p{pkg}/config.idp"), self.config_text(pkg)));
+            files.push((format!("p{pkg}/config.idp"), self.config_text(pkg, ids)));
             for schema in 0..package.schemas.len() {
                 files.push((format!("p{pkg}/src/s{schema}.ids"), self.schema_text(pkg, schema)));
             }
@@ -240,9 +256,13 @@ impl Model {
         self.files().iter().map(|(path, text)| format!("--- {path}\n{text}")).collect::<Vec<_>>().join("\n")
     }
 
-    fn config_text(&self, pkg: usize) -> String {
+    fn config_text(&self, pkg: usize, ids: bool) -> String {
         let package = &self.packages[pkg];
-        let mut out = format!("congregation p{pkg}\nspecification_version = 1\n");
+        let mut out = format!("congregation p{pkg}\n");
+        if ids {
+            out += &format!("id = \"{}\"\n", package_id(pkg));
+        }
+        out += "specification_version = 1\n";
         if let Some(h) = handshake_text(package.handshake) {
             out += &format!("handshake = {h}\n");
         }

@@ -4,6 +4,7 @@
 
 use arbitrary::{Arbitrary, Result, Unstructured};
 
+use crate::history::{Action, Edit, History, Level, Release};
 use crate::model::Handshake;
 use crate::spec::*;
 
@@ -122,5 +123,70 @@ impl<'a> Arbitrary<'a> for Spec {
     fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
         let packages = (0..count(u, 1, 3)?).map(|_| package(u)).collect::<Result<_>>()?;
         Ok(Spec { packages, change: change(u)? })
+    }
+}
+
+fn edit_ty(u: &mut Unstructured) -> Result<TySpec> {
+    // As often unbounded as `gen` draws it: one in 21.
+    let kind = match below(u, 22)? {
+        0..=5 => TyKind::Str { bounded: true },
+        6..=10 => TyKind::Bytes { bounded: true },
+        11..=18 => TyKind::Struct { array: false },
+        19 | 20 => TyKind::Struct { array: true },
+        _ => {
+            if u.arbitrary()? {
+                TyKind::Str { bounded: false }
+            } else {
+                TyKind::Bytes { bounded: false }
+            }
+        }
+    };
+    Ok(TySpec { kind, pick: u.arbitrary()? })
+}
+
+fn edit(u: &mut Unstructured) -> Result<Edit> {
+    let (pkg, schema, strukt, field): (u8, u8, u8, u8) = (u.arbitrary()?, u.arbitrary()?, u.arbitrary()?, u.arbitrary()?);
+    Ok(match below(u, 28)? {
+        0..=3 => Edit::AddField { pkg, schema, strukt, ty: edit_ty(u)? },
+        4..=7 => Edit::SwapField { pkg, schema, strukt, field, ty: edit_ty(u)? },
+        8 | 9 => Edit::RemoveField { pkg, schema, strukt, field },
+        10..=12 => Edit::SetBound { pkg, schema, strukt, field, bounded: below(u, 4)? != 0 },
+        13 => Edit::SetMaxDepth { pkg, schema, strukt, on: u.arbitrary()? },
+        14 => Edit::AddStruct { pkg, schema, fields: (0..count(u, 1, 2)?).map(|_| edit_ty(u)).collect::<Result<_>>()? },
+        15 | 16 => Edit::AddProtocol { pkg, schema, protocol: protocol(u)? },
+        17 => Edit::RemoveProtocol { pkg, schema, protocol: field },
+        18 => Edit::AddSchema { pkg, schema: self::schema(u)? },
+        19 | 20 => Edit::SetHandshake { pkg, handshake: handshake(u)? },
+        21 | 22 => Edit::SetProtocolHandshake { pkg, schema, protocol: field, handshake: handshake(u)? },
+        23 | 24 => Edit::AddDependency { pkg, dep: dep(u)? },
+        _ => Edit::RemoveDependency { pkg, dep: field },
+    })
+}
+
+fn release(u: &mut Unstructured) -> Result<Release> {
+    Ok(match below(u, 11)? {
+        0..=7 => Release::Plain,
+        8 | 9 => Release::Raise(match below(u, 3)? {
+            0 => Level::Patch,
+            1 => Level::Minor,
+            _ => Level::Major,
+        }),
+        _ => Release::Stable,
+    })
+}
+
+fn action(u: &mut Unstructured) -> Result<Action> {
+    Ok(match below(u, 17)? {
+        0..=9 => Action::Edit(edit(u)?),
+        10..=13 => Action::Build,
+        _ => Action::Release(release(u)?),
+    })
+}
+
+impl<'a> Arbitrary<'a> for History {
+    fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+        let packages = (0..count(u, 1, 3)?).map(|_| package(u)).collect::<Result<_>>()?;
+        let actions = (0..count(u, 0, 9)?).map(|_| action(u)).collect::<Result<_>>()?;
+        Ok(History { spec: Spec { packages, change: None }.well_written().mostly_bounded(), actions })
     }
 }

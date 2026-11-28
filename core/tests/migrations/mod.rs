@@ -5,6 +5,7 @@
 // `cargo xtask`'s.
 
 mod corpus;
+mod differential;
 mod engine_current;
 mod engine_formats;
 mod golden;
@@ -18,3 +19,9 @@ mod support;
 // `reset` and `prune` are what there is to test; `engine_formats` on
 // test-only formats, which drive a real step through plan, journal,
 // verification, swap, backup and resume after a crash at every point.
+
+// Step 1.6's differential test (`differential`): random histories of package
+// graphs (`core/oracle`), built by the CLI of the recorded revision as a
+// process and by this core, the old store migrated by the engine and compared
+// with the fresh one. It needs the CLI's binary (`COMLINE_DIFFERENTIAL_BIN`,
+// see `.github/workflows/migration-differential.yml`) and is skipped without.
