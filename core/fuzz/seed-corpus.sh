@@ -1,8 +1,9 @@
 #!/bin/sh
 # Writes the seed corpora (corpus/<target>/) from the repo's own schemas and
 # package configs: std, the test fixtures and the examples, and the blobs of
-# the stores the fixture histories build (seeds/store_migrate/, committed:
-# `cargo run --bin store_seeds` writes them). The corpus isn't committed.
+# the stores the CLI builds from the fixture histories (seeds/store_migrate/,
+# committed: `cargo run --bin store_seeds` extracts them from the stores
+# generate.sh wrote). The corpus isn't committed.
 #
 #   core/fuzz/seed-corpus.sh [corpus-dir]
 set -eu

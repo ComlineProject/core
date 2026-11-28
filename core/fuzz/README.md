@@ -78,13 +78,22 @@ keywords instead of finding them a byte at a time.
 `seed-corpus.sh` copies the repo's own `.ids` and `.idp` files (std, the test
 fixtures, the examples) into `corpus/<target>/`, and `seeds/store_migrate/` into
 `corpus/store_migrate/`. The corpus isn't committed; those seeds are: one file for
-each distinct blob (under 1000 bytes) of the stores core builds from the fixture histories
-(`tests/migrations/corpus/histories`), the role's index and then the blob. Format 3 is frozen, so
-they don't go stale; to regenerate them, or to add a format's:
+each distinct blob (under 1000 bytes) of the stores the CLI builds from the fixture histories
+(`tests/migrations/fixtures/generate.sh`, the only thing that builds a store), the role's index and
+then the blob. They are extracted from those stores and nothing here builds one: `store_seeds` only
+reads stores. Today `generate.sh` writes them into a scratch copy of the tree (they are not
+committed yet); once the format 4 pull request commits `tests/migrations/stores/`, they are
+extracted from there. Format 3 is frozen, so they don't go stale; to regenerate them, or to add a
+format's:
 
 ```sh
-cargo run --manifest-path core/fuzz/Cargo.toml --bin store_seeds -- core/fuzz/seeds/store_migrate
+bash core/tests/migrations/fixtures/generate.sh     # writes core/tests/migrations/stores/format-N/
+cargo run --manifest-path core/fuzz/Cargo.toml --bin store_seeds -- \
+    core/tests/migrations/stores/format-3 core/fuzz/seeds/store_migrate
 ```
+
+(Each argument but the last is a store, or a directory of stores: a `stores/format-N/`, or a
+`COMLINE_FIXTURES_KEEP` scratch output.)
 
 `cargo test --manifest-path core/fuzz/Cargo.toml --lib` runs every seed through the chain
 without nightly.

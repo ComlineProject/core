@@ -64,7 +64,7 @@ doc = false
 bench = false
 
 # Not a fuzz target: writes the store_migrate seeds (seeds/store_migrate/)
-# from the fixture histories. See README.md.
+# from the stores generate.sh wrote. See README.md.
 [[bin]]
 name = "store_seeds"
 path = "src/bin/store_seeds.rs"
