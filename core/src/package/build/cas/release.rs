@@ -151,7 +151,7 @@ pub fn release(project_path: &Path, request: &ReleaseRequest) -> Result<ReleaseI
             tree = store.write(&renamed.to_bytes()?)?;
         }
     }
-    let mut commit = create_version_commit(tree, head_hash, &version.to_string(), &message);
+    let mut commit = create_version_commit(tree, head_hash, &version.to_string(), &message)?;
     commit.release = Some(record.clone());
     let commit_hash = store.write(&commit.to_bytes()?)?;
     update_ref(project_path, REF_HEAD_MAIN_FILENAME, &commit_hash)?;

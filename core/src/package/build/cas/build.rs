@@ -411,7 +411,7 @@ pub fn process_initial_freezing(
     let root_tree_bytes = root_tree.to_bytes()?;
     let root_tree_hash = store.write(&root_tree_bytes)?;
 
-    let commit = create_initial_commit(root_tree_hash, &initial_version);
+    let commit = create_initial_commit(root_tree_hash, &initial_version)?;
     let commit_bytes = commit.to_bytes()?;
     let commit_hash = store.write(&commit_bytes)?;
 
@@ -511,7 +511,7 @@ pub fn process_changes(project_path: &Path, latest_project: &ProjectContext) -> 
         parent_hash,
         &new_version.to_string(),
         &format!("Build ({version_bump:?} change)"),
-    );
+    )?;
     // A build that reconciles two heads (fast-forwards have no `other`):
     // the other head as a second parent, so its commits stay reachable.
     // Every history walk follows first parents only.
