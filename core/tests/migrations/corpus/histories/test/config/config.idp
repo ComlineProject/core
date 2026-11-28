@@ -1,0 +1,28 @@
+congregation test
+id = "1b6114708b3648693316f4b566220560"
+specification_version = 1
+
+publish_registries = {
+    mainstream = std::publish::MAINSTREAM_REGISTRY
+    my_registry = {
+        uri="https://test_site/my_cl_index/"
+        // method="ssh"
+    }
+    dev_test_registry = {
+        uri="local://{{package_path}}/.temp/registry/"
+    }
+}
+
+
+// Every string and list has a maximum (bounds on types); these are the
+// defaults where a type writes none.
+settings = {
+    bounds = {
+        string = {
+            max = 256
+        }
+        array = {
+            max = 1024
+        }
+    }
+}

@@ -1,0 +1,3 @@
+congregation p0
+specification_version = 1
+settings = { annotations = { unverified = { allowed = true } } }

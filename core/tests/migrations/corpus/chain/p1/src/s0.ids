@@ -1,0 +1,10 @@
+use p0::s0::P0S0T0
+
+struct P1S0T0 {
+    f0: P0S0T0
+}
+
+@unverified = "because"
+protocol P1S0Q0 {
+    function f(a0: P1S0T0);
+}

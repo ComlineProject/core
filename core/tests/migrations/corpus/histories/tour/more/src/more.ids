@@ -1,0 +1,4 @@
+/// Added after the first release.
+struct Extra {
+    id: u64
+}

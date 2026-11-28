@@ -1,0 +1,11 @@
+use std::http::{Request, Response}
+
+/// A request and the response it got.
+struct Exchange {
+    request: Request
+    response: Response
+}
+
+protocol Gateway {
+    function forward(request: Request) -> Response;
+}

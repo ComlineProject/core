@@ -1,0 +1,9 @@
+congregation p2
+specification_version = 1
+settings = { annotations = { unverified = { allowed = true } } }
+dependencies = {
+    p1 = {
+        path = "../p1"
+        accept_unverified = { P0S0Q0 = ["bounded_size"] P1S0Q0 = ["bounded_size"] }
+    }
+}

@@ -1,0 +1,12 @@
+# The package the CAS tests build (core/tests/fixtures/packages/test). The
+# breaking change takes a protocol away. Its config is replaced by one with an
+# id and without the `code_generation` the CLI can't hold (a python generator
+# it doesn't have, and a Rust older than its generator handles).
+from fixtures/packages/test
+overlay config
+build
+release
+build
+remove src/ping.ids
+build
+release

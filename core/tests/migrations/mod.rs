@@ -8,6 +8,7 @@ mod corpus;
 mod engine_current;
 mod engine_formats;
 mod golden;
+mod histories;
 mod live_frozen;
 mod proof;
 mod support;
