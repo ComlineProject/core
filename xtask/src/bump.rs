@@ -9,7 +9,11 @@
 //!   format.
 //! - Without a bump, a move of the golden fresh-build hashes
 //!   (`core/tests/migrations/expected/`) needs a new ledger row, and a ledger
-//!   row needs `SCHEMA.md` and the frozen copy changed in the same change.
+//!   row needs `SCHEMA.md` and the frozen copy changed in the same change. A
+//!   move is any change to a golden file except adding one. A new golden,
+//!   for a fixture added to the corpus, is no move, as long as the change
+//!   leaves `core/src/` and `core/formats/` alone: recorded from a changed
+//!   core, it would prove nothing.
 
 use std::path::Path;
 
@@ -156,6 +160,15 @@ fn no_bump(repo: &Repo, merge_base: &str, current: u32) -> Result<Vec<String>, S
         .map(str::to_string)
         .collect();
     let touched = |path: &str| changed.iter().any(|c| c == path);
+    // Everything but an addition: a golden that was modified, deleted,
+    // renamed or copied is a moved hash. Written as the filter that leaves
+    // additions out, so that any other kind of change counts too.
+    let not_added: Vec<String> = repo
+        .git(&["diff", "--name-only", "--diff-filter=a", merge_base, "HEAD"])?
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let golden = |path: &String| path.starts_with(&format!("{EXPECTED}/"));
 
     let ledger_path = format!("core/formats/src/v{current}/ledger.toml");
     let rows_before = match repo.file_at(merge_base, &ledger_path) {
@@ -178,14 +191,21 @@ fn no_bump(repo: &Repo, merge_base: &str, current: u32) -> Result<Vec<String>, S
             problems.push(format!("format {current}'s ledger has a new row, and the frozen copy (types.rs, codec.rs) didn't change with it"));
         }
     }
-    if changed
-        .iter()
-        .any(|c| c.starts_with(&format!("{EXPECTED}/")))
-        && rows_now <= rows_before
-    {
+    if not_added.iter().any(golden) && rows_now <= rows_before {
         problems.push(format!(
             "the golden fresh-build hashes in {EXPECTED}/ moved, and format {current}'s ledger has no new row: \
              a change to what a build writes is a ledger row (with the same lines in the frozen copy) or a bump"
+        ));
+    }
+    let added_golden = changed.iter().any(|c| golden(c) && !not_added.contains(c));
+    let core_changed = changed
+        .iter()
+        .any(|c| c.starts_with("core/src/") || c.starts_with("core/formats/"));
+    if added_golden && core_changed && rows_now <= rows_before {
+        problems.push(format!(
+            "a golden file was added in {EXPECTED}/ by a change that also changes core/src/ or core/formats/: \
+             a new fixture's golden recorded from a changed core proves nothing. Add the fixture in a pull \
+             request of its own first, or add a ledger row (with the same lines in the frozen copy)"
         ));
     }
     Ok(problems)
@@ -412,6 +432,93 @@ pub(crate) mod tests {
         );
         commit(&repo, "row, document and copy");
         assert_eq!(check(&repo, Some("base")).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_golden_added_alone_is_not_a_moved_hash() {
+        let repo = based();
+        write(&repo, &format!("{EXPECTED}/headers.txt"), "tree 02\n");
+        commit(&repo, "a new fixture");
+        assert_eq!(check(&repo, Some("base")).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_golden_added_with_a_change_to_the_core_fails() {
+        let repo = based();
+        write(&repo, &format!("{EXPECTED}/headers.txt"), "tree 02\n");
+        write(&repo, "core/src/lib.rs", "// changed\n");
+        commit(&repo, "a new fixture and a changed core");
+        let problems = check(&repo, Some("base")).unwrap();
+        assert!(
+            contains(
+                &problems,
+                "a new fixture's golden recorded from a changed core"
+            ),
+            "{problems:?}"
+        );
+        // It isn't a moved hash: the other message is not the one.
+        assert!(!contains(&problems, "moved, and"), "{problems:?}");
+
+        // Nor does a change to the frozen formats let it through.
+        let repo = based();
+        write(&repo, &format!("{EXPECTED}/headers.txt"), "tree 02\n");
+        write(
+            &repo,
+            "core/formats/src/v3/types.rs",
+            "// types\n// changed\n",
+        );
+        commit(&repo, "a new fixture and a changed format");
+        let problems = check(&repo, Some("base")).unwrap();
+        assert!(
+            contains(
+                &problems,
+                "a new fixture's golden recorded from a changed core"
+            ),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_golden_modified_still_counts_as_moved_beside_an_added_one() {
+        let repo = based();
+        write(&repo, &format!("{EXPECTED}/tour.txt"), "tree 01\n");
+        write(&repo, &format!("{EXPECTED}/headers.txt"), "tree 02\n");
+        commit(&repo, "one moved, one new");
+        let problems = check(&repo, Some("base")).unwrap();
+        assert!(contains(&problems, "ledger has no new row"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_golden_deleted_still_counts_as_moved() {
+        let repo = based();
+        fs::remove_file(repo.path(&format!("{EXPECTED}/tour.txt"))).unwrap();
+        commit(&repo, "deleted");
+        let problems = check(&repo, Some("base")).unwrap();
+        assert!(contains(&problems, "ledger has no new row"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_golden_renamed_with_a_change_still_counts_as_moved() {
+        let repo = based();
+        // Enough text that git sees one file renamed, and not two.
+        let lines: String = (0..20).map(|i| format!("hash {i:02}  entry\n")).collect();
+        write(&repo, &format!("{EXPECTED}/tour.txt"), &lines);
+        commit(&repo, "tour has entries");
+        repo.git(&["tag", "-f", "base"]).unwrap();
+
+        fs::remove_file(repo.path(&format!("{EXPECTED}/tour.txt"))).unwrap();
+        write(
+            &repo,
+            &format!("{EXPECTED}/tour_renamed.txt"),
+            &lines.replacen("hash 00", "hash 99", 1),
+        );
+        commit(&repo, "renamed, and one line changed");
+        let status = repo
+            .git(&["diff", "--name-status", "base", "HEAD"])
+            .unwrap();
+        assert!(status.starts_with('R'), "git sees a rename: {status}");
+        let problems = check(&repo, Some("base")).unwrap();
+        assert!(contains(&problems, "ledger has no new row"), "{problems:?}");
     }
 
     #[test]
