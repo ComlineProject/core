@@ -74,9 +74,14 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
 /// safely without corrupting anything already on disk; only a rename or
 /// removal of an existing field/variant still needs
 /// `cas::CURRENT_IR_FORMAT_VERSION` bumped.
+///
+/// A value nested deeper than [`from_cbor`] reads is refused here, with an
+/// error, and not written (`comline_ir_formats::v3::codec::MAX_DECODE_DEPTH`):
+/// it would be in the store and unreadable.
 pub fn to_cbor<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     ciborium::into_writer(value, &mut buf).map_err(|e| eyre!("CBOR encode failed: {}", e))?;
+    comline_ir_formats::v3::codec::check_depth(&buf).map_err(|e| eyre!("CBOR encode failed: {}", e))?;
     Ok(buf)
 }
 

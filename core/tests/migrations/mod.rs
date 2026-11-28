@@ -4,6 +4,7 @@
 // checks that look at the repository instead (the seal, the bump check) are
 // `cargo xtask`'s.
 
+mod config_depth;
 mod corpus;
 mod differential;
 mod engine_current;

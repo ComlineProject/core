@@ -65,13 +65,12 @@ impl Compile for ProjectInterpreter {
 // Non-trait method
 impl ProjectInterpreter {
     pub fn from_config_source(source: &str) -> Result<ProjectContext> {
-        let congregation = crate::package::config::idl::grammar::parse(source).map_err(|e| {
-            let diagnostic = crate::diagnostics::find_unclosed_bracket(source)
-                .unwrap_or_else(|| crate::diagnostics::from_parse_errors(&e));
-            eyre::eyre!(
-                "Failed to parse config.idp:\n\n{}",
-                crate::diagnostics::render(&diagnostic, "config.idp", source)
-            )
+        let congregation = crate::package::config::idl::parse::parse_config(source).map_err(|diagnostics| {
+            let rendered: Vec<String> = diagnostics
+                .iter()
+                .map(|diagnostic| crate::diagnostics::render(diagnostic, "config.idp", source))
+                .collect();
+            eyre::eyre!("Failed to parse config.idp:\n\n{}", rendered.join("\n"))
         })?;
 
         // Every package names an edition this core knows (core#102).
