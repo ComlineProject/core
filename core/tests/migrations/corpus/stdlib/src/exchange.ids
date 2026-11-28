@@ -1,0 +1,17 @@
+use std::http::{Request, Response}
+use std::validators::StringBounds
+
+/// A request and the response it got.
+struct Exchange {
+    request: Request
+    response: Response
+}
+
+struct User {
+    @validators = [StringBounds(min_chars = 3, max_chars = 32)]
+    name: char[max 32]
+}
+
+protocol Gateway {
+    function forward(request: Request) -> Response;
+}

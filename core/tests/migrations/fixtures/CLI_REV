@@ -1,0 +1,11 @@
+# The CLI revision that builds the stores of each format (core#268), one
+# `<format> <full commit hash>` line per format. It is the revision whose
+# Cargo.lock pins the core that wrote that format: for format 3, the closing
+# core, which is the base commit of the format 4 pull request. generate.sh
+# installs `comline` at it with `cargo install --locked` and records it,
+# the core it links and the lockfile's digest in the format's PRODUCED_BY.
+#
+# Format 3's line is the CLI at core ad3728d (the first with SOURCE_DATE_EPOCH)
+# until the format 4 pull request fixes the closing core, and moves to the CLI
+# that pins it.
+3 96026c4ddab07b9efdd0c29648b7e2be1d5da34c

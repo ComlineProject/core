@@ -1,0 +1,10 @@
+# @unverified at each scope the grammar had, and `handshake = "none"`. The
+# breaking change takes a function away.
+from migrations/corpus/unverified
+id . 6825b73f7c9a9da924464f17738d66f6
+build
+release
+overlay shrunk
+build
+build
+release

@@ -1,0 +1,4 @@
+/// Added on the other.
+struct Right {
+    seq: u32
+}

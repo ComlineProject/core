@@ -1,0 +1,14 @@
+# A package with a path dependency that declares an encoding, and a dependency
+# of its own (acme depends on base): every package carries an id, since a
+# build adds a random one to a package without.
+from migrations/corpus/dependencies
+package app
+id acme 09bce122e5083c913a4a57950e457809
+id app 55e3e981b12ac96de36ee0bb2ecdce46
+id base 5bb8fe30a2d228b3ae4e1cb753bebb03
+build
+release
+overlay app-changed
+build
+build
+release

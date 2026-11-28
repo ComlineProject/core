@@ -1,0 +1,18 @@
+# The objects a fresh build of this fixture package writes (core#268): each
+# entry of the version's root tree, recursively, with its hash, as
+# `<hash>  <path>` (a tree's path ends in `/`). The standard library's
+# schemas are compiled into every build and aren't recorded.
+# These move only with a ledger row or a format bump. Regenerate:
+#   COMLINE_UPDATE_GOLDEN=1 cargo test -p comline-core --features deps --test mod migrations::golden
+99fb3f7713334d9777ae20a90beb4753f18c87565c184e618e87d8c0fe237e8b  schema_0/
+64738b6f2cd37857d9a4c624285ecddbfc74df19d8445c51e2f0276cfa515e67  schema_0/namespace_exchange
+5628ee5d0d030aa74cbbbe2d084088c646ec1e10d4c262a3937a9612b71f82ac  schema_0/import_1
+bd8057e3f7567a78235901cd5f53da1fd8e9db6a885a156eb65860b3d2a4c85e  schema_0/import_2
+eced9657801c40f551654f165c2a36c76f8d3261e4a631462858ea63f15499fb  schema_0/import_3
+c7cb95d9203cadb97d44d02e67ee6e5304e6e18f6ac5657517022e32183e4fd1  schema_0/struct_Exchange
+8527650be14a6aa4a9370a393c52b92358ce3ddc1d785353bf189023bb94d806  schema_0/struct_User
+cca7f1134dd04c27159b7da2ff88fa51578c497c7d59606cc3dd2f4ce0dbe30b  schema_0/protocol_Gateway
+-  schema_1/  (standard library, not recorded)
+-  schema_2/  (standard library, not recorded)
+4e7b4eab6b80c67bdb16d309583c602fa3282c2e7260672819361129ceffa7cd  config
+25c62c87cabad97d767266fbe33a521632725b875d60e57833331dddbc8ac04a  facts

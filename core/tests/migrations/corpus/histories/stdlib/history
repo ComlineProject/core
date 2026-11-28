@@ -1,0 +1,10 @@
+# A package that uses `std`, which is compiled into every build and never
+# vendored. The breaking change takes a struct away.
+from migrations/corpus/stdlib
+id . 97c47bf257cfb94f14499d06c71c9829
+build
+release
+overlay shrunk
+build
+build
+release

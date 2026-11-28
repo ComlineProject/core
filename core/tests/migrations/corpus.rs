@@ -59,6 +59,22 @@ pub const FIXTURES: &[Fixture] = &[
         package: "app",
         deps: true,
     },
+    // A package that uses `std`, which is compiled into every build and
+    // never vendored.
+    Fixture {
+        name: "stdlib",
+        source: "migrations/corpus/stdlib",
+        package: ".",
+        deps: false,
+    },
+    // The chain of the guarantee oracle (core#244): p0's type reached by p1,
+    // reached by p2, each accepting what is given up below it.
+    Fixture {
+        name: "chain",
+        source: "migrations/corpus/chain",
+        package: "p2",
+        deps: true,
+    },
 ];
 
 /// The fixtures this build of the tests can build.

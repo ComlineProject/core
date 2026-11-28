@@ -1,0 +1,4 @@
+/// Added on one branch.
+struct Left {
+    seq: u32
+}

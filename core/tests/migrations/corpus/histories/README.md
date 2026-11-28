@@ -1,0 +1,23 @@
+# Scripted histories
+
+One directory per package of the fixture corpus: `<name>/history`, and next to it the directories its `overlay`
+lines name. `fixtures/generate.sh` runs a history as real `comline` commands and keeps the package's `.comline/` as the
+store `<name>`. A history file has one action per line; a line that starts with `#` is a comment, and so is a blank line.
+
+| Action | Does |
+|---|---|
+| `from <dir>` | the working tree becomes a copy of `core/tests/<dir>`: a source package of the corpus (`migrations/corpus/...`) or of `core/tests/fixtures/packages` |
+| `package <dir>` | the package inside the tree that the commands run in, when the tree holds several that depend on each other (default `.`) |
+| `id <dir> <id>` | adds `id = "<id>"` (32 lowercase hex digits) to `<dir>/config.idp`: a build writes a random one into a package that has none, and the sources are never edited |
+| `overlay <dir>` | copies `<name>/<dir>/` over the working tree, adding and replacing files |
+| `remove <path>` | deletes a file or directory of the working tree |
+| `build` | `comline build` |
+| `release [args]` | `comline release --yes [args]` |
+| `mark <name>` | remembers the head, `.comline/refs/heads/main` |
+| `rewind <name>` | puts a remembered head back as the head: the other branch of a merge |
+| `reconcile <name>` | `comline build --reconcile <the remembered head>`: the history two Git branches leave after a merge, with the head the conflict dropped put back beside the current one |
+
+Every `build`, `release` and `reconcile` has its own `SOURCE_DATE_EPOCH`, an hour after the one before, so two commits
+of a history never share a timestamp and the same history always writes the same bytes.
+
+A source of the corpus is never edited, only added to; a history changes a package with `overlay` and `remove`.

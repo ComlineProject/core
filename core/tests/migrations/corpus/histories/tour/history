@@ -1,0 +1,16 @@
+# The tour schema, which uses every construct the grammar has: a release, an
+# addition, a breaking change and a rebuild that changes nothing. Its config
+# is replaced by one that carries an id and declares no code generation: the
+# CLI refuses a build whose declared targets it can't hold, and the tour has
+# a union, which the Rust generator doesn't render.
+from migrations/corpus/tour
+overlay config
+build
+release
+overlay more
+build
+release
+remove src/more.ids
+build
+build
+release

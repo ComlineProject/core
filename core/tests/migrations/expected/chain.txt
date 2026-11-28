@@ -1,0 +1,30 @@
+# The objects a fresh build of this fixture package writes (core#268): each
+# entry of the version's root tree, recursively, with its hash, as
+# `<hash>  <path>` (a tree's path ends in `/`). The standard library's
+# schemas are compiled into every build and aren't recorded.
+# These move only with a ledger row or a format bump. Regenerate:
+#   COMLINE_UPDATE_GOLDEN=1 cargo test -p comline-core --features deps --test mod migrations::golden
+0a755292b39059127e934e787eece2c710d91e1fde4d7e234527e6382ae8725e  schema_0/
+5cdd7160fb2f4d3588956f3bf39caa78f8a1a90204efea9c893d858ffdb7f141  schema_0/namespace_s0
+8404c843d292fc4c02fae40daa30431b535120f02215292718c60556d1c253b9  schema_0/import_1
+a5303758eaf33efed473db8c375dcb1a946690323752400f5526298acf39c0d8  schema_0/protocol_P2S0Q0
+9ea54b2dfe429ceed8cbb1bc910db7108927575e0e4f9d1e7e0f2129ccc161da  schema_1/
+84d276d8dcd3dd16ef4785d78c6e978c00248a64a4beb702270186cd1b188406  schema_1/namespace_p1::s0
+30f1aee832e3ed1d617cd1be11ef17ca979e924006053c1279df816504e7819b  schema_1/import_1
+3f91fa6fd7281f42b787a569f4252e802cf3954d992129401f5c8e15a3b398e4  schema_1/struct_P1S0T0
+5028dbbc4f7fba44cbee4565b2c6ed1832d65a0eb1558997093f17cf1189184a  schema_1/protocol_P1S0Q0
+6581e94744deb38d90d6e28b5ad5d17415f39f11cdac7394dfe8de11c31ef605  dep_p1/
+c26acbec58826d468d4332e70eb056bacbc56657d060a35157a1a832723b8d5d  dep_p1/schema_0/
+5cdd7160fb2f4d3588956f3bf39caa78f8a1a90204efea9c893d858ffdb7f141  dep_p1/schema_0/namespace_s0
+30f1aee832e3ed1d617cd1be11ef17ca979e924006053c1279df816504e7819b  dep_p1/schema_0/import_1
+3f91fa6fd7281f42b787a569f4252e802cf3954d992129401f5c8e15a3b398e4  dep_p1/schema_0/struct_P1S0T0
+5028dbbc4f7fba44cbee4565b2c6ed1832d65a0eb1558997093f17cf1189184a  dep_p1/schema_0/protocol_P1S0Q0
+9abd31e69e894fe2194c7eb157b3c11c1cbea9c0f47f96c476177ce5d9840f5a  dep_p1/schema_1/
+31fdbd5b71671956ae8685d476dd29aa533879dd479f1b4b7c7e6ea1823830e1  dep_p1/schema_1/namespace_p0::s0
+c78227e4b98caff4454cca720c65e2a6c1643bb75e8555ecf4fc295a01be4a91  dep_p1/schema_1/struct_P0S0T0
+0736f37f7c5d3dcefa78ebfa1d169ffe01af4b9111c3162f11021a9f5e7d899e  dep_p1/schema_1/protocol_P0S0Q0
+0cfb37f0273c08209bd99a65cadf4f4544ce6703a3653575bd2f14e26f1fc1ec  dep_p1/manifest
+7e28716f83221da92b29aa5bd2a77600424d25102fb29f6492f6d7381c0f4ab3  dep_p1/config
+3eee2d24cba5fc47d51d050c9ddd4f6d8b0f4f957f7885577072f68e0e5d2a08  dep_p1/dependency_configs
+40118b94864f1327ff52f1632379312cb3359b6377ceff63d5ee5e08dc7c33b3  config
+c1b6d58d9d854280d13ce4357ea51d270ccbbc33c40d9a0c4d6ac2ad64fad385  facts

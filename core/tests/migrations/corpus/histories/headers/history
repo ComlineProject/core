@@ -1,0 +1,20 @@
+# Two heads left by a Git merge. Two branches build on the release: `left`
+# adds a schema and `right` another. Each branch's head is marked, the working
+# tree is the merge of both, and `reconcile` puts the dropped head (`left`)
+# back beside the current one (`right`), as a Git conflict on
+# .comline/refs/heads/main would leave them, and builds.
+from migrations/corpus/headers
+id . bce1a680e3fead640d4a214a6ec17de5
+build
+release
+mark release
+overlay left
+build
+mark left
+rewind release
+remove src/left.ids
+overlay right
+build
+overlay left
+reconcile left
+release

@@ -1,0 +1,6 @@
+use p1::s0::P1S0T0
+
+@unverified = "because"
+protocol P2S0Q0 {
+    function f(a0: P1S0T0);
+}

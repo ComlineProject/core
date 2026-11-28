@@ -1,0 +1,84 @@
+name: Migration fixtures
+
+# The stores of the migration proof's fixture corpus (core#268, proof.md,
+# "Regenerating") are built by the CLI, by core/tests/migrations/fixtures/
+# generate.sh, which installs `comline` at the revision CLI_REV records for
+# each format and runs the scripted histories of corpus/histories as real
+# commands. This is the one place that script runs.
+#
+# - Weekly (and by hand), `--check`: the CLI of every format CLI_REV records
+#   is installed, and every committed store is regenerated and compared,
+#   byte for byte, with the committed one, so a yanked crate or a vanished
+#   revision shows within a week and not when a fixture is needed. These runs
+#   never use the cache of the installed binary, because a hit would hide
+#   exactly that. The committed stores don't depend on it. With no store
+#   committed there is nothing to compare, and the run says that the
+#   revisions install.
+# - On a pull request that touches the script, the histories or the corpus,
+#   `--self-check`: the histories are generated twice, in two directories, and
+#   the two must be the same bytes. That is reproducibility, shown before and
+#   without a committed store. The installed binary is cached, by the
+#   revisions CLI_REV records.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  pull_request:
+    paths:
+      - "core/tests/migrations/fixtures/**"
+      - "core/tests/migrations/corpus/**"
+      - ".github/workflows/migration-fixtures.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run; the weekly and
+# manual runs of a branch queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fixtures:
+    name: ${{ github.event_name == 'pull_request' && 'self-check' || 'check' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain core pins, for core's own tests and tools. The CLI is
+      # installed under the toolchain its own revision names, which the script
+      # installs with rustup when it is missing.
+      - name: Read the toolchain core pins
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      # The installed `comline` (the script's default cache), one directory per
+      # CLI revision, on a pull request only: the weekly and manual runs
+      # install fresh, because a cache hit would hide a yanked crate or a
+      # vanished revision, which is what they are for. Keyed on the revisions
+      # CLI_REV records, so an unchanged record costs no build and a new one
+      # rebuilds.
+      - name: Cache the installed comline binaries
+        if: github.event_name == 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/comline-fixtures
+          key: comline-fixtures-${{ runner.os }}-${{ hashFiles('core/tests/migrations/fixtures/CLI_REV') }}
+
+      - name: Regenerate and compare
+        env:
+          MODE: ${{ github.event_name == 'pull_request' && '--self-check' || '--check' }}
+        run: bash core/tests/migrations/fixtures/generate.sh "$MODE"
