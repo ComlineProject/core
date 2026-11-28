@@ -1,7 +1,10 @@
 # The chain of the guarantee oracle (core#244): p0's type is reached by p1,
 # and p1's by p2, which is the package built. Each link accepts what is given
 # up below it. A change to the protocol of the package built, a release, and a rebuild
-# that changes nothing.
+# that changes nothing. The breaking change is in p2 and not in p0, at the bottom
+# of the chain, because a change in a path dependency isn't seen by a rebuild of
+# the package that depends on it (core#307); when that is fixed, a change in p0
+# can be added to this history.
 from migrations/corpus/chain
 package p2
 id p0 490db9754b10044c71c071e3fdc5d3a2

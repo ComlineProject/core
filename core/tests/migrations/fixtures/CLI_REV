@@ -5,4 +5,7 @@
 # installs `comline` at it with `cargo install --locked` and records it,
 # the core it links and the lockfile's digest in the format's PRODUCED_BY.
 #
-# 3 <the commit hash of the CLI>
+# Format 3's line is the CLI at core ad3728d (the first with SOURCE_DATE_EPOCH)
+# until the format 4 pull request fixes the closing core, and moves to the CLI
+# that pins it.
+3 96026c4ddab07b9efdd0c29648b7e2be1d5da34c
