@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use crate::diagnostics::Diagnostic;
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::provenance::Provenance;
 use crate::utils::codemap::CodeMap;
 
 // External Uses
@@ -36,6 +37,10 @@ impl CompileState {
 pub struct SchemaContext {
     //pub name: String,
     pub namespace: Vec<String>,
+    /// Which package the schema came from: the package's own, a
+    /// dependency's, or `std`'s (core#315). Set where it is added to the
+    /// project; what reads it doesn't read the namespace's first segment.
+    pub provenance: Provenance,
     // stored raw declarations from rust-sitter
     pub declarations: Vec<rust_sitter::Spanned<Declaration>>,
     // mutable frozen schema storage
@@ -81,7 +86,7 @@ pub struct SchemaContext {
 impl SchemaContext {
     pub fn with_declarations(declarations: Vec<rust_sitter::Spanned<Declaration>>, namespace: Vec<String>, codemap: CodeMap) -> Self {
         Self {
-            namespace, declarations, frozen_schema: RefCell::new(None), codemap,
+            namespace, provenance: Provenance::Own, declarations, frozen_schema: RefCell::new(None), codemap,
             compile_state: Default::default(), warnings: RefCell::new(Vec::new()),
             hints: RefCell::new(Vec::new()),
             unbounded: RefCell::new(None),
@@ -92,6 +97,9 @@ impl SchemaContext {
     }
 
     pub fn namespace_snake(&self) -> String { self.namespace.join("_") }
+    /// The canonical form of the namespace: its segments joined by `::`, as
+    /// the frozen IR and the facts have it. A path (`/`) is made from the
+    /// segments where one is wanted, never compared as text.
     pub fn namespace_joined(&self) -> String { self.namespace.join("::") }
     pub fn namespace_as_path(&self) -> PathBuf { PathBuf::from(&self.namespace.join("/")) }
 

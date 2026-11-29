@@ -68,6 +68,7 @@ use crate::schema::ir::diff::{
 };
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, FrozenUnit};
+use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
 use crate::schema::ir::unverified::Encodings;
 
@@ -649,15 +650,38 @@ struct ProtocolDecl<'a> {
     functions: Vec<(&'a str, &'a [FrozenUnit])>,
 }
 
-/// The names a version's compiled schemas are split off by, as
-/// dependencies' rather than the package's own: its `dependencies`, and
-/// `std`, which is built in and never vendored (no `dep_std` entry) yet
-/// compiled into every build, so it's compared by reach like the rest.
-pub fn dependency_names<'a>(dependencies: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
-    dependencies.into_iter().chain(std::iter::once("std")).collect()
+/// Where a stored version's schemas came from. The format-3 IR records no
+/// provenance, so it is worked out here, once, from what the version does
+/// keep: the `dep_<name>` entries of its tree, and the namespace rule, which
+/// has been exact since the shadowing guard (core#256). `std` is built in and
+/// never vendored (no `dep_std` entry) yet compiled into every build, so it
+/// is its own provenance, compared by reach like a dependency.
+///
+/// This is the only place a stored schema's provenance is read off its
+/// namespace; everything that splits a package's schemas from the others'
+/// asks it.
+pub struct StoredProvenance {
+    dependencies: BTreeSet<String>,
 }
 
-/// A build tree's vendored dependencies: its `dep_<name>` entries.
+impl StoredProvenance {
+    /// The provenance of the schemas of `trees`, the vendored dependencies
+    /// of any of them being the dependencies.
+    pub fn of<'t>(trees: impl IntoIterator<Item = &'t Tree>) -> Self {
+        StoredProvenance {
+            dependencies: trees.into_iter().flat_map(vendored).map(str::to_string).collect(),
+        }
+    }
+
+    /// The provenance of one schema, from its frozen units.
+    pub fn of_schema(&self, units: &[FrozenUnit]) -> Provenance {
+        schema_namespace(units).map_or(Provenance::Own, |ns| Provenance::of_namespace(ns, &self.dependencies))
+    }
+}
+
+/// A build tree's vendored dependencies: its `dep_<name>` entries. How a
+/// version *stores* what it vendored; [`StoredProvenance`] is what says where
+/// a schema came from.
 pub fn vendored(tree: &Tree) -> impl Iterator<Item = &str> {
     tree.entries
         .iter()
@@ -670,7 +694,9 @@ pub fn vendored(tree: &Tree) -> impl Iterator<Item = &str> {
 /// core#251 doesn't hold of them is unseen, see [`StoredConfigs`]).
 struct Loaded {
     own: Schemas,
-    dependencies: Vec<Schemas>,
+    /// The other packages' schemas, by the package they came from: a
+    /// dependency's name, or `std`.
+    dependencies: BTreeMap<String, Schemas>,
     configs: StoredConfigs,
 }
 
@@ -678,25 +704,21 @@ impl Loaded {
     fn of(store: &ObjectStore, tree: &Tree) -> Result<Self> {
         use crate::schema::ir::frozen::cas::blob::load_schema_from_tree;
 
-        let dependency_names = dependency_names(vendored(tree));
+        let provenance = StoredProvenance::of([tree]);
         let mut own = vec![];
         let mut dependencies: BTreeMap<String, Schemas> = BTreeMap::new();
         for entry in &tree.entries {
             if entry.mode == EntryMode::Tree && entry.name.starts_with("schema_") {
                 let schema_tree = Tree::from_bytes(&store.read(&entry.hash)?)?;
                 let units = load_schema_from_tree(store, &schema_tree)?;
-                let first = schema_namespace(&units)
-                    .and_then(|ns| ns.split_once("::").map(|(first, _)| first))
-                    .filter(|first| dependency_names.contains(first))
-                    .map(str::to_string);
-                match first {
-                    Some(dependency) => dependencies.entry(dependency).or_default().push(units),
+                match provenance.of_schema(&units).package() {
+                    Some(package) => dependencies.entry(package.to_string()).or_default().push(units),
                     None => own.push(units),
                 }
             }
         }
         let configs = StoredConfigs::read(store, tree)?;
-        Ok(Loaded { own, dependencies: dependencies.into_values().collect(), configs })
+        Ok(Loaded { own, dependencies, configs })
     }
 
     /// The encoding declarations the version sees: its own and its
@@ -706,17 +728,14 @@ impl Loaded {
     }
 
     fn all(&self) -> impl Iterator<Item = &[Vec<FrozenUnit>]> {
-        std::iter::once(self.own.as_slice()).chain(self.dependencies.iter().map(Vec::as_slice))
+        std::iter::once(self.own.as_slice()).chain(self.dependencies.values().map(Vec::as_slice))
     }
 
     /// The package's own protocols and their functions, in order. Std's
-    /// schemas aren't the package's.
+    /// schemas aren't the package's, and aren't among its own.
     fn protocols(&self) -> Vec<ProtocolDecl<'_>> {
         let mut found = vec![];
         for units in &self.own {
-            if schema_namespace(units).is_some_and(|ns| ns == "std" || ns.starts_with("std::")) {
-                continue;
-            }
             for unit in units {
                 if let FrozenUnit::Protocol { name, functions, parameters, .. } = unit {
                     let functions = functions
@@ -810,24 +829,19 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
 /// The facts of a compiled project, as its next build would record them,
 /// when the history isn't at hand: every line and since is `version`.
 pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts {
-    let own: Schemas = context
-        .schema_contexts
-        .iter()
-        .filter_map(|s| s.borrow().frozen_schema.borrow().clone())
-        .collect();
-    let dependency_names = dependency_names(context.dependency_configs.iter().map(|(n, _)| n.as_str()));
-    let (mut mine, mut theirs) = (vec![], vec![]);
-    for units in own {
-        let first = schema_namespace(&units).and_then(|ns| ns.split_once("::").map(|(f, _)| f.to_string()));
-        if first.as_deref().is_some_and(|f| dependency_names.contains(f)) {
-            theirs.push(units);
-        } else {
-            mine.push(units);
+    // Each schema is split by the provenance it was compiled with.
+    let (mut mine, mut theirs): (Schemas, BTreeMap<String, Schemas>) = (vec![], BTreeMap::new());
+    for schema in &context.schema_contexts {
+        let schema = schema.borrow();
+        let Some(units) = schema.frozen_schema.borrow().clone() else { continue };
+        match schema.provenance.package() {
+            Some(package) => theirs.entry(package.to_string()).or_default().push(units),
+            None => mine.push(units),
         }
     }
     let loaded = Loaded {
         own: mine,
-        dependencies: vec![theirs],
+        dependencies: theirs,
         // A compiled package has all of its configs, its dependencies' too.
         configs: StoredConfigs {
             own: context.config_frozen.clone().unwrap_or_default(),
@@ -866,9 +880,6 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
     let mut encodings: BTreeMap<(String, String, String), EncodingFacts> = BTreeMap::new();
     for units in &loaded.own {
         let namespace = schema_namespace(units).unwrap_or("");
-        if namespace == "std" || namespace.starts_with("std::") {
-            continue;
-        }
         for unit in units {
             let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
             let path = protocol_path(namespace, name);
@@ -1016,13 +1027,7 @@ impl<'a> Index<'a> {
     fn of(loaded: &'a Loaded) -> Self {
         // The names of the other packages the schemas are of: what a
         // dependency's schemas are namespaced under, and `std`.
-        let packages: BTreeSet<&str> = loaded
-            .dependencies
-            .iter()
-            .flatten()
-            .filter_map(|units| schema_namespace(units))
-            .filter_map(|ns| ns.split("::").next())
-            .collect();
+        let packages: BTreeSet<&str> = loaded.dependencies.keys().map(String::as_str).collect();
         let resolver = Resolver::new(loaded.all().flatten().map(Vec::as_slice), packages);
         let mut errors = HashMap::new();
         for schemas in loaded.all() {
@@ -1362,7 +1367,7 @@ mod tests {
     fn loaded(code: &str) -> Loaded {
         let mut units = vec![FrozenUnit::Namespace("pkg::api".to_string())];
         units.extend(IncrementalInterpreter::from_source(code));
-        Loaded { own: vec![units], dependencies: vec![], configs: StoredConfigs { own_stored: true, ..Default::default() } }
+        Loaded { own: vec![units], dependencies: BTreeMap::new(), configs: StoredConfigs { own_stored: true, ..Default::default() } }
     }
 
     fn numbered(protocol: u16, functions: &[(&str, u16)]) -> ProtocolHistory {

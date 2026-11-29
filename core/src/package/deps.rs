@@ -284,6 +284,7 @@ pub(crate) fn resolve_dependency_schemas(
             // Its warnings are its authors' to act on.
             schema.warnings.get_mut().clear();
             schema.namespace = prefixed.clone();
+            schema.provenance = crate::schema::ir::provenance::Provenance::Dependency(resolved.name.clone());
             found.schemas.push(schema);
             found.sources.push((prefixed, source));
         }

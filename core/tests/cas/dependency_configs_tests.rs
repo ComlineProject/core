@@ -578,3 +578,50 @@ fn a_build_over_an_older_store_reports_what_it_couldnt_see() {
     assert_eq!(again.version_bump, VersionBump::None);
     assert_eq!(again.current_version, rebuilt.current_version);
 }
+
+// ---------- core#315: provenance ----------
+
+/// A compiled schema is stamped with the package it came from where it is
+/// brought in, and a stored version's is worked out from its `dep_<name>`
+/// entries by one rule: the two agree, so the live facts and the stored
+/// ones split the schemas the same way.
+#[test]
+fn a_schemas_provenance_is_the_package_it_came_from() {
+    use comline_core::compat::StoredProvenance;
+    use comline_core::schema::ir::provenance::Provenance;
+
+    let tmp = TempDir::new().unwrap();
+    write_acme(tmp.path(), "by_name", "");
+    let dir = write_consumer(tmp.path(), "app", BEFORE);
+    let context = compile_package(&dir).unwrap();
+
+    let live: Vec<(String, Provenance)> = context
+        .schema_contexts
+        .iter()
+        .map(|s| (s.borrow().namespace_joined(), s.borrow().provenance.clone()))
+        .collect();
+    assert!(live.contains(&("api".to_string(), Provenance::Own)), "{live:?}");
+    assert!(live.contains(&("acme::api".to_string(), Provenance::Dependency("acme".to_string()))), "{live:?}");
+    assert!(
+        live.iter().all(|(ns, p)| (*p == Provenance::Std) == (ns == "std" || ns.starts_with("std::"))),
+        "{live:?}"
+    );
+
+    // What the store holds of it says the same.
+    build(&dir).unwrap();
+    let (store, _, tree) = head(&dir);
+    let stored = StoredProvenance::of([&tree]);
+    let mut seen = 0;
+    for entry in tree.entries.iter().filter(|e| e.name.starts_with("schema_")) {
+        let units = comline_core::schema::ir::frozen::cas::blob::load_schema_from_tree(
+            &store,
+            &Tree::from_bytes(&store.read(&entry.hash).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let namespace = comline_core::schema::ir::frozen::unit::schema_namespace(&units).unwrap().to_string();
+        let expected = live.iter().find(|(ns, _)| *ns == namespace).expect("a live schema").1.clone();
+        assert_eq!(stored.of_schema(&units), expected, "{namespace}");
+        seen += 1;
+    }
+    assert_eq!(seen, live.len());
+}

@@ -578,7 +578,13 @@ pub fn model(context: &ProjectContext, version: Option<String>) -> DocModel {
         formats: size_formats(context, &protocols),
         lookup: FrozenLookup::with_packages(
             compiled.iter().map(Vec::as_slice),
-            crate::compat::dependency_names(context.dependency_configs.iter().map(|(name, _)| name.as_str())),
+            // The packages the schemas came from: the dependencies', and `std`.
+            context
+                .schema_contexts
+                .iter()
+                .filter_map(|schema| schema.borrow().provenance.package().map(str::to_string))
+                .chain(std::iter::once(crate::schema::ir::provenance::STD.to_string()))
+                .collect::<std::collections::BTreeSet<String>>(),
         ),
     };
 

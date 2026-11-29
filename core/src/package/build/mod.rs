@@ -23,7 +23,7 @@ use crate::package::config::ir::{compiler, context::ProjectContext};
 #[cfg(feature = "compiler")]
 use crate::schema::idl::constants::SCHEMA_EXTENSION;
 #[cfg(feature = "compiler")]
-use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges};
+use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges, provenance::Provenance};
 
 // External Uses
 #[cfg(feature = "compiler")]
@@ -456,8 +456,13 @@ fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, Str
 
         match crate::schema::idl::parse::parse_schema(source) {
             Ok(document) => {
-                let schema_ctx =
+                let mut schema_ctx =
                     SchemaContext::with_declarations(document.0, namespace.clone(), codemap);
+                // The package's own, or `std`'s: a dependency's are brought in
+                // already compiled, with theirs. The shadowing guard is what
+                // keeps `std` out of the package's own sources.
+                schema_ctx.provenance =
+                    Provenance::of_namespace(&namespace.join("::"), &Default::default());
                 context.add_schema_context(Rc::new(RefCell::new(schema_ctx)));
             }
             Err(diagnostics) => {

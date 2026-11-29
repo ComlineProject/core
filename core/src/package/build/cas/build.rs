@@ -200,20 +200,16 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
 
     // A package's compiled schemas include every dependency's, each under
     // the dependency's name (`shared_types::models`): those are split off
-    // and compared by reach below, `std`'s too.
-    use crate::compat::{dependency_names, vendored};
-    let dependency_names = dependency_names(vendored(old).chain(vendored(new)));
+    // by where they came from, and compared by reach below, `std`'s too.
+    use crate::compat::StoredProvenance;
+    let provenance = StoredProvenance::of([old, new]);
     type Schemas = Vec<Vec<crate::schema::ir::frozen::unit::FrozenUnit>>;
     let split = |schemas: Schemas| -> (Schemas, BTreeMap<String, Schemas>) {
         let mut own = vec![];
         let mut dependencies: BTreeMap<String, Schemas> = BTreeMap::new();
         for units in schemas {
-            let first = crate::schema::ir::frozen::unit::schema_namespace(&units)
-                .and_then(|ns| ns.split_once("::").map(|(first, _)| first))
-                .filter(|first| dependency_names.contains(first))
-                .map(str::to_string);
-            match first {
-                Some(dependency) => dependencies.entry(dependency).or_default().push(units),
+            match provenance.of_schema(&units).package() {
+                Some(package) => dependencies.entry(package.to_string()).or_default().push(units),
                 None => own.push(units),
             }
         }
