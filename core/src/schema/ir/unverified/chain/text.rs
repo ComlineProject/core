@@ -191,16 +191,23 @@ fn state(chain: &Chain, link: &PackageLink, own: &str) -> String {
     }
 }
 
-/// One line for each hop of the chain, with the state of each package on the
-/// last hop of its own. The first line is padded to start where the hops after
-/// its arrow do.
-fn chain_lines(chain: &Chain, own: &str) -> Vec<String> {
-    let texts = hops(chain, own);
-    let width = texts
+/// The width of the widest hop of the chains shown, so that the package
+/// states of every chain of a note start in the one column.
+fn hop_width(chains: &[&Chain], own: &str) -> usize {
+    chains
         .iter()
+        .take(MAX_SHOWN)
+        .flat_map(|chain| hops(chain, own))
         .map(|text| text.chars().count())
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// One line for each hop of the chain, with the state of each package on the
+/// last hop of its own, in the column `width` wide. The first line is padded
+/// to start where the hops after its arrow do.
+fn chain_lines(chain: &Chain, own: &str, width: usize) -> Vec<String> {
+    let texts = hops(chain, own);
     let mut lines = vec![];
     if chain.hops.is_empty() {
         for link in &chain.links {
@@ -265,6 +272,7 @@ pub fn note(protocol: &str, guarantee: &str, chains: &[&Chain], own: &str) -> Ve
         .iter()
         .filter(|chain| chain.links.first().is_some_and(PackageLink::unacknowledged))
         .count();
+    let width = hop_width(chains, own);
     let mut lines = vec![];
     if total == 1 {
         let chain = chains[0];
@@ -275,7 +283,7 @@ pub fn note(protocol: &str, guarantee: &str, chains: &[&Chain], own: &str) -> Ve
             format!("`{protocol}` gives up `{guarantee}` through 1 chain, from {from}:")
         });
         lines.extend(
-            chain_lines(chain, own)
+            chain_lines(chain, own, width)
                 .into_iter()
                 .map(|line| format!("  {line}")),
         );
@@ -298,7 +306,7 @@ pub fn note(protocol: &str, guarantee: &str, chains: &[&Chain], own: &str) -> Ve
             format!("  {}. from {from}", index + 1)
         });
         lines.extend(
-            chain_lines(chain, own)
+            chain_lines(chain, own, width)
                 .into_iter()
                 .map(|line| format!("   {line}")),
         );
