@@ -40,6 +40,25 @@ pub mod grammar {
         pub value: String,
     }
 
+    /// A hop of a chain, as a consumer's `accept_unverified` pins it (core#317):
+    /// the full namespace with `::` and `.` before a member,
+    /// `shop::orders::Order.blob`, with the package's short id after its name
+    /// (`blobs#1a2b3c4d::api::Blob`) where two packages on a chain share a name.
+    ///
+    /// A *value* only, never a key. The pattern needs a `.member` or a `#id`,
+    /// so it can't match anything [`NamespacedKey`] does (a hop with neither is
+    /// written, and parsed, as a `Value::Namespaced`), and the longest match
+    /// takes the rest. A segment has no `-`, unlike a diagnostic code's, since
+    /// a package, schema, type or member is an identifier.
+    #[derive(Debug, Clone)]
+    pub struct HopPath {
+        #[rust_sitter::leaf(
+            pattern = r"[a-zA-Z_][a-zA-Z0-9_]*(#[0-9a-f]{8}(::[a-zA-Z_][a-zA-Z0-9_]*)+(\.[a-zA-Z_][a-zA-Z0-9_]*)?|(::[a-zA-Z_][a-zA-Z0-9_]*)+\.[a-zA-Z_][a-zA-Z0-9_]*)",
+            transform = |v| v.to_string()
+        )]
+        pub value: String,
+    }
+
     #[derive(Debug, Clone)]
     pub struct ItemVersionMeta {
         #[rust_sitter::leaf(pattern = r"[a-zA-Z0-9_]+(::[a-zA-Z0-9_]+)*#[a-zA-Z0-9_\.]+", transform = |v| v.to_string())]
@@ -61,6 +80,8 @@ pub mod grammar {
         Dictionary(Dictionary),
         Variable(Variable),
         Namespaced(NamespacedKey),
+        /// A hop with a `.member` or a `#id`; see [`HopPath`].
+        Hop(HopPath),
         Identifier(Identifier),
     }
 
