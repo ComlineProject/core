@@ -15,13 +15,16 @@
 //!    else its package's. It gives up `bounded_size` when anything it reaches,
 //!    through any chain of types, schemas and packages, has a string or list
 //!    without a maximum, or contains itself without `@max_depth`.
-//! 2. **Where bounds are checked** ([`bounds_errors`]). A position without a
-//!    maximum is allowed only where every protocol reaching it says
-//!    `@unverified`. "Reaching" is within the schema that declares the
-//!    position: a type no protocol of its own schema reaches must be bounded,
-//!    because another package can use it (`bounded/other-schema-*`). A type
-//!    another schema declares that holds such a position is one where it is
-//!    named (`chain/*`).
+//! 2. **Where bounds are checked** ([`bounds_errors`], and `chains`). A
+//!    position without a maximum is allowed only where a marker of its own
+//!    package is on the way to it: from each protocol, every path to a cause;
+//!    and from a type no protocol of its own schema reaches, each position of
+//!    its own, because another package can use it (`bounded/other-schema-*`).
+//!    A marker covers what is reached through the element it is on, on a
+//!    protocol, its function, an argument, a field or a struct, and only its own
+//!    package's counts: each package that reaches a cause acknowledges it once,
+//!    and the origin's marker satisfies only the origin (`chain/*`; docs#162,
+//!    *Chains: once per package, never inherited*).
 //! 3. **Acknowledgement** ([`protocol_errors`]). A protocol is acknowledged for
 //!    what its marker covers (plain: all; keyed: the keys listed, which has to
 //!    include everything it gives up and no key that isn't a guarantee), plus
@@ -124,7 +127,7 @@ fn reaches_unbounded(m: &Model, tys: &[Ty]) -> bool {
 }
 
 /// The handshake a protocol has: its own, else its package's, else `comline@1`.
-fn effective_handshake(m: &Model, p: ProtocolId) -> Handshake {
+pub fn effective_handshake(m: &Model, p: ProtocolId) -> Handshake {
     match m.protocol(p).handshake {
         Handshake::Default => m.packages[p.pkg].handshake,
         own => own,
@@ -145,60 +148,17 @@ pub fn given_up(m: &Model, p: ProtocolId) -> BTreeSet<G> {
 
 // ---- 2. Where bounds are checked ----
 
-fn schema_of(id: TypeId) -> (usize, usize) {
-    (id.pkg, id.schema)
-}
-
-/// Whether `ty` names a type another schema declares that reaches a position
-/// without a maximum.
-fn names_foreign_unbounded(m: &Model, here: (usize, usize), ty: &Ty) -> bool {
-    match of(ty) {
-        Some(id) => schema_of(id) != here && reaches_unbounded(m, std::slice::from_ref(ty)),
-        None => false,
-    }
-}
-
-/// Every position without a maximum that isn't allowed, in package `pkg`.
+/// Every position without a maximum that isn't acknowledged, in package `pkg`:
+/// each path from a protocol to a cause, and each position of a struct no
+/// protocol of its schema reaches, has to have a marker of this package on it
+/// (`chains::unacknowledged` says where, and why a path of another package's
+/// marker is no use). Another package's marker, the origin's included, never
+/// stands in for it.
 pub fn bounds_errors(m: &Model, pkg: usize) -> Vec<String> {
-    let mut errors = vec![];
-    for (schema, s) in m.packages[pkg].schemas.iter().enumerate() {
-        let here = (pkg, schema);
-        // A struct with a position of its own without a maximum is reached
-        // by the protocols of this schema, and each says `@unverified`.
-        for idx in 0..s.structs.len() {
-            let id = TypeId { pkg, schema, idx };
-            let fields = &m.strukt(id).fields;
-            if !(holds_own_unbounded(m, id) || fields.iter().any(|t| names_foreign_unbounded(m, here, t))) {
-                continue;
-            }
-            // Reaching goes through this schema's own types only: a path
-            // through another schema's type ends there.
-            let reaching: Vec<&Protocol> = s.protocols.iter().filter(|q| reaches_in_schema(m, here, &q.args, id)).collect();
-            if reaching.is_empty() || reaching.iter().any(|q| q.marker.is_none()) {
-                errors.push(format!("[bounds] {}: a position without a maximum, and not every protocol reaching it says `@unverified`", m.type_name(id)));
-            }
-        }
-        // A protocol's own arguments.
-        for (idx, q) in s.protocols.iter().enumerate() {
-            let own = q.args.iter().any(is_unbounded_value) || q.args.iter().any(|t| names_foreign_unbounded(m, here, t));
-            if own && q.marker.is_none() {
-                errors.push(format!("[bounds] {}: an argument without a maximum, and no `@unverified`", m.protocol_name(ProtocolId { pkg, schema, idx })));
-            }
-        }
-    }
-    errors
-}
-
-/// Whether `target` is reached from `tys` by fields declared in schema `here`.
-fn reaches_in_schema(m: &Model, here: (usize, usize), tys: &[Ty], target: TypeId) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut work: Vec<TypeId> = tys.iter().filter_map(of).filter(|id| schema_of(*id) == here).collect();
-    while let Some(id) = work.pop() {
-        if seen.insert(id) {
-            work.extend(m.strukt(id).fields.iter().filter_map(of).filter(|t| schema_of(*t) == here));
-        }
-    }
-    seen.contains(&target)
+    crate::chains::unacknowledged(m, pkg)
+        .into_iter()
+        .map(|at| format!("[bounds] {at}: a position without a maximum, and no `@unverified` of the package on the way to it"))
+        .collect()
 }
 
 // ---- 3 and 4. Acknowledgement and the gate ----
@@ -238,7 +198,13 @@ pub fn protocol_errors(m: &Model, p: ProtocolId) -> Vec<String> {
         }
     }
     // A marker covers its own listing, the package what it covers.
-    let missing: Vec<&str> = given.iter().filter(|g| !listed.contains(g) && !covered.contains(g)).map(|g| g.name()).collect();
+    // `bounded_size` is acknowledged where its causes are, on the way to each
+    // (`bounds_errors`), and not by the protocol's marker alone.
+    let missing: Vec<&str> = given
+        .iter()
+        .filter(|g| **g != G::BoundedSize && !listed.contains(g) && !covered.contains(g))
+        .map(|g| g.name())
+        .collect();
     if !missing.is_empty() {
         errors.push(format!("[marker] {name}: gives up {missing:?} without saying why"));
     }
@@ -250,7 +216,10 @@ pub fn package_errors(m: &Model, pkg: usize) -> Vec<String> {
     let package = &m.packages[pkg];
     let mut errors = vec![];
 
-    let marked = package.schemas.iter().flat_map(|s| &s.protocols).any(|q| q.marker.is_some());
+    let marked = package.schemas.iter().any(|s| {
+        s.protocols.iter().any(|q| q.marker.is_some() || q.function_mark.is_some() || q.arg_marks.iter().any(Option::is_some))
+            || s.structs.iter().any(|st| st.mark.is_some() || st.field_marks.iter().any(Option::is_some))
+    });
     if (marked || package.unverified.is_some()) && !package.gate {
         errors.push(format!("[gate] p{pkg}: `unverified` used, and the package's settings don't allow it"));
     }

@@ -34,6 +34,25 @@ pub enum AckSpec {
     Keys(u8),
 }
 
+/// A marker below the protocol, drawn: none, the plain form, or the keyed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InnerSpec {
+    #[default]
+    Nothing,
+    Plain,
+    Keyed,
+}
+
+impl InnerSpec {
+    pub fn mark(self) -> Option<Inner> {
+        match self {
+            InnerSpec::Nothing => None,
+            InnerSpec::Plain => Some(Inner::Plain),
+            InnerSpec::Keyed => Some(Inner::Keyed),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TyKind {
     Str { bounded: bool },
@@ -46,12 +65,16 @@ pub enum TyKind {
 pub struct TySpec {
     pub kind: TyKind,
     pub pick: u8,
+    /// A marker on the field or argument that holds it.
+    pub mark: InnerSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructSpec {
     pub max_depth: bool,
     pub fields: Vec<TySpec>,
+    /// A marker on the struct.
+    pub mark: InnerSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +82,8 @@ pub struct ProtocolSpec {
     pub handshake: Handshake,
     pub marker: AckSpec,
     pub args: Vec<TySpec>,
+    /// A marker on its function.
+    pub mark: InnerSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,8 +238,26 @@ impl Spec {
                 .schemas
                 .iter()
                 .map(|s| Schema {
-                    structs: s.structs.iter().map(|st| Struct { max_depth: st.max_depth, fields: vec![] }).collect(),
-                    protocols: s.protocols.iter().map(|q| Protocol { handshake: q.handshake, marker: None, args: vec![] }).collect(),
+                    structs: s
+                        .structs
+                        .iter()
+                        .map(|st| Struct {
+                            max_depth: st.max_depth,
+                            mark: st.mark.mark(),
+                            field_marks: st.fields.iter().map(|f| f.mark.mark()).collect(),
+                            ..Struct::default()
+                        })
+                        .collect(),
+                    protocols: s
+                        .protocols
+                        .iter()
+                        .map(|q| Protocol {
+                            handshake: q.handshake,
+                            function_mark: q.mark.mark(),
+                            arg_marks: q.args.iter().map(|a| a.mark.mark()).collect(),
+                            ..Protocol::default()
+                        })
+                        .collect(),
                 })
                 .collect();
             m.packages.push(Package {
@@ -323,13 +366,22 @@ impl Model {
                 let idx = *strukt as usize % count;
                 let owner = TypeId { pkg: p, schema, idx };
                 let ty = resolve_ty(&m, (p, schema), Some(owner), *ty);
-                let fields = &mut m.packages[p].schemas[schema].structs[idx].fields;
+                let mark = match change {
+                    Change::AddField { ty, .. } | Change::SwapField { ty, .. } => ty.mark.mark(),
+                    _ => None,
+                };
+                let st = &mut m.packages[p].schemas[schema].structs[idx];
+                st.field_marks.resize(st.fields.len(), None);
                 match change {
-                    Change::SwapField { field, .. } if !fields.is_empty() => {
-                        let at = *field as usize % fields.len();
-                        fields[at] = ty;
+                    Change::SwapField { field, .. } if !st.fields.is_empty() => {
+                        let at = *field as usize % st.fields.len();
+                        st.fields[at] = ty;
+                        st.field_marks[at] = mark;
                     }
-                    _ => fields.push(ty),
+                    _ => {
+                        st.fields.push(ty);
+                        st.field_marks.push(mark);
+                    }
                 }
             }
             Change::SetHandshake { pkg: p, handshake } => {
