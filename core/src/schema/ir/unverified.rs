@@ -52,6 +52,7 @@
 //! [`Acknowledgement`]), as additive data on the protocol.
 
 pub mod chain;
+pub mod pin;
 
 use crate::encodings::{official, EncodingKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;

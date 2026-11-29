@@ -329,6 +329,25 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
                 rendered.join("\n\n")
             ));
         }
+        // A protocol with more chains than a consumer can accept one by one is
+        // refused here, in its own package, so that nobody publishes one that
+        // can't be accepted (core#317).
+        let too_many = {
+            let schema = schema_context.borrow();
+            let held = schema.protocol_chains.borrow();
+            too_many_chains(&frozen_units, &held)
+        };
+        if !too_many.is_empty() {
+            let rendered: Vec<String> = too_many
+                .iter()
+                .map(|error| schema_context.borrow().render(error))
+                .collect();
+            schema_errors.push(format!(
+                "Schema '{}' has protocols with too many chains:\n{}",
+                namespace_joined,
+                rendered.join("\n\n")
+            ));
+        }
         let unbounded = bounded.errors;
         strict_errors.extend(bounded.strict);
         strict_errors.extend(crate::schema::ir::compiler::strict::check_keyed(&frozen_units, &strict));
@@ -797,6 +816,38 @@ fn dependency_ref(project_context: &ProjectContext, name: &str) -> PackageRef {
         .find(|(dependency, _)| dependency == name)
         .and_then(|(_, units)| crate::package::config::ir::frozen::package_id(units));
     PackageRef::named(name, id.map(str::to_string))
+}
+
+const TOO_MANY_CHAINS: crate::diagnostics::DiagnosticCode =
+    crate::diagnostics::DiagnosticCode::error("unverified::too-many-chains");
+
+/// The protocols of `units` with more chains to what they give up than a
+/// consumer's acceptance can pin ([`crate::schema::ir::unverified::pin::too_many`]),
+/// each as an error that says to bound the shared type or field: a marker
+/// removes no chain, so asking for a narrower one would be no help.
+fn too_many_chains(
+    units: &[FrozenUnit],
+    protocol_chains: &HashMap<String, Chains>,
+) -> Vec<crate::diagnostics::Diagnostic> {
+    use crate::schema::ir::unverified::pin;
+
+    let mut errors = vec![];
+    for unit in units {
+        let FrozenUnit::Protocol { name, span, .. } = unit else {
+            continue;
+        };
+        let Some(chains) = protocol_chains.get(name) else {
+            continue;
+        };
+        if pin::too_many(chains) {
+            errors.push(
+                crate::diagnostics::Diagnostic::new(TOO_MANY_CHAINS, pin::too_many_message(name))
+                    .with_help(pin::TOO_MANY_HELP)
+                    .with_span(*span),
+            );
+        }
+    }
+    errors
 }
 
 const UNSEEN: crate::diagnostics::DiagnosticCode = crate::diagnostics::DiagnosticCode::error("unverified::unseen");

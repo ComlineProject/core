@@ -194,6 +194,20 @@ impl ProjectContext {
         namespace: &[String],
         protocol: &str,
     ) -> Option<crate::schema::ir::unverified::chain::Chains> {
+        self.protocol_chains_as(namespace, protocol, None)
+    }
+
+    /// [`Self::protocol_chains`], with the package being built named `alias`
+    /// where `namespace` is its own: a consumer names a dependency by the name
+    /// it gives it (`shop`), which is not always what the dependency calls
+    /// itself, and a chain it pins has to say so. What a dependency reached is
+    /// named as the dependency names it, as in [`Self::protocol_chains`].
+    pub fn protocol_chains_as(
+        &self,
+        namespace: &[String],
+        protocol: &str,
+        alias: Option<&str>,
+    ) -> Option<crate::schema::ir::unverified::chain::Chains> {
         use crate::schema::ir::unverified::chain::PackageRef;
 
         let schema = self.schema_contexts.iter().find(|s| s.borrow().namespace == namespace)?;
@@ -202,7 +216,9 @@ impl ProjectContext {
         let package = match namespace.first().and_then(|first| self.dependency_configs.iter().find(|(name, _)| name == first)) {
             Some((name, units)) => PackageRef::named(name.clone(), id_of(units)),
             None => PackageRef::named(
-                self.config.name.value.to_string(),
+                alias
+                    .map(str::to_string)
+                    .unwrap_or_else(|| self.config.name.value.to_string()),
                 id_of(self.config_frozen.as_deref().unwrap_or(&[])),
             ),
         };

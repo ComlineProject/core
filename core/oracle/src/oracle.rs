@@ -37,10 +37,15 @@
 //!    name `bounded_size` or anything that isn't a guarantee
 //!    (`package/wrong-scope`).
 //! 5. **Acceptance** ([`acceptance_errors`]). A consumer's
-//!    `accept_unverified` under each dependency has to equal, as a set, what
-//!    every protocol of that dependency's package, and of what it depends on,
-//!    gives up, whenever that is anything (`acceptance/*`, `chain/*`).
-//!    Entries for protocols that give up nothing are not read.
+//!    `accept_unverified` under each dependency has to cover what every
+//!    protocol of that dependency's package, and of what it depends on, gives
+//!    up, whenever that is anything (`acceptance/*`, `chain/*`). In the set form
+//!    it has to equal, as a set, the guarantees. Pinned (docs#162, *Pinned to
+//!    the causes*; core#317), every chain to every cause has to be listed
+//!    ([`pins`]): a hop is one the oracle's chains pass through, a chain with
+//!    none is the setting's token or, for a value in an argument, the entry. A
+//!    chain listed that is not given up is only a warning. Entries for
+//!    protocols that give up nothing are not read.
 //!
 //! A package is judged by its own settings, so a build is every package in
 //! the closure being sound on its own and every one of its dependency edges
@@ -239,6 +244,61 @@ pub fn package_errors(m: &Model, pkg: usize) -> Vec<String> {
 
 // ---- 5. Acceptance ----
 
+/// The chains to each cause `p` gives up, as a consumer pins them (core#317):
+/// for `bounded_size`, the hops of each chain through types, and for a value
+/// without a maximum written directly in an argument the entry
+/// (`P0S0Q0.f(a1)`), since the cause is that position; for the handshake, the
+/// setting's token, `@handshake = none` where the protocol writes its own and
+/// `handshake = none` where it takes the package's.
+pub fn pins(m: &Model, p: ProtocolId) -> BTreeMap<G, BTreeSet<Pin>> {
+    let mut out: BTreeMap<G, BTreeSet<Pin>> = BTreeMap::new();
+    for chain in crate::chains::chains(m, p) {
+        if !chain.hops.is_empty() {
+            let hops = chain
+                .hops
+                .iter()
+                .map(|hop| crate::chains::hop_text(m, hop))
+                .collect();
+            out.entry(G::BoundedSize)
+                .or_default()
+                .insert(Pin::Hops(hops));
+        }
+    }
+    for (n, ty) in m.protocol(p).args.iter().enumerate() {
+        if is_unbounded_value(ty) {
+            out.entry(G::BoundedSize)
+                .or_default()
+                .insert(Pin::Cause(format!("{}.f(a{n})", m.protocol_name(p))));
+        }
+    }
+    if effective_handshake(m, p) == Handshake::None {
+        let token = if m.protocol(p).handshake != Handshake::Default {
+            "@handshake = none"
+        } else {
+            "handshake = none"
+        };
+        for g in [G::SchemaAgreement, G::EncodingAgreement] {
+            out.entry(g)
+                .or_default()
+                .insert(Pin::Cause(token.to_string()));
+        }
+    }
+    out
+}
+
+/// The chains `p` gives up through that `listed` doesn't pin.
+pub fn unpinned(m: &Model, p: ProtocolId, listed: &Pins) -> Vec<(G, Pin)> {
+    let mut out = vec![];
+    for (g, chains) in pins(m, p) {
+        for pin in chains {
+            if !listed.get(&g).is_some_and(|l| l.contains(&pin)) {
+                out.push((g, pin));
+            }
+        }
+    }
+    out
+}
+
 /// What `pkg` fails to accept of each dependency.
 pub fn acceptance_errors(m: &Model, pkg: usize) -> Vec<String> {
     let mut errors = vec![];
@@ -247,6 +307,12 @@ pub fn acceptance_errors(m: &Model, pkg: usize) -> Vec<String> {
             let name = m.protocol_name(p);
             let given = given_up(m, p);
             if given.is_empty() {
+                continue;
+            }
+            if let Some(listed) = dep.pinned.get(&name) {
+                for (g, pin) in unpinned(m, p, listed) {
+                    errors.push(format!("[acceptance] p{pkg}: {name} now gives up {} through {pin:?}, which isn't pinned", g.name()));
+                }
                 continue;
             }
             let accepted: Option<BTreeSet<G>> = dep.accepts.get(&name).map(|set| set.iter().copied().collect());

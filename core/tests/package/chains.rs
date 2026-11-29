@@ -213,8 +213,10 @@ fn a_type_another_schema_of_the_package_declares_continues_the_chain() {
 }
 
 #[test]
-fn a_chain_is_capped_and_says_so() {
-    // Ten levels of two fields each: 2^9 paths to the string at the bottom.
+fn a_protocol_with_more_chains_than_are_kept_is_refused_in_its_own_package() {
+    // Nine levels of two fields each: 2^9 paths to the string at the bottom,
+    // of which core keeps `MAX_CHAINS`, and a consumer could not accept one by
+    // one (core#317). The protocol is marked, so nothing else is wrong.
     let mut schema = String::new();
     for level in 0..9 {
         schema.push_str(&format!(
@@ -224,9 +226,38 @@ fn a_chain_is_capped_and_says_so() {
     }
     schema.push_str("struct L9 {\n    data: string\n}\n\n");
     schema.push_str("@unverified = \"deep\"\nprotocol Orders {\n    function send(o: L0);\n}\n");
+    let error = PackageSources::new()
+        .config(app_config(""))
+        .schema(["api"], &schema)
+        .compile()
+        .map(|_| ())
+        .unwrap_err();
+    let error = format!("{error:?}");
+    assert!(error.contains("unverified::too-many-chains"), "{error}");
+    assert!(
+        error.contains("protocol `Orders` has more than 256 chains"),
+        "{error}"
+    );
+    // What to do about it: a marker removes no chain, so it isn't asked for.
+    assert!(
+        error.contains("bound the shared type or the field"),
+        "{error}"
+    );
+    assert!(!error.contains("narrower marker"), "{error}");
+}
+
+#[test]
+fn exactly_as_many_chains_as_a_consumer_can_accept_is_allowed() {
+    // 256 fields, each a string without a maximum: 256 chains of one hop.
+    let fields: String = (0..MAX_CHAINS)
+        .map(|n| format!("    f{n}: string\n"))
+        .collect();
+    let schema = format!(
+        "struct Wide {{\n{fields}}}\n\n@unverified = \"wide\"\nprotocol Orders {{\n    function send(w: Wide);\n}}\n"
+    );
     let chains = api(&compile(&[("api", &schema)]), "Orders").unwrap();
     assert_eq!(chains.chains.len(), MAX_CHAINS);
-    assert!(chains.truncated);
+    assert!(!chains.truncated);
 }
 
 // ---- Package settings and encodings ----

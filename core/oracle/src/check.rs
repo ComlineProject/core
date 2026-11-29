@@ -93,6 +93,11 @@ pub struct Stats {
     pub chains_acknowledged_below: u32,
     /// Refusals for a position without a maximum, the error naming the oracle's.
     pub positions_named: u32,
+    /// Acceptances pinned to chains (core#317) that the oracle judged: the
+    /// protocol gives something up.
+    pub pins_judged: u32,
+    /// Of those, the ones that left a chain unpinned, which a build refuses.
+    pub pins_refused: u32,
 }
 
 impl Stats {
@@ -107,6 +112,8 @@ impl Stats {
         self.chains_across_packages += other.chains_across_packages;
         self.chains_acknowledged_below += other.chains_acknowledged_below;
         self.positions_named += other.positions_named;
+        self.pins_judged += other.pins_judged;
+        self.pins_refused += other.pins_refused;
         for (k, v) in &other.refused_for {
             *self.refused_for.entry(k).or_default() += v;
         }
@@ -117,6 +124,21 @@ impl Stats {
 
     fn count(&mut self, m: &Model) {
         self.graphs += 1;
+        for pkg in m.closure(m.root()) {
+            for dep in &m.packages[pkg].deps {
+                for p in m.protocols_of(&m.closure(dep.on)) {
+                    if let Some(listed) = dep
+                        .pinned
+                        .get(&m.protocol_name(p))
+                        .filter(|_| !crate::oracle::given_up(m, p).is_empty())
+                    {
+                        self.pins_judged += 1;
+                        self.pins_refused +=
+                            !crate::oracle::unpinned(m, p, listed).is_empty() as u32;
+                    }
+                }
+            }
+        }
         match predict(m, m.root()) {
             Prediction::Fails(reasons) => {
                 self.refused += 1;

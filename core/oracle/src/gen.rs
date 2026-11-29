@@ -77,10 +77,13 @@ fn change_ty() -> impl Strategy<Value = TySpec> {
 
 fn accept() -> impl Strategy<Value = AcceptSpec> {
     prop_oneof![
-        10 => Just(AcceptSpec::Exact),
+        6 => Just(AcceptSpec::Exact),
+        5 => Just(AcceptSpec::Pinned),
         1 => Just(AcceptSpec::Omit),
         1 => (0u8..32).prop_map(AcceptSpec::Set),
         1 => (1u8..32).prop_map(AcceptSpec::Plus),
+        1 => any::<u8>().prop_map(AcceptSpec::PinnedWithout),
+        1 => Just(AcceptSpec::PinnedPlus),
     ]
 }
 

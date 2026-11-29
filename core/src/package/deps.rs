@@ -161,11 +161,16 @@ pub(crate) fn resolve_with(
 }
 
 /// Every `@unverified` protocol in a dependency has to be accepted by the
-/// consumer, under that dependency in its `config.idp`, for exactly the set
-/// it gives up. Not a diagnostic with a level: if it could be lowered,
-/// accepting would mean nothing.
+/// consumer, under that dependency in its `config.idp`: pinned to the chains to
+/// each cause it gives up (core#317), so that a new cause asks again, or, in
+/// the set form of format 3, for exactly the set. Not a diagnostic with a
+/// level: if it could be lowered, accepting would mean nothing.
+///
+/// A protocol the build has no chains for is refused whatever is written: a
+/// dependency judged without seeing it counts as given up (fail closed).
 fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()> {
-    use crate::schema::ir::unverified;
+    use crate::package::config::dependency::Acceptance;
+    use crate::schema::ir::unverified::{self, pin};
 
     let mut problems = Vec::new();
     for schema_ctx in &context.schema_contexts {
@@ -173,25 +178,60 @@ fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()
         let frozen_ref = schema_ref.frozen_schema.borrow();
         let Some(units) = frozen_ref.as_ref() else { continue };
         for (protocol, set, reason) in unverified::protocols(units) {
-            let accepted = dep.accept_unverified.get(protocol);
-            if accepted.map(Vec::as_slice) == Some(set) {
-                continue;
-            }
+            let chains = context.protocol_chains_as(
+                &schema_ref.namespace,
+                protocol,
+                Some(dep.name.as_str()),
+            );
             let given_up = unverified::describe(set);
             let reason = reason.map(|r| format!(": {r}")).unwrap_or_default();
-            let what = match accepted {
-                None => format!("protocol `{protocol}` is unverified, giving up {given_up}{reason}"),
-                Some(old) => format!(
-                    "protocol `{protocol}` now gives up {given_up}{reason}; it was accepted for {}",
-                    if old.is_empty() { "nothing".to_string() } else { unverified::describe(old) }
-                ),
-            };
-            problems.push(format!(
-                "{what}\n  help: accept it under the dependency in config.idp:\n    \
-                 {} = {{ accept_unverified = {{ {protocol} = {} }} }}",
-                dep.name,
-                unverified::written(set)
-            ));
+            match dep.accept_unverified.get(protocol) {
+                Some(Acceptance::Set(accepted)) if accepted.as_slice() == set => {
+                    if chains.is_none() {
+                        problems.push(pin::judge(&dep.name, protocol, set, None, &pin::Pins::new()).refusal.unwrap_or_default());
+                        continue;
+                    }
+                    tracing::warn!(
+                        "dependency '{}': `{protocol}` is accepted as a set of guarantees, which pins no chain, \
+                         so a new cause behind one of them isn't asked about; `comline deps accept {}::{protocol}` pins it",
+                        dep.name,
+                        dep.name
+                    );
+                }
+                Some(Acceptance::Set(old)) => problems.push(format!(
+                    "protocol `{protocol}` now gives up {given_up}{reason}; it was accepted for {}\n  help: accept it under \
+                     the dependency in config.idp:\n    {} = {{ accept_unverified = {{ {protocol} = {} }} }}",
+                    if old.is_empty() { "nothing".to_string() } else { unverified::describe(old) },
+                    dep.name,
+                    unverified::written(set)
+                )),
+                Some(Acceptance::Pinned(pins)) => {
+                    let verdict = pin::judge(&dep.name, protocol, set, chains.as_ref(), pins);
+                    for stale in &verdict.stale {
+                        tracing::warn!("dependency '{}': {stale}", dep.name);
+                    }
+                    problems.extend(verdict.refusal);
+                }
+                None => {
+                    // Nothing accepted: shown with the pins it would take.
+                    let verdict = pin::judge(&dep.name, protocol, set, chains.as_ref(), &pin::Pins::new());
+                    let Some(live) = chains.as_ref().map(|chains| pin::live(chains, &dep.name)).filter(|live| {
+                        !live.too_many && live.unseen.is_empty() && !live.pins.is_empty()
+                    }) else {
+                        problems.extend(verdict.refusal);
+                        continue;
+                    };
+                    let entry = std::collections::BTreeMap::from([(protocol.to_string(), Acceptance::Pinned(live.pins()))]);
+                    problems.push(format!(
+                        "protocol `{protocol}` is unverified, giving up {given_up}{reason}\n  help: accept it with \
+                         `comline deps accept {}::{protocol}`, or under the dependency in config.idp:\n    {} = {{\n        \
+                         accept_unverified = {}\n    }}",
+                        dep.name,
+                        dep.name,
+                        unverified::pin::written_pins(&entry, "        ", "    ")
+                    ));
+                }
+            }
         }
     }
     if problems.is_empty() {
@@ -644,6 +684,7 @@ fn git_output(dir: &Path, args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::config::dependency::{Acceptance, ChainPin};
     use crate::schema::ir::frozen::unit::Guarantee;
 
     /// End to end: a consumer package whose schema `use`s a type from a
@@ -912,7 +953,8 @@ mod tests {
 
     fn accepting(set: &[Guarantee]) -> DependencyConfig {
         let mut dep = path_dep("billing", "billing", None);
-        dep.accept_unverified.insert("Billing".to_string(), set.to_vec());
+        dep.accept_unverified
+            .insert("Billing".to_string(), Acceptance::Set(set.to_vec()));
         dep
     }
 
@@ -926,10 +968,17 @@ mod tests {
         let err = resolve(&path_dep("billing", "billing", None)).unwrap_err().to_string();
         assert!(err.contains("protocol `Billing` is unverified"), "{err}");
         assert!(err.contains("the 2009 gateway"), "{err}");
+        // What it shows to write is the pinned form, with the chain: this
+        // protocol's own `@handshake`.
+        assert!(
+            err.contains("comline deps accept billing::Billing"),
+            "{err}"
+        );
         assert!(
             err.contains(
-                "billing = { accept_unverified = { Billing = \
-                 [\"schema_agreement\", \"encoding_agreement\"] } }"
+                "        accept_unverified = {\n            Billing = {\n                \
+                 schema_agreement = [[\"@handshake = none\"]]\n                \
+                 encoding_agreement = [[\"@handshake = none\"]]\n            }\n        }"
             ),
             "{err}"
         );
@@ -1124,7 +1173,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             deps["billing"].accept_unverified["Billing"],
-            [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]
+            Acceptance::Set(vec![
+                Guarantee::SchemaAgreement,
+                Guarantee::EncodingAgreement
+            ])
         );
 
         let err = parse("accept_unverified = { Billing = [\"schema\"] }").unwrap_err();
@@ -1181,9 +1233,174 @@ mod tests {
         assert!(err.contains("protocol `Orders` is unverified, giving up bounded size"), "{err}");
 
         let mut accepting = path_dep("b", "b", None);
-        accepting.accept_unverified.insert("Orders".to_string(), vec![Guarantee::BoundedSize]);
-        accepting.accept_unverified.insert("Upload".to_string(), vec![Guarantee::BoundedSize]);
+        accepting.accept_unverified.insert(
+            "Orders".to_string(),
+            Acceptance::Set(vec![Guarantee::BoundedSize]),
+        );
+        accepting.accept_unverified.insert(
+            "Upload".to_string(),
+            Acceptance::Set(vec![Guarantee::BoundedSize]),
+        );
         resolve(&accepting).expect("accepted for exactly its set");
+    }
+
+    fn pinned(pins: &[(Guarantee, &[ChainPin])]) -> Acceptance {
+        Acceptance::Pinned(
+            pins.iter()
+                .map(|(g, chains)| (*g, chains.iter().cloned().collect()))
+                .collect(),
+        )
+    }
+
+    fn token(text: &str) -> ChainPin {
+        ChainPin::Cause(text.to_string())
+    }
+
+    fn hops(hops: &[&str]) -> ChainPin {
+        ChainPin::Hops(hops.iter().map(|hop| hop.to_string()).collect())
+    }
+
+    #[test]
+    fn a_pinned_acceptance_matches_the_chains_not_the_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_unverified_package(&tmp.path().join("billing"));
+        let cache = tmp.path().join("cache");
+        let resolve = |dep: &DependencyConfig| resolve(dep, tmp.path(), &cache).map(|_| ());
+        let accepting = |entry: Acceptance| {
+            let mut dep = path_dep("billing", "billing", None);
+            dep.accept_unverified.insert("Billing".to_string(), entry);
+            dep
+        };
+        // `Billing` writes its own `@handshake = "none"`, which gives up both.
+        let own = [token("@handshake = none")];
+        resolve(&accepting(pinned(&[
+            (Guarantee::SchemaAgreement, &own),
+            (Guarantee::EncodingAgreement, &own),
+        ])))
+        .expect("every chain is pinned");
+
+        // One guarantee pinned: the other has a cause that was not accepted.
+        let err = resolve(&accepting(pinned(&[(Guarantee::SchemaAgreement, &own)])))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`encoding_agreement` through a cause that was not accepted"),
+            "{err}"
+        );
+        assert!(err.contains("NEW  \"@handshake = none\""), "{err}");
+        assert!(
+            err.contains("comline deps accept billing::Billing"),
+            "{err}"
+        );
+
+        // Pinned to the package's setting, which isn't this protocol's cause.
+        let package = [token("handshake = none")];
+        let err = resolve(&accepting(pinned(&[
+            (Guarantee::SchemaAgreement, &package),
+            (Guarantee::EncodingAgreement, &package),
+        ])))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("NEW  \"@handshake = none\""), "{err}");
+
+        // A pin for a chain it no longer gives up is a warning, not a refusal.
+        let extra = [
+            token("@handshake = none"),
+            hops(&["billing::api::Gone.field"]),
+        ];
+        resolve(&accepting(pinned(&[
+            (Guarantee::SchemaAgreement, &extra),
+            (Guarantee::EncodingAgreement, &own),
+        ])))
+        .expect("a stale pin is only a warning");
+    }
+
+    /// `a`'s `Blob` holds a string without a maximum, and `a`'s `Upload`
+    /// reaches it; `b`'s `Orders` does too. `b` accepts `a`'s `Upload` for
+    /// the chains in `b_pins` (a list of chains, written as in `config.idp`).
+    fn write_pinned_chain(root: &Path, a_fields: &str, b_pins: &str) {
+        let write = |dir: &str, config: &str, schema: &str| {
+            std::fs::create_dir_all(root.join(dir).join("src")).unwrap();
+            std::fs::write(root.join(dir).join("config.idp"), config).unwrap();
+            std::fs::write(root.join(dir).join("src/api.ids"), schema).unwrap();
+        };
+        let allow = "settings = { annotations = { unverified = { allowed = true } } }\n";
+        write(
+            "a",
+            &format!("congregation a\nspecification_version = 1\n{allow}"),
+            &format!(
+                "struct Blob {{\n{a_fields}}}\n\n\
+                 @unverified = \"the uploader streams whatever it's given\"\n\
+                 protocol Upload {{\n    function put(b: Blob);\n}}\n"
+            ),
+        );
+        write(
+            "b",
+            &format!(
+                "congregation b\nspecification_version = 1\n{allow}\
+                 dependencies = {{\n    a = {{\n        path = \"../a\"\n        \
+                 accept_unverified = {{ Upload = {{ bounded_size = [{b_pins}] }} }}\n    }}\n}}\n"
+            ),
+            "use a::api::Blob\n\n@unverified = \"orders carry the upload\"\n\
+             protocol Orders {\n    function send(b: Blob);\n}\n",
+        );
+    }
+
+    #[test]
+    fn a_new_field_upstream_asks_again_at_each_package_that_pinned_the_chain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cache = root.join("cache");
+        let resolve_b = |entry: &[(&str, &[ChainPin])]| {
+            let mut dep = path_dep("b", "b", None);
+            for (protocol, chains) in entry {
+                dep.accept_unverified.insert(
+                    protocol.to_string(),
+                    pinned(&[(Guarantee::BoundedSize, chains)]),
+                );
+            }
+            resolve(&dep, root, &cache)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        let data = [hops(&["a::api::Blob.data"])];
+        let both = [hops(&["a::api::Blob.data"]), hops(&["a::api::Blob.extra"])];
+
+        write_pinned_chain(root, "    data: string\n", "[a::api::Blob.data]");
+        resolve_b(&[("Orders", &data), ("Upload", &data)])
+            .expect("b and the consumer pinned the one chain");
+
+        // `a` gives up the same guarantee through one more field. Its own
+        // package is content (the protocol's marker covers it), and the set a
+        // consumer would have accepted is the same: only the pin sees it.
+        write_pinned_chain(
+            root,
+            "    data: string\n    extra: string\n",
+            "[a::api::Blob.data]",
+        );
+        let err = resolve_b(&[("Orders", &data), ("Upload", &data)]).unwrap_err();
+        assert!(
+            err.contains("protocol `Upload` of `a` now gives up bounded_size"),
+            "{err}"
+        );
+        assert!(err.contains("NEW  a::api::Blob.extra"), "{err}");
+        assert!(err.contains("has no maximum, in `a`"), "{err}");
+
+        // `b` accepts the new chain; its own consumer still hasn't.
+        write_pinned_chain(
+            root,
+            "    data: string\n    extra: string\n",
+            "[a::api::Blob.data], [a::api::Blob.extra]",
+        );
+        let err = resolve_b(&[("Orders", &data), ("Upload", &data)]).unwrap_err();
+        assert!(
+            err.contains("protocol `Orders` of `b` now gives up bounded_size"),
+            "{err}"
+        );
+        assert!(err.contains("NEW  a::api::Blob.extra"), "{err}");
+        assert!(!err.contains("NEW  a::api::Blob.data"), "{err}");
+
+        resolve_b(&[("Orders", &both), ("Upload", &both)]).expect("every chain pinned again");
     }
 
     fn write_minimal_package(dir: &Path, congregation_name: &str) {

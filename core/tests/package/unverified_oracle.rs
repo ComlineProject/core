@@ -145,6 +145,10 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
         assert!(stats.chains_across_packages >= 15, "{stats:#?}");
         assert!(stats.chains_acknowledged_below >= 50, "{stats:#?}");
         assert!(stats.positions_named >= 30, "{stats:#?}");
+        // Acceptances pinned to chains were judged, and some left a chain
+        // unpinned (core#317).
+        assert!(stats.pins_judged >= 10, "{stats:#?}");
+        assert!(stats.pins_refused >= 1, "{stats:#?}");
         for kind in [
             "gate",
             "package-unverified",
@@ -197,6 +201,7 @@ fn dep(on: usize, accepts: &[(&str, &[G])]) -> Dep {
             .iter()
             .map(|(name, set)| (name.to_string(), set.to_vec()))
             .collect::<BTreeMap<_, _>>(),
+        pinned: BTreeMap::new(),
     }
 }
 

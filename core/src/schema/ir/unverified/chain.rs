@@ -152,6 +152,59 @@ pub enum ChainCause {
     },
 }
 
+impl ChainCause {
+    /// The cause as a consumer's `accept_unverified` pins a chain that has no
+    /// hops, in one quoted token (core#317):
+    ///
+    /// - a package setting, `handshake = none`;
+    /// - a protocol's own, `@handshake = none`;
+    /// - an encoding, `format com.acme.f@1` or `framing com.acme.fr@1`, with
+    ///   ` in <package>` where it is declared in another package than the
+    ///   protocol's (`home`, the package the chain starts in);
+    /// - a value without a maximum or a depth, `None`: it is pinned by the
+    ///   entry it is reached from, which a [`Chain`] knows ([`Chain::pin_tokens`]);
+    /// - something the build couldn't see, `None`: it can't be accepted.
+    ///
+    /// A quote or a backslash in a value is replaced (`'`, `/`), so that a
+    /// token is always writable as a string and reads back the same.
+    pub fn key(&self, home: &PackageRef) -> Option<String> {
+        let token = match self {
+            ChainCause::PackageSetting { key, value } => format!("{key} = {value}"),
+            ChainCause::ProtocolSetting { annotation, value } => format!("{annotation} = {value}"),
+            ChainCause::Encoding {
+                kind,
+                name,
+                declared_in,
+            } => {
+                let kind = (*kind).as_str();
+                match declared_in {
+                    Some(package) if !package.is_own() && package != home => {
+                        format!("{kind} {name} in {}", package.name)
+                    }
+                    _ => format!("{kind} {name}"),
+                }
+            }
+            ChainCause::Unbounded { .. }
+            | ChainCause::NoDepthLimit { .. }
+            | ChainCause::Unseen { .. } => return None,
+        };
+        Some(writable(&token))
+    }
+}
+
+/// `text` as a token a quoted string can hold and read back: no quote, no
+/// backslash, no line break.
+pub fn writable(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '"' => '\'',
+            '\\' => '/',
+            '\n' | '\r' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 /// What one package on a chain says about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageLink {
@@ -267,6 +320,36 @@ impl Chain {
     pub fn rebased(mut self, package: &PackageRef) -> Chain {
         self.named_own(&package.name, package.id.as_deref());
         self
+    }
+
+    /// The tokens that pin this chain when it has no hops (core#317): the
+    /// cause's ([`ChainCause::key`]), or for a value without a maximum or a
+    /// depth that is written in an argument, a return or an error, each entry
+    /// it is reached from (`Orders.send(note)`, `Orders.send return`), since
+    /// the cause *is* that position. Empty for a chain with hops, which the
+    /// hops pin, and for one that can't be accepted.
+    pub fn pin_tokens(&self) -> Vec<String> {
+        if !self.hops.is_empty() {
+            return vec![];
+        }
+        let home = self
+            .links
+            .first()
+            .map(|link| link.package.clone())
+            .unwrap_or_else(PackageRef::own);
+        if let Some(token) = self.cause.key(&home) {
+            return vec![token];
+        }
+        match &self.cause {
+            ChainCause::Unbounded { ty } | ChainCause::NoDepthLimit { ty } => {
+                if self.entries.is_empty() {
+                    vec![writable(ty)]
+                } else {
+                    self.entries.iter().map(|entry| writable(entry)).collect()
+                }
+            }
+            _ => vec![],
+        }
     }
 
     /// The hops as text, `a → b → c`.
