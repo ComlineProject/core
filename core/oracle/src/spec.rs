@@ -103,6 +103,14 @@ pub enum AcceptSpec {
     Set(u8),
     /// What it gives up, and the bits besides.
     Plus(u8),
+    /// Pinned to exactly the chains it gives up through (core#317): in the
+    /// form that pins, not the set.
+    Pinned,
+    /// Pinned to those but one chain, picked by the number: a cause nothing
+    /// pins.
+    PinnedWithout(u8),
+    /// Pinned to those and a chain it doesn't have, which is only a warning.
+    PinnedPlus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,7 +273,14 @@ impl Spec {
                 handshake: spec.handshake,
                 unverified: None,
                 schemas,
-                deps: deps.into_iter().map(|(on, _)| Dep { on, accepts: BTreeMap::new() }).collect(),
+                deps: deps
+                    .into_iter()
+                    .map(|(on, _)| Dep {
+                        on,
+                        accepts: BTreeMap::new(),
+                        pinned: BTreeMap::new(),
+                    })
+                    .collect(),
             });
         }
         for (pkg, spec) in self.packages.iter().enumerate() {
@@ -323,26 +338,60 @@ impl Spec {
         for pkg in 0..n {
             for (d, dep) in m.packages[pkg].deps.clone().iter().enumerate() {
                 let spec_dep = written[pkg][d];
-                let accepts = m.protocols_of(&m.closure(dep.on)).into_iter().enumerate().filter_map(|(k, p)| {
+                let mut accepts: BTreeMap<String, Vec<G>> = BTreeMap::new();
+                let mut pinned: BTreeMap<String, Pins> = BTreeMap::new();
+                for (k, p) in m.protocols_of(&m.closure(dep.on)).into_iter().enumerate() {
                     let given = oracle::given_up(&m, p);
                     let how = spec_dep.and_then(|s| s.accepts.get(k).copied()).unwrap_or(AcceptSpec::Exact);
+                    let reversed = spec_dep.is_some_and(|s| s.reversed);
                     let set: BTreeSet<G> = match how {
                         AcceptSpec::Exact => given,
-                        AcceptSpec::Omit => return None,
+                        AcceptSpec::Omit => continue,
                         AcceptSpec::Set(mask) => guarantees(mask),
                         AcceptSpec::Plus(mask) => given.union(&guarantees(mask)).copied().collect(),
+                        AcceptSpec::Pinned
+                        | AcceptSpec::PinnedWithout(_)
+                        | AcceptSpec::PinnedPlus => {
+                            // Pinned to the chains of the graph as drawn: a
+                            // protocol that gives up nothing has none.
+                            let mut all: Vec<(G, Pin)> = oracle::pins(&m, p)
+                                .into_iter()
+                                .flat_map(|(g, chains)| chains.into_iter().map(move |pin| (g, pin)))
+                                .collect();
+                            if all.is_empty() {
+                                continue;
+                            }
+                            if let AcceptSpec::PinnedWithout(n) = how {
+                                all.remove(n as usize % all.len());
+                            }
+                            let mut written = Pins::new();
+                            for (g, pin) in all {
+                                written.entry(g).or_default().push(pin);
+                            }
+                            if how == AcceptSpec::PinnedPlus {
+                                written
+                                    .entry(G::BoundedSize)
+                                    .or_default()
+                                    .push(Pin::Hops(vec!["p9::s9::Ghost.f0".to_string()]));
+                            }
+                            if reversed {
+                                written.values_mut().for_each(|chains| chains.reverse());
+                            }
+                            pinned.insert(m.protocol_name(p), written);
+                            continue;
+                        }
                     };
                     let mut set: Vec<G> = set.into_iter().collect();
                     if set.is_empty() && how == AcceptSpec::Exact {
-                        return None;
+                        continue;
                     }
-                    if spec_dep.is_some_and(|s| s.reversed) {
+                    if reversed {
                         set.reverse();
                     }
-                    Some((m.protocol_name(p), set))
-                });
-                let accepts: BTreeMap<String, Vec<G>> = accepts.collect();
+                    accepts.insert(m.protocol_name(p), set);
+                }
                 m.packages[pkg].deps[d].accepts = accepts;
+                m.packages[pkg].deps[d].pinned = pinned;
             }
         }
         m

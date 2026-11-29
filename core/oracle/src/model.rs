@@ -186,12 +186,38 @@ pub struct Schema {
     pub protocols: Vec<Protocol>,
 }
 
+/// One chain as a consumer's acceptance pins it (core#317): the hops, each as
+/// core prints it (`p0::s0::P0S0T1.f2`), or, for a chain with none, one quoted
+/// token: the setting (`handshake = none`, `@handshake = none`) or, for a value
+/// written in an argument, the entry (`P0S0Q0.f(a1)`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pin {
+    Hops(Vec<String>),
+    Cause(String),
+}
+
+impl Pin {
+    /// As `config.idp` writes it.
+    pub fn written(&self) -> String {
+        match self {
+            Pin::Hops(hops) => format!("[{}]", hops.join(", ")),
+            Pin::Cause(token) => format!("[\"{token}\"]"),
+        }
+    }
+}
+
+/// What a consumer pins of one protocol: each guarantee with its chains, in the
+/// order written.
+pub type Pins = BTreeMap<G, Vec<Pin>>;
+
 /// A dependency, and what the package accepts of it: protocol name to the
-/// guarantees, in the order written.
+/// guarantees, in the order written (the set form of format 3), or, where the
+/// protocol is in `pinned`, to the chains (which wins).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dep {
     pub on: usize,
     pub accepts: BTreeMap<String, Vec<G>>,
+    pub pinned: BTreeMap<String, Pins>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,15 +387,24 @@ impl Model {
             out += "dependencies = {\n";
             for dep in &package.deps {
                 out += &format!("    p{} = {{\n        path = \"../p{}\"\n", dep.on, dep.on);
-                if !dep.accepts.is_empty() {
-                    let each: Vec<String> = dep
-                        .accepts
-                        .iter()
-                        .map(|(name, set)| {
-                            let set: Vec<String> = set.iter().map(|g| format!("\"{}\"", g.name())).collect();
-                            format!("{name} = [{}]", set.join(", "))
-                        })
-                        .collect();
+                if !dep.accepts.is_empty() || !dep.pinned.is_empty() {
+                    let mut each: BTreeMap<&String, String> = BTreeMap::new();
+                    for (name, set) in &dep.accepts {
+                        let set: Vec<String> =
+                            set.iter().map(|g| format!("\"{}\"", g.name())).collect();
+                        each.insert(name, format!("{name} = [{}]", set.join(", ")));
+                    }
+                    for (name, pins) in &dep.pinned {
+                        let chains: Vec<String> = pins
+                            .iter()
+                            .map(|(g, chains)| {
+                                let chains: Vec<String> = chains.iter().map(Pin::written).collect();
+                                format!("{} = [{}]", g.name(), chains.join(", "))
+                            })
+                            .collect();
+                        each.insert(name, format!("{name} = {{ {} }}", chains.join(" ")));
+                    }
+                    let each: Vec<String> = each.into_values().collect();
                     out += &format!("        accept_unverified = {{ {} }}\n", each.join(" "));
                 }
                 out += "    }\n";

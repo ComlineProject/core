@@ -79,11 +79,14 @@ fn change_ty(u: &mut Unstructured) -> Result<TySpec> {
 }
 
 fn accept(u: &mut Unstructured) -> Result<AcceptSpec> {
-    Ok(match below(u, 13)? {
-        0..=9 => AcceptSpec::Exact,
-        10 => AcceptSpec::Omit,
-        11 => AcceptSpec::Set(below(u, 32)?),
-        _ => AcceptSpec::Plus(1 + below(u, 31)?),
+    Ok(match below(u, 16)? {
+        0..=5 => AcceptSpec::Exact,
+        6..=10 => AcceptSpec::Pinned,
+        11 => AcceptSpec::Omit,
+        12 => AcceptSpec::Set(below(u, 32)?),
+        13 => AcceptSpec::Plus(1 + below(u, 31)?),
+        14 => AcceptSpec::PinnedWithout(u.arbitrary()?),
+        _ => AcceptSpec::PinnedPlus,
     })
 }
 

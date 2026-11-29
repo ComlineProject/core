@@ -519,20 +519,45 @@ pub fn keys() -> Vec<ConfigKey> {
         ConfigKey::new(
             "accept_unverified",
             "The dependency's unverified protocols this package accepts",
-            "The dependency's `@unverified` protocols this package accepts, each with the \
-             guarantees it was accepted for: `accept_unverified = { Billing = [\"schema_agreement\"] }`. \
-             If the dependency gives up more, the build stops until it's accepted again; \
-             `comline accept` writes it."
+            "The dependency's `@unverified` protocols this package accepts, each pinned to the chain \
+             to every cause of every guarantee it gives up. A chain is a list of hops, written as \
+             core prints them (`shop::orders::Order.blob`, the package, the schema, the type and, \
+             after a dot, the field; `blobs#1a2b3c4d::api::Blob` where two packages on the chain \
+             share a name), or, where it has no hops, one quoted cause: `\"handshake = none\"`, \
+             `\"framing com.acme.fr@1\"`, or for a value written in an argument its entry, \
+             `\"Orders.send(note)\"`: \
+             `accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob, \
+             blobs::api::Blob], [\"Orders.send(note)\"]] schema_agreement = [[\"handshake = none\"]] } }`. \
+             If the dependency gives up through a cause that isn't listed, the build stops until \
+             it's accepted again; a chain listed that it no longer has is only a warning. \
+             `comline deps accept` writes it, and nobody is expected to type it. The older form, \
+             `Billing = [\"schema_agreement\"]`, accepts the guarantees alone and pins no chain: it \
+             keeps working while format 3 is current."
                 .into(),
             ConfigShape::Map(Box::new(ConfigKey::new(
                 "<protocol>",
-                "The guarantees accepted for one protocol",
-                "The guarantees accepted for this protocol of the dependency.".into(),
-                ConfigShape::List(Box::new(ConfigShape::Choice {
-                    values: comline_catalog::sets::GUARANTEES.iter().map(|g| g.to_string()).collect(),
-                    default: None,
-                    namespaced: false,
-                })),
+                "What is accepted of one protocol",
+                "For this protocol of the dependency, the older form, the list of guarantees \
+                 accepted (`[\"schema_agreement\"]`), or each guarantee with the chains to its \
+                 causes (`{ bounded_size = [[shop::orders::Order.blob]] }`)."
+                    .into(),
+                ConfigShape::OneOf(vec![
+                    ConfigShape::List(Box::new(ConfigShape::Choice {
+                        values: comline_catalog::sets::GUARANTEES.iter().map(|g| g.to_string()).collect(),
+                        default: None,
+                        namespaced: false,
+                    })),
+                    // A hop is a bare path (`shop::orders::Order.blob`), a
+                    // cause a quoted string; the table has one shape for both.
+                    ConfigShape::Map(Box::new(ConfigKey::new(
+                        "<guarantee>",
+                        "The chains accepted for one guarantee",
+                        "Each chain to a cause of this guarantee: a list of hops, or one quoted \
+                         cause where it has none."
+                            .into(),
+                        ConfigShape::List(Box::new(ConfigShape::List(Box::new(ConfigShape::String)))),
+                    ))),
+                ]),
             ))),
         ),
     ];

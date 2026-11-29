@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::package::build::cas::storage::Hash;
 use crate::schema::ir::frozen::unit::Guarantee;
+pub use crate::schema::ir::unverified::pin::{Acceptance, ChainPin, Pins};
 
 /// Where a package's `Git` dependencies get checked out, relative to the
 /// package's own directory.
@@ -22,11 +23,13 @@ pub fn git_checkout_dir(cache_dir: &Path, uri: &str, commit: &str) -> PathBuf {
 pub struct DependencyConfig {
     pub name: String,
     pub source: DependencySource,
-    /// `accept_unverified = { Billing = ["schema_agreement"] }`: the
-    /// dependency's `@unverified` protocols this package accepts, each with
-    /// the set of guarantees it was accepted for. A snapshot: if the
-    /// dependency gives up more, the build stops until it's accepted again.
-    pub accept_unverified: BTreeMap<String, Vec<Guarantee>>,
+    /// `accept_unverified = { Billing = { bounded_size = [[...]] } }`: the
+    /// dependency's `@unverified` protocols this package accepts, each pinned
+    /// to the chains to the causes it was accepted for, or, in the set form
+    /// of format 3 (`Billing = ["schema_agreement"]`), to the guarantees
+    /// alone. A snapshot: if the dependency gives up more, the build stops
+    /// until it's accepted again.
+    pub accept_unverified: BTreeMap<String, Acceptance>,
 }
 
 /// Source of a dependency
@@ -424,19 +427,136 @@ mod tests {
 
         assert_eq!(deps["hosted"].package_dir(root), None);
     }
+
+    /// The `accept_unverified` entry of a dependency `shop`, as the reader
+    /// takes it.
+    fn accepted(entry: &str) -> Result<BTreeMap<String, Acceptance>, String> {
+        let source = format!(
+            "congregation app\nspecification_version = 1\ndependencies = {{\n    shop = {{\n        \
+             path = \"../shop\"\n        accept_unverified = {entry}\n    }}\n}}\n"
+        );
+        let congregation = grammar::parse(&source).expect("parses");
+        DependencyConfig::parse_dependencies(&congregation.assignments)
+            .map(|mut deps| deps.remove("shop").expect("declared").accept_unverified)
+    }
+
+    fn hops(hops: &[&str]) -> ChainPin {
+        ChainPin::Hops(hops.iter().map(|hop| hop.to_string()).collect())
+    }
+
+    #[test]
+    fn an_acceptance_pinned_to_chains_is_read_beside_the_set_form() {
+        let read = accepted(
+            "{ Orders = {\n            bounded_size = [\n                \
+             [shop::orders::Order.blob, uploads::api::Upload.data, blobs::api::Blob],\n                \
+             [blobs#1a2b3c4d::api::Blob.data],\n                [\"Orders.send(note)\"]\n            ]\n            \
+             schema_agreement = [[\"handshake = none\"]]\n        }\n        \
+             Billing = [\"encoding_agreement\", \"schema_agreement\"] }",
+        )
+        .unwrap();
+        assert_eq!(
+            read["Billing"],
+            Acceptance::Set(vec![
+                Guarantee::SchemaAgreement,
+                Guarantee::EncodingAgreement
+            ])
+        );
+        let Acceptance::Pinned(pins) = &read["Orders"] else {
+            panic!("{:?}", read["Orders"])
+        };
+        assert_eq!(
+            pins[&Guarantee::BoundedSize],
+            [
+                hops(&[
+                    "shop::orders::Order.blob",
+                    "uploads::api::Upload.data",
+                    "blobs::api::Blob"
+                ]),
+                hops(&["blobs#1a2b3c4d::api::Blob.data"]),
+                ChainPin::Cause("Orders.send(note)".to_string()),
+            ]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+        );
+        assert_eq!(
+            pins[&Guarantee::SchemaAgreement],
+            [ChainPin::Cause("handshake = none".to_string())]
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+    }
+
+    #[test]
+    fn the_order_chains_are_written_in_does_not_matter() {
+        let one = accepted("{ Orders = { bounded_size = [[a::b::C.d], [e::f::G]] } }").unwrap();
+        let other =
+            accepted("{ Orders = { bounded_size = [[e::f::G], [a::b::C.d], [a::b::C.d]] } }")
+                .unwrap();
+        assert_eq!(one, other);
+    }
+
+    #[test]
+    fn a_pinned_entry_that_is_malformed_says_where() {
+        let err = |entry: &str| accepted(entry).unwrap_err();
+        let e = err("{ Orders = { bounded_sise = [[a::b::C.d]] } }");
+        assert!(
+            e.contains("'bounded_sise' in accept_unverified.Orders isn't a guarantee"),
+            "{e}"
+        );
+        let e = err("{ Orders = { bounded_size = [] } }");
+        assert!(
+            e.contains("accept_unverified.Orders.bounded_size lists no chain"),
+            "{e}"
+        );
+        let e = err("{ Orders = { bounded_size = [[]] } }");
+        assert!(e.contains("has an empty chain"), "{e}");
+        let e = err("{ Orders = { bounded_size = [a::b::C.d] } }");
+        assert!(e.contains("should be a list of chains"), "{e}");
+        let e = err("{ Orders = { bounded_size = [[a::b::C.d, \"handshake = none\"]] } }");
+        assert!(e.contains("should be a list of chains"), "{e}");
+        let e = err("{ Orders = { bounded_size = [[\"a\", \"b\"]] } }");
+        assert!(e.contains("should be a list of chains"), "{e}");
+        let e = err("{ Orders = { bounded_size = [[a::b::C.d]] bounded_size = [[e::f::G]] } }");
+        assert!(e.contains("bounded_size is listed twice"), "{e}");
+        let e = err("{ Orders = \"bounded_size\" }");
+        assert!(
+            e.contains("should be a dictionary of protocol names"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_pinned_entry_with_more_chains_than_a_protocol_can_have_is_refused() {
+        let chains: Vec<String> = (0..=256).map(|n| format!("[a::b::C.f{n}]")).collect();
+        let e = accepted(&format!(
+            "{{ Orders = {{ bounded_size = [{}] }} }}",
+            chains.join(", ")
+        ))
+        .unwrap_err();
+        assert!(e.contains("pins 257 chains, more than the 256"), "{e}");
+        let chains: Vec<String> = (0..256).map(|n| format!("[a::b::C.f{n}]")).collect();
+        accepted(&format!(
+            "{{ Orders = {{ bounded_size = [{}] }} }}",
+            chains.join(", ")
+        ))
+        .expect("256 is the most");
+    }
 }
 
-/// `accept_unverified = { Proto = ["schema_agreement", ...], ... }`.
+/// `accept_unverified = { Proto = ["schema_agreement", ...] Other = { bounded_size
+/// = [[a::b::C.d, e::f::G]] schema_agreement = [["handshake = none"]] } }`: each
+/// protocol as the set form of format 3, or pinned to chains (core#317).
 fn parse_accept_unverified(
     dependency: &str,
     value: &crate::package::config::idl::grammar::Value,
-) -> Result<BTreeMap<String, Vec<Guarantee>>, String> {
+) -> Result<BTreeMap<String, Acceptance>, String> {
     use crate::package::config::idl::grammar::{Key, Value};
 
     let shape = || {
         format!(
             "dependency '{dependency}': 'accept_unverified' should be a dictionary of protocol \
-             names to lists of guarantees, like {{ Billing = [\"schema_agreement\"] }}"
+             names to the guarantees accepted, like {{ Billing = [\"schema_agreement\"] }}, or \
+             to each guarantee's chains, like {{ Billing = {{ schema_agreement = [[\"handshake = none\"]] }} }}"
         )
     };
     let Value::Dictionary(dict) = value else {
@@ -448,29 +568,119 @@ fn parse_accept_unverified(
         let Key::Identifier(protocol) = &assignment.key else {
             return Err(shape());
         };
-        let Value::List(list) = &assignment.value else {
-            return Err(shape());
+        let entry = match &assignment.value {
+            Value::List(list) => {
+                let mut set = Vec::new();
+                for item in &list.items {
+                    let Value::String(s) = item else {
+                        return Err(shape());
+                    };
+                    set.push(guarantee_named(
+                        dependency,
+                        &protocol.value,
+                        &strip_quotes(&s.value),
+                    )?);
+                }
+                set.sort();
+                set.dedup();
+                Acceptance::Set(set)
+            }
+            Value::Dictionary(chains) => {
+                Acceptance::Pinned(parse_pins(dependency, &protocol.value, chains)?)
+            }
+            _ => return Err(shape()),
         };
-        let mut set = Vec::new();
-        for item in &list.items {
-            let Value::String(s) = item else {
-                return Err(shape());
-            };
-            let written = strip_quotes(&s.value);
-            let guarantee = Guarantee::from_name(&written).ok_or_else(|| {
-                let known: Vec<&str> = Guarantee::ALL.iter().map(|g| g.name()).collect();
-                format!(
-                    "dependency '{dependency}': '{written}' in accept_unverified.{} isn't a \
-                     guarantee; expected one of {}",
-                    protocol.value,
-                    known.join(", ")
-                )
-            })?;
-            set.push(guarantee);
-        }
-        set.sort();
-        set.dedup();
-        accepted.insert(protocol.value.clone(), set);
+        accepted.insert(protocol.value.clone(), entry);
     }
     Ok(accepted)
+}
+
+fn guarantee_named(dependency: &str, protocol: &str, written: &str) -> Result<Guarantee, String> {
+    Guarantee::from_name(written).ok_or_else(|| {
+        let known: Vec<&str> = Guarantee::ALL.iter().map(|g| g.name()).collect();
+        format!(
+            "dependency '{dependency}': '{written}' in accept_unverified.{protocol} isn't a \
+             guarantee; expected one of {}",
+            known.join(", ")
+        )
+    })
+}
+
+/// `{ bounded_size = [[a::b::C.d, e::f::G], ["Orders.send(note)"]] ... }`: a
+/// list of chains for each guarantee, each chain a list of hops (a bare path,
+/// `a::b::C` or `a::b::C.d`, with a short id after the package where two share
+/// a name) or one quoted cause token.
+fn parse_pins(
+    dependency: &str,
+    protocol: &str,
+    dict: &crate::package::config::idl::grammar::Dictionary,
+) -> Result<Pins, String> {
+    use crate::package::config::idl::grammar::{Key, Value};
+    use crate::schema::ir::unverified::chain::MAX_CHAINS;
+
+    let at = |guarantee: &str| {
+        format!("dependency '{dependency}': accept_unverified.{protocol}.{guarantee}")
+    };
+    let mut pins = Pins::new();
+    for assignment in &dict.assignments {
+        let assignment = &assignment.value;
+        let Key::Identifier(key) = &assignment.key else {
+            return Err(format!(
+                "dependency '{dependency}': accept_unverified.{protocol} should name guarantees, \
+                 like {{ bounded_size = [[shop::orders::Order.blob]] }}"
+            ));
+        };
+        let guarantee = guarantee_named(dependency, protocol, &key.value)?;
+        let shape = || {
+            format!(
+                "{} should be a list of chains, each a list of hops like \
+                 [shop::orders::Order.blob, blobs::api::Blob] or one quoted cause like \
+                 [\"handshake = none\"]",
+                at(&key.value)
+            )
+        };
+        let Value::List(chains) = &assignment.value else {
+            return Err(shape());
+        };
+        if chains.items.is_empty() {
+            return Err(format!(
+                "{} lists no chain; leave the guarantee out instead",
+                at(&key.value)
+            ));
+        }
+        let mut set = std::collections::BTreeSet::new();
+        for chain in &chains.items {
+            let Value::List(items) = chain else {
+                return Err(shape());
+            };
+            let mut hops = Vec::new();
+            let mut token = None;
+            for item in &items.items {
+                match item {
+                    Value::Hop(hop) => hops.push(hop.value.clone()),
+                    Value::Namespaced(path) => hops.push(path.value.clone()),
+                    Value::String(s) if items.items.len() == 1 => {
+                        token = Some(strip_quotes(&s.value))
+                    }
+                    _ => return Err(shape()),
+                }
+            }
+            set.insert(match (hops.is_empty(), token) {
+                (false, None) => ChainPin::Hops(hops),
+                (true, Some(token)) => ChainPin::Cause(token),
+                _ => return Err(format!("{} has an empty chain", at(&key.value))),
+            });
+        }
+        if pins.insert(guarantee, set).is_some() {
+            return Err(format!("{} is listed twice", at(&key.value)));
+        }
+    }
+    let total: usize = pins.values().map(|set| set.len()).sum();
+    if total > MAX_CHAINS {
+        return Err(format!(
+            "dependency '{dependency}': accept_unverified.{protocol} pins {total} chains, more than \
+             the {MAX_CHAINS} a protocol can have; no protocol gives up that many"
+        ));
+    }
+    Ok(pins)
 }

@@ -49,12 +49,14 @@ fn cases() -> u32 {
 }
 
 /// The seed the cases are drawn from when `ORACLE_SEED` doesn't say another.
-/// Chosen from the first 16 by what each left for the gates below, at 256
-/// cases: this one has the fewest close to a threshold (chains across packages
-/// 101 for a minimum of 15; the other counts at least 2.8 times theirs). The
-/// counts are the same on every platform. The graphs depend on the generator,
-/// so a change to it asks for the counts to be looked at again.
-const SEED: u64 = 14;
+/// Chosen from the first 24 by what each left for the gates below, at 256
+/// cases, once pinned acceptances joined the generator (core#317): the one
+/// with the most room to its tightest gate (chains across packages 104 for a
+/// minimum of 15; the graphs that built 152 of 477 for a minimum of 48; every
+/// other count at least 3.2 times its threshold). The counts are the same on
+/// every platform. The graphs depend on the generator, so a change to it asks
+/// for the counts to be looked at again.
+const SEED: u64 = 5;
 
 /// A runner for `config`: from `ORACLE_SEED` where it is set (`random` for a
 /// fresh seed), from [`SEED`] where it isn't.
@@ -145,6 +147,10 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
         assert!(stats.chains_across_packages >= 15, "{stats:#?}");
         assert!(stats.chains_acknowledged_below >= 50, "{stats:#?}");
         assert!(stats.positions_named >= 30, "{stats:#?}");
+        // Acceptances pinned to chains were judged, and some left a chain
+        // unpinned (core#317).
+        assert!(stats.pins_judged >= 10, "{stats:#?}");
+        assert!(stats.pins_refused >= 1, "{stats:#?}");
         for kind in [
             "gate",
             "package-unverified",
@@ -197,6 +203,7 @@ fn dep(on: usize, accepts: &[(&str, &[G])]) -> Dep {
             .iter()
             .map(|(name, set)| (name.to_string(), set.to_vec()))
             .collect::<BTreeMap<_, _>>(),
+        pinned: BTreeMap::new(),
     }
 }
 

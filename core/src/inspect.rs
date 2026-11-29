@@ -32,6 +32,7 @@
 use std::collections::BTreeMap;
 
 // Crate Uses
+use crate::package::config::dependency::Acceptance as Entry;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_FRAMING};
@@ -345,7 +346,7 @@ struct Protocol<'a> {
     config: &'a [ConfigUnit],
     encodings: &'a Encodings<'a>,
     /// For a dependency's protocol: the consumer, and what it accepts.
-    accepted: Option<(&'a str, Option<&'a Vec<Guarantee>>)>,
+    accepted: Option<(&'a str, Option<&'a Entry>)>,
     /// The chains this build computed behind what it gives up, if it did.
     chains: Option<Chains>,
 }
@@ -408,6 +409,12 @@ fn summarize(p: Protocol) -> ProtocolSummary {
 
     let causes = unverified::causes(p.parameters, p.encodings);
     let frozen = unverified::frozen_set(p.parameters);
+    // What an acceptance pinned to chains is held against: this build's, with
+    // the packages named as the inspected package names them.
+    let live = p
+        .chains
+        .as_ref()
+        .map(|chains| unverified::pin::live(chains, ""));
     let guarantees = Guarantee::ALL
         .into_iter()
         .map(|guarantee| {
@@ -425,7 +432,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
             } else {
                 match p.accepted {
                     None => Acceptance::Unknown,
-                    Some((consumer, Some(set))) if set.contains(&guarantee) => {
+                    Some((consumer, Some(entry))) if entry.covers(guarantee, live.as_ref()) => {
                         Acceptance::Accepted(consumer.to_string())
                     }
                     Some(_) => Acceptance::NotAccepted,
@@ -511,8 +518,8 @@ fn written_keys(declarations: &[rust_sitter::Spanned<Declaration>], name: &str) 
 }
 
 /// What the package accepts of each dependency's protocols:
-/// dependency -> protocol -> guarantees.
-fn accepted(context: &ProjectContext) -> BTreeMap<String, BTreeMap<String, Vec<Guarantee>>> {
+/// dependency -> protocol -> the guarantees, or the chains to their causes.
+fn accepted(context: &ProjectContext) -> BTreeMap<String, BTreeMap<String, Entry>> {
     crate::package::config::dependency::DependencyConfig::parse_dependencies(&context.config.assignments)
         .unwrap_or_default()
         .into_iter()
@@ -724,6 +731,49 @@ mod tests {
         }
         assert_eq!(protocol(&context, "billing::api", "Billing"), Some(billing));
         assert_eq!(protocol(&context, "api", "Billing"), None);
+    }
+
+    #[cfg(feature = "deps")]
+    #[test]
+    fn a_dependencys_protocol_accepted_by_its_chains_is_accepted_only_for_those() {
+        let tmp = tempfile::tempdir().unwrap();
+        let billing = tmp.path().join("billing");
+        package(
+            &billing,
+            "handshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+            "@unverified = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
+        );
+        let app = tmp.path().join("app");
+        // Both chains are the package's `handshake = "none"`; only one is pinned,
+        // so building refuses, and the entry with both pins builds.
+        let write = |pins: &str| {
+            package(
+                &app,
+                &format!(
+                    "dependencies = {{\n    billing = {{\n        path = \"../billing\"\n        \
+                     accept_unverified = {{ Billing = {{ {pins} }} }}\n    }}\n}}\n"
+                ),
+                "protocol Mine {\n    function ping();\n}\n",
+            );
+        };
+        write("schema_agreement = [[\"handshake = none\"]]");
+        let err = crate::package::build::compile_package(&app)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`encoding_agreement` through a cause that was not accepted"),
+            "{err}"
+        );
+
+        write("schema_agreement = [[\"handshake = none\"]] encoding_agreement = [[\"handshake = none\"]]");
+        let context = crate::package::build::compile_package(&app).unwrap();
+        let [_, billing] = protocols(&context).try_into().unwrap();
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+            assert_eq!(
+                row(&billing, guarantee).acceptance,
+                Acceptance::Accepted("app".to_string())
+            );
+        }
     }
 
     #[test]
