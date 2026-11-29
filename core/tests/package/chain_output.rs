@@ -258,7 +258,7 @@ fn a_chain_through_one_package_is_shown_hop_by_hop_in_the_one_refused() {
          \x20  │   1. from `Orders.send(o)`\n\
          \x20  │      app::api::Order.left\n\
          \x20  │    → app::api::Left.leaf\n\
-         \x20  │    → app::api::Leaf.note    `app` (origin): `string` has no maximum; NOT acknowledged\n\
+         \x20  │    → app::api::Leaf.note     `app` (origin): `string` has no maximum; NOT acknowledged\n\
          \x20  │   2. from `Orders.send(o)`\n\
          \x20  │      app::api::Order.right\n\
          \x20  │    → app::api::Right.leaf\n\
