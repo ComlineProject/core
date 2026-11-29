@@ -850,18 +850,38 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
         // The chains through this position, of the first protocol that reaches
         // it by a path no marker covers (core#314).
         let first_protocol = by.and_then(|by| by.first()).map(|(protocol, _)| protocol.as_str());
-        let through: Vec<&Chain> = match (chains, first_protocol) {
+        // Only the path the judgement refused: where the protocol reaches it
+        // from. Chains that differ by their entries alone are one chain, with
+        // the markers of every entry's path on it; of those, only this
+        // entry's matters here, and none of the markers on it is on this path.
+        let entry: Option<String> = by
+            .and_then(|by| by.first())
+            .and_then(|(_, path)| path.split(" -> ").next())
+            .map(str::to_string);
+        let through_chains: Vec<Chain> = match (chains, first_protocol) {
             (Some(chains), Some(protocol)) => chains
                 .protocols
                 .get(protocol)
                 .map(|held| {
                     held.of(Guarantee::BoundedSize)
                         .filter(|chain| passes(model, elem, chain))
+                        .filter(|chain| entry.as_ref().is_none_or(|entry| chain.entries.contains(entry)))
+                        .map(|chain| {
+                            let mut chain = chain.clone();
+                            if let (Some(entry), true) = (&entry, chain.entries.len() > 1) {
+                                chain.entries = vec![entry.clone()];
+                                if let Some(link) = chain.links.first_mut() {
+                                    link.acknowledged_by.clear();
+                                }
+                            }
+                            chain
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
             _ => vec![],
         };
+        let through: Vec<&Chain> = through_chains.iter().collect();
         // The package a type another schema declares is in, when it isn't
         // this one.
         let elsewhere: Option<String> = match cause {

@@ -271,6 +271,27 @@ fn a_chain_through_one_package_is_shown_hop_by_hop_in_the_one_refused() {
 }
 
 #[test]
+fn a_chain_two_arguments_share_is_shown_from_the_refused_one_alone() {
+    // `a` is marked and `b` isn't: the chain is one, with two entries, and the
+    // marker on `a`'s path isn't on `b`'s.
+    let schema = "protocol P {\n    function f(@unverified(bounded_size = \"legacy blob\") a: string, b: string);\n}\n";
+    let error = refused(
+        PackageSources::new()
+            .config(config(""))
+            .schema(["api"], schema),
+    );
+    assert!(
+        error.contains("`P` gives up `bounded_size` through 1 chain, from `P.f(b)`:"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`app` (origin): `string` has no maximum; NOT acknowledged"),
+        "{error}"
+    );
+    assert!(!error.contains("legacy blob"), "{error}");
+}
+
+#[test]
 fn text_shows_at_most_eight_chains_of_a_diamond_of_many() {
     // Nine levels of two fields: 512 paths to the string at the bottom, of
     // which core keeps `MAX_CHAINS`.
