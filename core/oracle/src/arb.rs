@@ -25,9 +25,9 @@ fn handshake(u: &mut Unstructured) -> Result<Handshake> {
 }
 
 fn inner(u: &mut Unstructured) -> Result<InnerSpec> {
-    Ok(match below(u, 10)? {
-        0..=7 => InnerSpec::Nothing,
-        8 => InnerSpec::Plain,
+    Ok(match below(u, 8)? {
+        0..=4 => InnerSpec::Nothing,
+        5 => InnerSpec::Plain,
         _ => InnerSpec::Keyed,
     })
 }
@@ -53,12 +53,12 @@ fn package_ack(u: &mut Unstructured) -> Result<AckSpec> {
 }
 
 fn ty(u: &mut Unstructured) -> Result<TySpec> {
-    let kind = match below(u, 23)? {
-        0..=5 => TyKind::Str { bounded: true },
-        6..=10 => TyKind::Bytes { bounded: true },
-        11..=18 => TyKind::Struct { array: false },
-        19 | 20 => TyKind::Struct { array: true },
-        21 => TyKind::Str { bounded: false },
+    let kind = match below(u, 25)? {
+        0..=3 => TyKind::Str { bounded: true },
+        4..=6 => TyKind::Bytes { bounded: true },
+        7..=16 => TyKind::Struct { array: false },
+        17 | 18 => TyKind::Struct { array: true },
+        19..=21 => TyKind::Str { bounded: false },
         _ => TyKind::Bytes { bounded: false },
     };
     Ok(TySpec { kind, pick: u.arbitrary()?, mark: inner(u)? })

@@ -13,7 +13,9 @@ use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::unverified;
 use comline_core::schema::ir::unverified::chain::{Chain, ChainCause};
-use comline_core_oracle::check::{Observed, ObservedChain, ObservedChains, ObservedLink, ObservedProtocol};
+use comline_core_oracle::check::{
+    Observed, ObservedChain, ObservedChains, ObservedLink, ObservedProtocol,
+};
 use comline_core_oracle::model::Model;
 
 /// Write the graph's packages side by side in a temporary directory, build
@@ -39,13 +41,25 @@ pub fn build(m: &Model) -> Observed {
         let schema = schema.borrow();
         let frozen = schema.frozen_schema.borrow();
         for unit in frozen.as_deref().unwrap_or(&[]) {
-            if let FrozenUnit::Protocol { name, parameters, .. } = unit {
-                let set: BTreeSet<String> = unverified::frozen_set(parameters).iter().map(|g| g.name().to_string()).collect();
-                let chains = context.protocol_chains(&schema.namespace, name).map(|held| ObservedChains {
-                    chains: held.chains.iter().map(observed).collect(),
-                    truncated: held.truncated,
+            if let FrozenUnit::Protocol {
+                name, parameters, ..
+            } = unit
+            {
+                let set: BTreeSet<String> = unverified::frozen_set(parameters)
+                    .iter()
+                    .map(|g| g.name().to_string())
+                    .collect();
+                let chains = context
+                    .protocol_chains(&schema.namespace, name)
+                    .map(|held| ObservedChains {
+                        chains: held.chains.iter().map(observed).collect(),
+                        truncated: held.truncated,
+                    });
+                protocols.push(ObservedProtocol {
+                    name: name.clone(),
+                    set,
+                    chains,
                 });
-                protocols.push(ObservedProtocol { name: name.clone(), set, chains });
             }
         }
     }
@@ -72,7 +86,12 @@ fn observed(chain: &Chain) -> ObservedChain {
             .iter()
             .map(|link| ObservedLink {
                 package: link.package.name.clone(),
-                reasons: link.acknowledged_by.iter().map(|ack| ack.reason.clone()).collect(),
+                asked: link.asked,
+                reasons: link
+                    .acknowledged_by
+                    .iter()
+                    .map(|ack| ack.reason.clone())
+                    .collect(),
                 origin: link.origin,
             })
             .collect(),

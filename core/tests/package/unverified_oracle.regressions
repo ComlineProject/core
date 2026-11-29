@@ -1,0 +1,17 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+#
+# core#321 (a marker on a struct that contains itself overflowed the stack) has no
+# seed: it aborted the process before proptest could write one. It is kept as a fixed
+# graph, `a_marker_on_a_struct_that_contains_itself_builds`, in unverified_oracle.rs.
+#
+# core#322, a chain credited to the marker of a sibling field (found on core a832df1):
+cc e80c6c82bc630d724cad57b4214bb2794034a5c6f628d824f8288224a12d6fd2 # shrinks to Spec { packages: [PackageSpec { gate: true, handshake: Default, unverified: Nothing, schemas: [SchemaSpec { structs: [StructSpec { max_depth: false, fields: [TySpec { kind: Struct { array: true }, pick: 56, mark: Nothing }], mark: Plain }, StructSpec { max_depth: false, fields: [TySpec { kind: Struct { array: true }, pick: 106, mark: Nothing }, TySpec { kind: Struct { array: false }, pick: 0, mark: Nothing }], mark: Plain }], protocols: [ProtocolSpec { handshake: Default, marker: Nothing, args: [TySpec { kind: Str { bounded: true }, pick: 0, mark: Nothing }], mark: Nothing }] }, SchemaSpec { structs: [StructSpec { max_depth: false, fields: [TySpec { kind: Str { bounded: true }, pick: 0, mark: Nothing }], mark: Nothing }], protocols: [ProtocolSpec { handshake: Default, marker: Nothing, args: [TySpec { kind: Struct { array: false }, pick: 2, mark: Nothing }], mark: Nothing }] }], deps: [DepSpec { on: 0, accepts: [], reversed: false }] }], change: Some(AddField { pkg: 0, schema: 91, strukt: 0, ty: TySpec { kind: Struct { array: false }, pick: 34, mark: Nothing } }) }
+#
+# core#322, a chain through a type no protocol of the package reaches, left with no
+# acknowledgement in a package a protocol of its own reaches the cause of (a832df1):
+cc feae2d47e0ee2de0bf24e271be7f677013cec1e00bbda78806e43edb6ae46b8e # shrinks to Spec { packages: [PackageSpec { gate: true, handshake: Default, unverified: Nothing, schemas: [SchemaSpec { structs: [StructSpec { max_depth: false, fields: [TySpec { kind: Struct { array: true }, pick: 0, mark: Nothing }], mark: Nothing }, StructSpec { max_depth: false, fields: [TySpec { kind: Struct { array: false }, pick: 0, mark: Nothing }], mark: Nothing }], protocols: [ProtocolSpec { handshake: Default, marker: Plain, args: [TySpec { kind: Struct { array: false }, pick: 192, mark: Nothing }], mark: Nothing }] }], deps: [DepSpec { on: 0, accepts: [], reversed: false }] }, PackageSpec { gate: true, handshake: Default, unverified: Nothing, schemas: [SchemaSpec { structs: [StructSpec { max_depth: false, fields: [TySpec { kind: Struct { array: false }, pick: 34, mark: Nothing }], mark: Nothing }], protocols: [ProtocolSpec { handshake: Default, marker: Nothing, args: [TySpec { kind: Struct { array: false }, pick: 72, mark: Nothing }], mark: Plain }] }], deps: [DepSpec { on: 0, accepts: [], reversed: false }] }], change: None }

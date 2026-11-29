@@ -54,6 +54,9 @@ pub struct ObservedChain {
 pub struct ObservedLink {
     /// The package's name, `p0`.
     pub package: String,
+    /// Whether the package is asked about it: a protocol of its own reaches
+    /// the cause.
+    pub asked: bool,
     /// The reason of each marker that acknowledges it there.
     pub reasons: Vec<String>,
     /// Whether the cause is in this package.
@@ -284,10 +287,21 @@ fn chain_problems(m: &Model, p: ProtocolId, got: &ObservedProtocol, seen: &mut S
             for (link, q) in chain.links.iter().zip(&order) {
                 let allowed = chains::allowed(m, p, found, *q);
                 let reasons: BTreeSet<String> = allowed.iter().map(Site::reason).collect();
-                if link.reasons.is_empty() {
-                    problems.push(format!("{name}: a chain through {:?} isn't acknowledged in p{q}, in a build that passed", chain.hops));
+                // Asked about what its own protocols reach, and held to it:
+                // a package that isn't is held to nothing, and says so.
+                let asks = chains::asked(m, p, found, *q);
+                if link.asked != asks {
+                    problems.push(format!(
+                        "{name}: a chain through {:?} says p{q} is{} asked, the oracle says it is{}",
+                        chain.hops,
+                        if link.asked { "" } else { " not" },
+                        if asks { "" } else { " not" }
+                    ));
                 }
-                if allowed.is_empty() {
+                if asks && link.reasons.is_empty() {
+                    problems.push(format!("{name}: a chain through {:?} isn't acknowledged in p{q}, which is asked, in a build that passed", chain.hops));
+                }
+                if asks && allowed.is_empty() {
                     problems.push(format!("{name}: the oracle finds no marker of p{q} on {:?}, in a build it says passes", chain.hops));
                 }
                 for reason in &link.reasons {
@@ -322,7 +336,7 @@ fn chain_problems(m: &Model, p: ProtocolId, got: &ObservedProtocol, seen: &mut S
         problems.push(format!("{name}: core's chains for the settings are {have_settings:?}, the oracle's are {want_settings:?}"));
     }
     for chain in core.chains.iter().filter(|c| c.guarantee != "bounded_size") {
-        if chain.links.iter().any(|l| l.reasons.is_empty()) {
+        if chain.links.iter().any(|l| l.asked && l.reasons.is_empty()) {
             problems.push(format!("{name}: the chain for {} isn't acknowledged, in a build that passed", chain.guarantee));
         }
     }

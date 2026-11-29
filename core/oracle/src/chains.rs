@@ -362,13 +362,38 @@ pub fn unacknowledged(m: &Model, pkg: usize) -> Vec<String> {
     out
 }
 
+/// Whether a protocol of package `q` reaches the cause `chain` ends at: some
+/// path from one of its protocols ends in the same position (the last hop and
+/// what is there), by whatever hops. A package is asked about a chain when one
+/// does (docs#203): the package of the protocol the chain starts at always is,
+/// and so is each package further on whose own protocol reaches the cause, and
+/// one whose types lie on the chain and none of whose protocols reach the
+/// cause is not.
+pub fn asked(m: &Model, p: ProtocolId, chain: &Chain, q: usize) -> bool {
+    if q == p.pkg {
+        return true;
+    }
+    m.protocols_of(&BTreeSet::from([q]))
+        .into_iter()
+        .any(|protocol| {
+            from_protocol(m, protocol)
+                .iter()
+                .any(|path| same_position(&path.hops, path.cause, chain))
+        })
+}
+
+/// Whether a path ends where `chain` does: the same last hop, the same cause.
+fn same_position(hops: &[Hop], cause: Cause, chain: &Chain) -> bool {
+    cause == chain.cause && hops.last() == chain.hops.last() && !hops.is_empty()
+}
+
 /// The markers a chain of protocol `p` may be credited to in package `q`: a
 /// bound on what core says, since it credits the innermost marker of each path.
-/// A marker of `q` on a path to the same cause that ends in the hops `q` has in
-/// this chain, from any type of `q` the chain passes ("on the type, the field,
-/// or a protocol reaching it"): from a protocol of `q`, or from a struct of `q`
-/// (which is how a struct says it for whoever uses it); and on this chain's own
-/// path.
+/// The markers of `q` on this chain's own path; on a path from a protocol of
+/// `q` that reaches the same cause by whatever route ("or a protocol reaching
+/// it"); and on a path from a struct of `q` that ends in the hops `q` has in
+/// this chain (the struct saying it for whoever uses it). Never another
+/// package's, and never a marker on something else under the same type.
 pub fn allowed(m: &Model, p: ProtocolId, chain: &Chain, q: usize) -> BTreeSet<Site> {
     // This chain's own path: whatever of the package's is on it, which for a
     // package the chain names no hop of is the protocol's, function's and
@@ -379,22 +404,17 @@ pub fn allowed(m: &Model, p: ProtocolId, chain: &Chain, q: usize) -> BTreeSet<Si
         .flat_map(|path| path.marks)
         .filter(|site| site.pkg() == q)
         .collect();
+    for protocol in m.protocols_of(&BTreeSet::from([q])) {
+        for path in from_protocol(m, protocol) {
+            if same_position(&path.hops, path.cause, chain) {
+                sites.extend(path.marks.iter().filter(|site| site.pkg() == q).copied());
+            }
+        }
+    }
     let suffixes: Vec<&[Hop]> = (0..chain.hops.len())
         .filter(|i| chain.hops[*i].ty.pkg == q)
         .map(|i| &chain.hops[i..])
         .collect();
-    let mut take = |path: &Path| {
-        let passes = path.hops.is_empty() && chain.hops.is_empty()
-            || suffixes.iter().any(|suffix| path.hops.ends_with(suffix));
-        if path.cause == chain.cause && passes {
-            sites.extend(path.marks.iter().filter(|site| site.pkg() == q).copied());
-        }
-    };
-    for protocol in m.protocols_of(&BTreeSet::from([q])) {
-        for path in from_protocol(m, protocol) {
-            take(&path);
-        }
-    }
     for (schema, s) in m.packages[q].schemas.iter().enumerate() {
         for idx in 0..s.structs.len() {
             for path in from_struct(
@@ -405,7 +425,11 @@ pub fn allowed(m: &Model, p: ProtocolId, chain: &Chain, q: usize) -> BTreeSet<Si
                     idx,
                 },
             ) {
-                take(&path);
+                if path.cause == chain.cause
+                    && suffixes.iter().any(|suffix| path.hops.ends_with(suffix))
+                {
+                    sites.extend(path.marks.iter().filter(|site| site.pkg() == q).copied());
+                }
             }
         }
     }

@@ -37,7 +37,10 @@ use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestRunner};
 
 fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(256)
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(256)
 }
 
 #[test]
@@ -46,6 +49,9 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
     let config = ProptestConfig {
         cases,
         failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))),
+        // Where the persistence file goes: beside this one. (`TestRunner` used
+        // directly, not through `proptest!`, doesn't know it.)
+        source_file: Some(file!()),
         ..ProptestConfig::default()
     };
     let stats = Mutex::new(Stats::default());
@@ -62,25 +68,46 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
     // each kind of reason to refuse and each guarantee frozen, and changes
     // that flip a build. Only at a case count where that is a certainty.
     let stats = stats.into_inner().unwrap();
+    if std::env::var_os("ORACLE_STATS").is_some() {
+        eprintln!("{stats:#?}");
+    }
     if cases >= 200 {
         let enough = |n: u32, of: u32| n * of >= stats.graphs;
-        assert!(enough(stats.built, 10), "fewer than 1 in 10 graphs built: {stats:#?}");
-        assert!(enough(stats.refused, 10), "fewer than 1 in 10 graphs were refused: {stats:#?}");
+        assert!(
+            enough(stats.built, 10),
+            "fewer than 1 in 10 graphs built: {stats:#?}"
+        );
+        assert!(
+            enough(stats.refused, 10),
+            "fewer than 1 in 10 graphs were refused: {stats:#?}"
+        );
         assert!(stats.built_with_dependencies >= 5, "{stats:#?}");
         assert!(stats.dependency_protocols_compared >= 5, "{stats:#?}");
         assert!(stats.change_flipped >= 1, "{stats:#?}");
         // Chains were compared, across packages, and some were acknowledged
         // below the protocol; and a refusal for a position without a maximum
         // named the oracle's.
-        assert!(stats.chains_compared >= 20, "{stats:#?}");
-        assert!(stats.chains_across_packages >= 5, "{stats:#?}");
-        assert!(stats.chains_acknowledged_below >= 5, "{stats:#?}");
-        assert!(stats.positions_named >= 5, "{stats:#?}");
-        for kind in ["gate", "package-unverified", "bounds", "marker", "acceptance"] {
-            assert!(stats.refused_for.get(kind).copied().unwrap_or(0) >= 1, "nothing refused for {kind}: {stats:#?}");
+        assert!(stats.chains_compared >= 100, "{stats:#?}");
+        assert!(stats.chains_across_packages >= 15, "{stats:#?}");
+        assert!(stats.chains_acknowledged_below >= 50, "{stats:#?}");
+        assert!(stats.positions_named >= 30, "{stats:#?}");
+        for kind in [
+            "gate",
+            "package-unverified",
+            "bounds",
+            "marker",
+            "acceptance",
+        ] {
+            assert!(
+                stats.refused_for.get(kind).copied().unwrap_or(0) >= 1,
+                "nothing refused for {kind}: {stats:#?}"
+            );
         }
         for guarantee in ["schema_agreement", "encoding_agreement", "bounded_size"] {
-            assert!(stats.frozen.get(guarantee).copied().unwrap_or(0) >= 1, "nothing froze {guarantee}: {stats:#?}");
+            assert!(
+                stats.frozen.get(guarantee).copied().unwrap_or(0) >= 1,
+                "nothing froze {guarantee}: {stats:#?}"
+            );
         }
     }
 }
@@ -93,22 +120,47 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
 // asserted here too, so a change to the oracle that makes it agree with a
 // wrong core, or the reverse, is seen.
 
-const BLOB: TypeId = TypeId { pkg: 0, schema: 0, idx: 0 };
+const BLOB: TypeId = TypeId {
+    pkg: 0,
+    schema: 0,
+    idx: 0,
+};
 
 fn package(gate: bool, deps: Vec<Dep>, structs: Vec<Struct>, protocols: Vec<Protocol>) -> Package {
-    Package { gate, handshake: Handshake::Default, unverified: None, schemas: vec![Schema { structs, protocols }], deps }
+    Package {
+        gate,
+        handshake: Handshake::Default,
+        unverified: None,
+        schemas: vec![Schema { structs, protocols }],
+        deps,
+    }
 }
 
 fn dep(on: usize, accepts: &[(&str, &[G])]) -> Dep {
-    Dep { on, accepts: accepts.iter().map(|(name, set)| (name.to_string(), set.to_vec())).collect::<BTreeMap<_, _>>() }
+    Dep {
+        on,
+        accepts: accepts
+            .iter()
+            .map(|(name, set)| (name.to_string(), set.to_vec()))
+            .collect::<BTreeMap<_, _>>(),
+    }
 }
 
 fn protocol(marker: Option<Ack>, args: Vec<Ty>) -> Protocol {
-    Protocol { handshake: Handshake::Default, marker, args, ..Protocol::default() }
+    Protocol {
+        handshake: Handshake::Default,
+        marker,
+        args,
+        ..Protocol::default()
+    }
 }
 
 fn holding(of: TypeId) -> Struct {
-    Struct { max_depth: false, fields: vec![Ty::Struct { of, array: false }], ..Struct::default() }
+    Struct {
+        max_depth: false,
+        fields: vec![Ty::Struct { of, array: false }],
+        ..Struct::default()
+    }
 }
 
 /// `p0` holds a string without a maximum in `Blob`, its `Upload` marked; `p1`
@@ -116,41 +168,76 @@ fn holding(of: TypeId) -> Struct {
 /// and `p2` what is given as `accepted`; `p2`'s protocol is marked or not.
 fn chain(accepted: &[(&str, &[G])], p2_marker: Option<Ack>) -> Model {
     let bs: &[G] = &[G::BoundedSize];
-    let wrapper = TypeId { pkg: 1, schema: 0, idx: 0 };
+    let wrapper = TypeId {
+        pkg: 1,
+        schema: 0,
+        idx: 0,
+    };
     Model {
         packages: vec![
             package(
                 true,
                 vec![],
-                vec![Struct { max_depth: false, fields: vec![Ty::Str { bounded: false }], ..Struct::default() }],
-                vec![protocol(Some(Ack::Plain), vec![Ty::Struct { of: BLOB, array: false }])],
+                vec![Struct {
+                    max_depth: false,
+                    fields: vec![Ty::Str { bounded: false }],
+                    ..Struct::default()
+                }],
+                vec![protocol(
+                    Some(Ack::Plain),
+                    vec![Ty::Struct {
+                        of: BLOB,
+                        array: false,
+                    }],
+                )],
             ),
             package(
                 true,
                 vec![dep(0, &[("P0S0Q0", bs)])],
                 vec![holding(BLOB)],
-                vec![protocol(Some(Ack::Plain), vec![Ty::Struct { of: wrapper, array: false }])],
+                vec![protocol(
+                    Some(Ack::Plain),
+                    vec![Ty::Struct {
+                        of: wrapper,
+                        array: false,
+                    }],
+                )],
             ),
             package(
                 true,
                 vec![dep(1, accepted)],
                 vec![],
-                vec![protocol(p2_marker, vec![Ty::Struct { of: wrapper, array: false }])],
+                vec![protocol(
+                    p2_marker,
+                    vec![Ty::Struct {
+                        of: wrapper,
+                        array: false,
+                    }],
+                )],
             ),
         ],
     }
 }
 
 fn expect(m: &Model, builds: bool) {
-    assert_eq!(predict(m, m.root()).is_builds(), builds, "the oracle on:\n{}", m.describe());
-    check::run_model(m, "the fixed graph", &mut harness::build).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(
+        predict(m, m.root()).is_builds(),
+        builds,
+        "the oracle on:\n{}",
+        m.describe()
+    );
+    check::run_model(m, "the fixed graph", &mut harness::build)
+        .unwrap_or_else(|why| panic!("{why}"));
 }
 
 const BS: &[G] = &[G::BoundedSize];
 
 #[test]
 fn a_chain_builds_when_every_link_is_accepted_and_the_last_says_why() {
-    expect(&chain(&[("P1S0Q0", BS), ("P0S0Q0", BS)], Some(Ack::Plain)), true);
+    expect(
+        &chain(&[("P1S0Q0", BS), ("P0S0Q0", BS)], Some(Ack::Plain)),
+        true,
+    );
 }
 
 #[test]
@@ -166,8 +253,14 @@ fn a_consumer_that_reaches_an_unbounded_type_has_to_say_why() {
 #[test]
 fn an_acceptance_for_less_or_more_than_is_given_up_stops() {
     let both: &[G] = &[G::BoundedSize, G::SchemaAgreement];
-    expect(&chain(&[("P1S0Q0", BS), ("P0S0Q0", &[])], Some(Ack::Plain)), false);
-    expect(&chain(&[("P1S0Q0", BS), ("P0S0Q0", both)], Some(Ack::Plain)), false);
+    expect(
+        &chain(&[("P1S0Q0", BS), ("P0S0Q0", &[])], Some(Ack::Plain)),
+        false,
+    );
+    expect(
+        &chain(&[("P1S0Q0", BS), ("P0S0Q0", both)], Some(Ack::Plain)),
+        false,
+    );
 }
 
 #[test]
@@ -236,20 +329,41 @@ fn of_struct(of: TypeId) -> Ty {
 /// protocol over `T2`; `marks` says which of them is marked, as
 /// `(p0's type, p1's field, p2's field)`.
 fn three(marks: (Option<Inner>, Option<Inner>, Option<Inner>)) -> Model {
-    let t = |pkg| TypeId { pkg, schema: 0, idx: 0 };
-    let bytes = Struct { fields: vec![Ty::Bytes { bounded: false }], mark: marks.0, ..Struct::default() };
-    let wrap = |of, mark| Struct { fields: vec![of_struct(of)], field_marks: vec![mark], ..Struct::default() };
+    let t = |pkg| TypeId {
+        pkg,
+        schema: 0,
+        idx: 0,
+    };
+    let bytes = Struct {
+        fields: vec![Ty::Bytes { bounded: false }],
+        mark: marks.0,
+        ..Struct::default()
+    };
+    let wrap = |of, mark| Struct {
+        fields: vec![of_struct(of)],
+        field_marks: vec![mark],
+        ..Struct::default()
+    };
     Model {
         packages: vec![
             package(true, vec![], vec![bytes], vec![]),
             package(true, vec![dep(0, &[])], vec![wrap(t(0), marks.1)], vec![]),
-            package(true, vec![dep(1, &[])], vec![wrap(t(1), marks.2)], vec![protocol(None, vec![of_struct(t(2))])]),
+            package(
+                true,
+                vec![dep(1, &[])],
+                vec![wrap(t(1), marks.2)],
+                vec![protocol(None, vec![of_struct(t(2))])],
+            ),
         ],
     }
 }
 
 fn root_protocol(m: &Model) -> ProtocolId {
-    ProtocolId { pkg: 2, schema: 0, idx: 0 }
+    ProtocolId {
+        pkg: 2,
+        schema: 0,
+        idx: 0,
+    }
 }
 
 #[test]
@@ -257,16 +371,58 @@ fn each_package_acknowledges_a_chain_in_a_marker_of_its_own() {
     let m = three((KEYED, KEYED, KEYED));
     let p = root_protocol(&m);
     let chains = chains::chains(&m, p);
-    let text: Vec<String> =
-        chains.iter().map(|c| c.hops.iter().map(|h| chains::hop_text(&m, h)).collect::<Vec<_>>().join(" → ")).collect();
-    assert_eq!(text, ["p2::s0::P2S0T0.f0 → p1::s0::P1S0T0.f0 → p0::s0::P0S0T0.f0"]);
+    let text: Vec<String> = chains
+        .iter()
+        .map(|c| {
+            c.hops
+                .iter()
+                .map(|h| chains::hop_text(&m, h))
+                .collect::<Vec<_>>()
+                .join(" → ")
+        })
+        .collect();
+    assert_eq!(
+        text,
+        ["p2::s0::P2S0T0.f0 → p1::s0::P1S0T0.f0 → p0::s0::P0S0T0.f0"]
+    );
     assert_eq!(chains::packages(&chains[0], p), [2, 1, 0]);
     assert_eq!(chains::origin_pkg(&chains[0], p), 0);
     // Each package's own marker, and nobody else's.
-    let own = |q: usize| chains::allowed(&m, p, &chains[0], q).into_iter().collect::<Vec<_>>();
-    assert_eq!(own(2), [Site::Field(TypeId { pkg: 2, schema: 0, idx: 0 }, 0)]);
-    assert_eq!(own(1), [Site::Field(TypeId { pkg: 1, schema: 0, idx: 0 }, 0)]);
-    assert_eq!(own(0), [Site::Type(TypeId { pkg: 0, schema: 0, idx: 0 })]);
+    let own = |q: usize| {
+        chains::allowed(&m, p, &chains[0], q)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        own(2),
+        [Site::Field(
+            TypeId {
+                pkg: 2,
+                schema: 0,
+                idx: 0
+            },
+            0
+        )]
+    );
+    assert_eq!(
+        own(1),
+        [Site::Field(
+            TypeId {
+                pkg: 1,
+                schema: 0,
+                idx: 0
+            },
+            0
+        )]
+    );
+    assert_eq!(
+        own(0),
+        [Site::Type(TypeId {
+            pkg: 0,
+            schema: 0,
+            idx: 0
+        })]
+    );
     expect(&m, true);
 }
 
@@ -274,7 +430,11 @@ fn each_package_acknowledges_a_chain_in_a_marker_of_its_own() {
 fn the_origins_and_the_middles_markers_do_not_acknowledge_for_the_last_package() {
     let m = three((KEYED, KEYED, None));
     let at = chains::unacknowledged(&m, 2);
-    assert_eq!(at, ["struct `P2S0T0`, field `f0`"], "p2 reaches the cause through nobody's marker but its own");
+    assert_eq!(
+        at,
+        ["struct `P2S0T0`, field `f0`"],
+        "p2 reaches the cause through nobody's marker but its own"
+    );
     expect(&m, false);
 }
 
@@ -288,20 +448,45 @@ fn a_package_that_marks_nothing_where_the_chain_passes_it_is_refused_whoever_mar
 fn a_package_acknowledges_through_a_protocol_of_its_own_that_reaches_the_type() {
     // `p1` marks no field: its protocol over `T1` says why.
     let mut m = three((KEYED, None, KEYED));
-    m.packages[1].schemas[0].protocols.push(protocol(Some(Ack::Plain), vec![of_struct(TypeId { pkg: 1, schema: 0, idx: 0 })]));
-    m.packages[2].deps[0].accepts.insert("P1S0Q0".to_string(), vec![G::BoundedSize]);
+    m.packages[1].schemas[0].protocols.push(protocol(
+        Some(Ack::Plain),
+        vec![of_struct(TypeId {
+            pkg: 1,
+            schema: 0,
+            idx: 0,
+        })],
+    ));
+    m.packages[2].deps[0]
+        .accepts
+        .insert("P1S0Q0".to_string(), vec![G::BoundedSize]);
     let p = root_protocol(&m);
     let chain = &chains::chains(&m, p)[0];
-    assert_eq!(chains::allowed(&m, p, chain, 1).into_iter().collect::<Vec<_>>(), [Site::Protocol(ProtocolId { pkg: 1, schema: 0, idx: 0 })]);
+    assert_eq!(
+        chains::allowed(&m, p, chain, 1)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [Site::Protocol(ProtocolId {
+            pkg: 1,
+            schema: 0,
+            idx: 0
+        })]
+    );
     expect(&m, true);
 }
 
 #[test]
 fn a_marker_on_the_function_an_argument_or_the_struct_covers_what_is_under_it() {
     for (name, edit) in [
-        ("the struct", (|m: &mut Model| m.packages[2].schemas[0].structs[0].mark = KEYED) as fn(&mut Model)),
-        ("the function", |m| m.packages[2].schemas[0].protocols[0].function_mark = Some(Inner::Plain)),
-        ("the argument", |m| m.packages[2].schemas[0].protocols[0].arg_marks = vec![KEYED]),
+        (
+            "the struct",
+            (|m: &mut Model| m.packages[2].schemas[0].structs[0].mark = KEYED) as fn(&mut Model),
+        ),
+        ("the function", |m| {
+            m.packages[2].schemas[0].protocols[0].function_mark = Some(Inner::Plain)
+        }),
+        ("the argument", |m| {
+            m.packages[2].schemas[0].protocols[0].arg_marks = vec![KEYED]
+        }),
     ] {
         let mut m = three((KEYED, KEYED, None));
         edit(&mut m);
@@ -315,6 +500,195 @@ fn a_marker_on_the_function_an_argument_or_the_struct_covers_what_is_under_it() 
 #[test]
 fn a_keyed_protocol_marker_that_does_not_name_bounded_size_covers_nothing_of_it() {
     let mut m = three((KEYED, KEYED, None));
-    m.packages[2].schemas[0].protocols[0].marker = Some(Ack::Keyed([Key::Guarantee(G::SchemaAgreement)].into()));
+    m.packages[2].schemas[0].protocols[0].marker =
+        Some(Ack::Keyed([Key::Guarantee(G::SchemaAgreement)].into()));
     expect(&m, false);
+}
+
+#[test]
+fn a_package_is_asked_about_what_its_own_protocols_reach() {
+    // `p1` and `p0` hold types and no protocol: they are not asked, and say why
+    // in the markers they have; `p2`, whose protocol reaches the cause, is.
+    let m = three((KEYED, KEYED, KEYED));
+    let p = root_protocol(&m);
+    let chain = &chains::chains(&m, p)[0];
+    assert_eq!(
+        [2, 1, 0].map(|q| chains::asked(&m, p, chain, q)),
+        [true, false, false]
+    );
+
+    // With a protocol of `p1` that reaches the cause, `p1` is asked.
+    let mut m = three((KEYED, KEYED, KEYED));
+    m.packages[1].schemas[0].protocols.push(protocol(
+        Some(Ack::Plain),
+        vec![of_struct(TypeId {
+            pkg: 1,
+            schema: 0,
+            idx: 0,
+        })],
+    ));
+    m.packages[2].deps[0]
+        .accepts
+        .insert("P1S0Q0".to_string(), vec![G::BoundedSize]);
+    let chain = &chains::chains(&m, p)[0];
+    assert!(chains::asked(&m, p, chain, 1));
+    expect(&m, true);
+}
+
+// ---- What the oracle found in core (core#321, core#322) ----
+//
+// Kept as the graphs that showed it, since a failure the property test finds
+// is a seed that stops meaning anything when a strategy changes.
+
+/// core#321: a struct that can contain itself, with a marker on it or on the
+/// field that closes the cycle, overflowed the stack.
+#[test]
+fn a_marker_on_a_struct_that_contains_itself_builds() {
+    let cycle = |mark, field_mark, max_depth| {
+        let own = TypeId {
+            pkg: 0,
+            schema: 0,
+            idx: 0,
+        };
+        Model {
+            packages: vec![package(
+                true,
+                vec![],
+                vec![Struct {
+                    max_depth,
+                    fields: vec![
+                        Ty::Struct {
+                            of: own,
+                            array: true,
+                        },
+                        Ty::Str { bounded: false },
+                    ],
+                    mark,
+                    field_marks: vec![field_mark],
+                }],
+                vec![protocol(None, vec![of_struct(own)])],
+            )],
+        }
+    };
+    // On the struct: it covers the depth and the string.
+    expect(&cycle(KEYED, None, false), true);
+    // On the field that closes it, with the depth limited: that covers
+    // nothing, and the string is the struct's to say.
+    expect(&cycle(None, KEYED, true), false);
+    let mut both = cycle(None, KEYED, true);
+    both.packages[0].schemas[0].protocols[0].marker = Some(Ack::Plain);
+    expect(&both, true);
+}
+
+/// core#322: a chain was credited to the marker on a sibling field. Two schemas
+/// of one package, `T0` marked and its first field too, the second field
+/// covered by the struct's marker alone.
+#[test]
+fn a_chain_is_credited_to_its_own_path_not_a_sibling_fields() {
+    let t0 = TypeId {
+        pkg: 0,
+        schema: 0,
+        idx: 0,
+    };
+    let marked = Struct {
+        fields: vec![Ty::Str { bounded: false }, Ty::Str { bounded: false }],
+        mark: KEYED,
+        field_marks: vec![Some(Inner::Plain)],
+        ..Struct::default()
+    };
+    let m = Model {
+        packages: vec![Package {
+            gate: true,
+            handshake: Handshake::Default,
+            unverified: None,
+            schemas: vec![
+                Schema {
+                    structs: vec![marked],
+                    protocols: vec![],
+                },
+                Schema {
+                    structs: vec![],
+                    protocols: vec![protocol(None, vec![of_struct(t0)])],
+                },
+            ],
+            deps: vec![],
+        }],
+    };
+    let p = ProtocolId {
+        pkg: 0,
+        schema: 1,
+        idx: 0,
+    };
+    for chain in chains::chains(&m, p) {
+        let allowed = chains::allowed(&m, p, &chain, 0);
+        let second = chain.hops.last().is_some_and(|h| h.field == Some(1));
+        assert_eq!(allowed.contains(&Site::Field(t0, 0)), !second, "{chain:?}");
+        assert!(allowed.contains(&Site::Type(t0)) || !second);
+    }
+    expect(&m, true);
+}
+
+/// core#322, second part: a protocol that reaches the cause by another route
+/// acknowledges it for a chain through a type no protocol of the package
+/// reaches, and asks the package.
+#[test]
+fn a_protocol_that_reaches_the_cause_by_another_route_asks_the_package() {
+    let t1 = TypeId {
+        pkg: 0,
+        schema: 0,
+        idx: 0,
+    };
+    let t2 = TypeId {
+        pkg: 0,
+        schema: 0,
+        idx: 1,
+    };
+    let looping = Struct {
+        fields: vec![Ty::Struct {
+            of: t1,
+            array: true,
+        }],
+        ..Struct::default()
+    };
+    let m = Model {
+        packages: vec![
+            package(
+                true,
+                vec![],
+                vec![looping, holding(t1)],
+                vec![protocol(Some(Ack::Plain), vec![of_struct(t1)])],
+            ),
+            package(
+                true,
+                vec![dep(0, &[("P0S0Q0", BS)])],
+                vec![holding(t2)],
+                vec![protocol(
+                    Some(Ack::Plain),
+                    vec![of_struct(TypeId {
+                        pkg: 1,
+                        schema: 0,
+                        idx: 0,
+                    })],
+                )],
+            ),
+        ],
+    };
+    let p = ProtocolId {
+        pkg: 1,
+        schema: 0,
+        idx: 0,
+    };
+    let chain = &chains::chains(&m, p)[0];
+    assert!(chains::asked(&m, p, chain, 0));
+    assert_eq!(
+        chains::allowed(&m, p, chain, 0)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [Site::Protocol(ProtocolId {
+            pkg: 0,
+            schema: 0,
+            idx: 0
+        })]
+    );
+    expect(&m, true);
 }

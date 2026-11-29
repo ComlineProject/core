@@ -46,19 +46,19 @@ fn package_ack() -> impl Strategy<Value = AckSpec> {
 /// A marker below the protocol: mostly none, so a graph's protocols and
 /// packages still carry most of the acknowledgements.
 fn inner() -> impl Strategy<Value = InnerSpec> {
-    prop_oneof![8 => Just(InnerSpec::Nothing), 1 => Just(InnerSpec::Plain), 1 => Just(InnerSpec::Keyed)]
+    prop_oneof![5 => Just(InnerSpec::Nothing), 1 => Just(InnerSpec::Plain), 2 => Just(InnerSpec::Keyed)]
 }
 
 /// A field or an argument: mostly bounded, mostly a plain struct where one
 /// can be named, a list of it (which closes cycles) less often.
 fn ty() -> impl Strategy<Value = TySpec> {
     let kind = prop_oneof![
-        6 => Just(TyKind::Str { bounded: true }),
-        5 => Just(TyKind::Bytes { bounded: true }),
-        8 => Just(TyKind::Struct { array: false }),
+        4 => Just(TyKind::Str { bounded: true }),
+        3 => Just(TyKind::Bytes { bounded: true }),
+        10 => Just(TyKind::Struct { array: false }),
         2 => Just(TyKind::Struct { array: true }),
-        1 => Just(TyKind::Str { bounded: false }),
-        1 => Just(TyKind::Bytes { bounded: false }),
+        3 => Just(TyKind::Str { bounded: false }),
+        3 => Just(TyKind::Bytes { bounded: false }),
     ];
     (kind, any::<u8>(), inner()).prop_map(|(kind, pick, mark)| TySpec { kind, pick, mark })
 }
