@@ -42,6 +42,16 @@ fn acks(chain: &Chain, package: &str) -> Vec<(Scope, String, String)> {
         .collect()
 }
 
+/// Whether the package's link on the chain says it was asked.
+fn asked(chain: &Chain, package: &str) -> bool {
+    chain
+        .links
+        .iter()
+        .find(|link| link.package.name == package)
+        .unwrap()
+        .asked
+}
+
 // ---- Within one package ----
 
 fn compile(schemas: &[(&str, &str)]) -> ProjectContext {
@@ -280,14 +290,14 @@ fn a_protocols_own_setting_is_its_own_cause() {
 // ---- Across packages ----
 
 #[cfg(feature = "deps")]
-mod across {
+pub(crate) mod across {
     use std::path::Path;
 
     use super::*;
     use comline_core::encodings::EncodingKind;
     use comline_core::package::build::compile_package;
 
-    fn package(dir: &Path, name: &str, extra: &str, schema: &str, files: &[(&str, &str)]) {
+    pub fn package(dir: &Path, name: &str, extra: &str, schema: &str, files: &[(&str, &str)]) {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("config.idp"),
@@ -311,7 +321,7 @@ mod across {
         format!("{:032x}", 0xc0ffee_0000_0000_0000_u128 + n)
     }
 
-    fn built(root: &Path, name: &str) -> ProjectContext {
+    pub fn built(root: &Path, name: &str) -> ProjectContext {
         compile_package(&root.join(name)).unwrap_or_else(|e| panic!("{e:?}"))
     }
 
@@ -372,6 +382,13 @@ mod across {
         );
         assert!(chain.acknowledged());
 
+        // Only `c`, whose protocol reaches it, is asked: `b` and `a` hold types
+        // and no protocol, and their link says so, with the marker they have.
+        assert_eq!(
+            [asked(chain, "c"), asked(chain, "b"), asked(chain, "a")],
+            [true, false, false]
+        );
+
         // The origin's reason travels with it; only the origin is the origin.
         let origins: Vec<&str> = chain
             .links
@@ -415,6 +432,8 @@ mod across {
             chain.path(),
             "c::api::Order.blob → b::api::Upload.data → a::api::Blob"
         );
+        // `b` is asked, because a protocol of its own reaches the cause.
+        assert!(asked(chain, "b"));
         // `b`'s acknowledgement is its protocol's marker, which isn't on `c`'s path.
         assert_eq!(
             acks(chain, "b"),
@@ -686,4 +705,125 @@ fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
         )]
     );
     assert_eq!(chain.origin_reason(), None);
+}
+
+// ---- Which marker acknowledges a chain, and who is asked (core#322) ----
+
+#[test]
+fn a_chain_is_credited_to_the_markers_on_its_own_path_not_a_sibling_fields() {
+    // `T0` is marked, and so is `f0`; `f1` is covered by the struct's marker
+    // only. A schema of the package that uses `T0` has a chain for each.
+    let models = "@unverified(bounded_size = \"the struct\")\nstruct T0 {\n    @unverified(bounded_size = \"the first field\")\n    f0: string\n    f1: string\n}\n";
+    let api_schema = "use package::models::T0\n\nprotocol Orders {\n    function send(t: T0);\n}\n";
+    let context = compile(&[("api", api_schema), ("models", models)]);
+    let chains = api(&context, "Orders").unwrap();
+    let by_path = |path: &str| {
+        chains
+            .chains
+            .iter()
+            .find(|c| c.path() == path)
+            .unwrap_or_else(|| panic!("{path} in {chains:?}"))
+    };
+    assert_eq!(
+        acks(by_path("app::models::T0.f0"), "app"),
+        [(
+            Scope::Field,
+            "T0.f0".to_string(),
+            "the first field".to_string()
+        )]
+    );
+    assert_eq!(
+        acks(by_path("app::models::T0.f1"), "app"),
+        [(Scope::Type, "T0".to_string(), "the struct".to_string())]
+    );
+}
+
+#[cfg(feature = "deps")]
+#[test]
+fn a_protocol_that_reaches_the_cause_by_another_route_asks_the_package_and_acknowledges_it() {
+    // `p0`'s `Q0` reaches `T1`, which can contain itself; no protocol of `p0`
+    // reaches `T2`, which holds `T1`. `p1` uses `T2`.
+    let tmp = tempfile::tempdir().unwrap();
+    let p0 = "struct T1 {\n    f0: T1[max 4]\n}\n\nstruct T2 {\n    f0: T1\n}\n\n\
+              @unverified = \"the protocol\"\nprotocol Q0 {\n    function f(a0: T1);\n}\n";
+    across::package(&tmp.path().join("p0"), "p0", "", p0, &[]);
+    let p1 = "use p0::api::T2\n\nstruct S {\n    f0: T2\n}\n\n@unverified = \"p1 says\"\nprotocol Q1 {\n    function f(a0: S);\n}\n";
+    let deps = "dependencies = {\n    p0 = { path = \"../p0\" accept_unverified = { Q0 = [\"bounded_size\"] } }\n}\n";
+    across::package(&tmp.path().join("p1"), "p1", deps, p1, &[]);
+    let context = across::built(tmp.path(), "p1");
+
+    let chains = api(&context, "Q1").unwrap();
+    let [chain] = &chains.chains[..] else {
+        panic!("{chains:?}")
+    };
+    assert_eq!(chain.path(), "p1::api::S.f0 → p0::api::T2.f0 → p0::api::T1");
+    assert!(
+        matches!(chain.cause, ChainCause::NoDepthLimit { .. }),
+        "{:?}",
+        chain.cause
+    );
+    // `p0` is asked about it, because `Q0` reaches the cause, and `Q0` says why.
+    assert!(asked(chain, "p0"));
+    assert_eq!(
+        acks(chain, "p0"),
+        [(
+            Scope::Protocol,
+            "Q0".to_string(),
+            "the protocol".to_string()
+        )]
+    );
+    assert!(chain.acknowledged());
+}
+
+#[test]
+fn a_package_that_was_not_asked_is_held_to_nothing_and_one_that_was_is() {
+    use comline_core::schema::ir::unverified::chain::PackageLink;
+
+    let ack = |reason: &str| comline_core::schema::ir::unverified::Acknowledgement {
+        guarantee: Guarantee::BoundedSize,
+        scope: Scope::Type,
+        path: "T".to_string(),
+        reason: reason.to_string(),
+    };
+    let link = |name: &str, asked: bool, acks: Vec<_>| PackageLink {
+        package: PackageRef::named(name, None),
+        asked,
+        acknowledged_by: acks,
+        origin: false,
+    };
+    let chain = |links| Chain {
+        guarantee: Guarantee::BoundedSize,
+        entries: vec![],
+        hops: vec![],
+        cause: ChainCause::Unbounded {
+            ty: "string".into(),
+        },
+        links,
+    };
+    // Not asked, nothing to say: fine. Asked, with a marker: fine.
+    assert!(chain(vec![
+        link("c", true, vec![ack("c")]),
+        link("b", false, vec![])
+    ])
+    .acknowledged());
+    // Not asked, with a marker: its reason is there, and it is fine.
+    let held = chain(vec![
+        link("c", true, vec![ack("c")]),
+        link("b", false, vec![ack("b")]),
+    ]);
+    assert!(held.acknowledged());
+    assert_eq!(held.unacknowledged().count(), 0);
+    // Asked and nothing to say: not acknowledged, and it is that link.
+    let missing = chain(vec![
+        link("c", true, vec![]),
+        link("b", false, vec![ack("b")]),
+    ]);
+    assert!(!missing.acknowledged());
+    assert_eq!(
+        missing
+            .unacknowledged()
+            .map(|l| l.package.name.as_str())
+            .collect::<Vec<_>>(),
+        ["c"]
+    );
 }

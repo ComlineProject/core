@@ -731,7 +731,7 @@ pub fn analyze_with_chains(
     strict: &Strict,
 ) -> (Outcome, ChainsOutcome) {
     let model = Model::build(units, foreign, strict);
-    let chains = chains::compute(&model, foreign, tails);
+    let chains = chains::compute(&model, tails);
     (judge(&model, foreign), chains)
 }
 

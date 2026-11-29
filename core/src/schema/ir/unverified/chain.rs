@@ -24,11 +24,15 @@
 //!   struct with no depth limit, an encoding that ships no vectors, a package
 //!   or protocol setting, or something the build couldn't see
 //!   ([`ChainCause::Unseen`]), which counts as given up.
-//! - **A link** says, for one package on the chain, which markers in that
-//!   package acknowledge it. Each package whose types or protocols reach the
-//!   cause acknowledges it once; the origin's marker satisfies only the
-//!   origin. An empty `acknowledged_by` is a package that hasn't, which a
-//!   build refuses.
+//! - **A link** says, for one package on the chain, whether it was asked and
+//!   which markers in it acknowledge the chain. A package is asked about what
+//!   its own protocols reach (docs#203): each such package acknowledges it
+//!   once, anywhere on the path inside it or through a protocol of its own
+//!   that reaches the cause, and the origin's marker satisfies only the
+//!   origin. A package whose types lie on the chain but none of whose
+//!   protocols reaches the cause is *not asked*: its link says so, with the
+//!   markers it has on the path, if any. A package that was asked and has
+//!   none is a link the build refuses.
 //!
 //! A chain is **per path**: a diamond is two chains. At most [`MAX_CHAINS`]
 //! are kept for a protocol or declaration, and [`Chains::truncated`] says
@@ -150,8 +154,14 @@ pub enum ChainCause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageLink {
     pub package: PackageRef,
-    /// The markers in this package that acknowledge the chain: on a hop, or
-    /// on a protocol of the package that reaches it. Empty when none does.
+    /// Whether the package is asked about the chain: a protocol of its own
+    /// reaches the cause. The package whose protocol the chain starts at is
+    /// always asked, and so is every consumer of that protocol.
+    pub asked: bool,
+    /// The markers in this package that acknowledge the chain: on its own
+    /// path, or on a protocol of the package that reaches the cause. Empty
+    /// when none does; for a package that wasn't asked, the markers it has
+    /// there, which show its reason.
     pub acknowledged_by: Vec<Acknowledgement>,
     /// Whether the cause itself is in this package: the last link of a chain
     /// that ends at a value, and the package whose reason travels with it.
@@ -171,6 +181,14 @@ pub struct Chain {
     pub links: Vec<PackageLink>,
 }
 
+impl PackageLink {
+    /// Whether the package was asked and has nothing to say: a link a build
+    /// refuses.
+    pub fn unacknowledged(&self) -> bool {
+        self.asked && self.acknowledged_by.is_empty()
+    }
+}
+
 impl Chain {
     /// Whether `other` is the same path to the same cause: hops and cause,
     /// whatever entries reach it.
@@ -178,28 +196,39 @@ impl Chain {
         self.guarantee == other.guarantee && self.hops == other.hops && self.cause == other.cause
     }
 
-    /// Whether every package on the chain acknowledges it.
+    /// Whether every package that is asked about the chain acknowledges it. A
+    /// package that isn't asked (none of its protocols reaches the cause) is
+    /// not held to it.
     pub fn acknowledged(&self) -> bool {
-        self.links
-            .iter()
-            .all(|link| !link.acknowledged_by.is_empty())
+        !self.links.iter().any(PackageLink::unacknowledged)
     }
 
-    /// The links that don't.
+    /// The links of packages that were asked and didn't.
     pub fn unacknowledged(&self) -> impl Iterator<Item = &PackageLink> {
-        self.links
-            .iter()
-            .filter(|link| link.acknowledged_by.is_empty())
+        self.links.iter().filter(|link| link.unacknowledged())
     }
 
     /// The origin's reason, which travels with the chain: the reason of the
-    /// first marker of the origin link.
+    /// marker of the origin link nearest the cause, the innermost scope (the
+    /// first of them where there are two).
     pub fn origin_reason(&self) -> Option<&str> {
+        use comline_catalog::Scope;
+        let depth = |scope: Scope| match scope {
+            Scope::Package => 0,
+            Scope::Protocol => 1,
+            Scope::Function => 2,
+            Scope::Argument => 3,
+            Scope::Field => 4,
+            Scope::Type => 5,
+        };
         let origin = self.links.iter().find(|link| link.origin)?;
-        origin
-            .acknowledged_by
-            .first()
-            .map(|ack| ack.reason.as_str())
+        let mut best: Option<&Acknowledgement> = None;
+        for ack in &origin.acknowledged_by {
+            if best.is_none_or(|held| depth(ack.scope) > depth(held.scope)) {
+                best = Some(ack);
+            }
+        }
+        best.map(|ack| ack.reason.as_str())
     }
 
     /// Give the package being compiled `name` (and `id`), wherever the chain
@@ -278,6 +307,7 @@ impl Chains {
             for link in chain.links {
                 match held.links.iter_mut().find(|l| l.package == link.package) {
                     Some(own) => {
+                        own.asked |= link.asked;
                         for ack in link.acknowledged_by {
                             if !own.acknowledged_by.contains(&ack) {
                                 own.acknowledged_by.push(ack);

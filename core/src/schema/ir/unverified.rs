@@ -515,6 +515,8 @@ pub fn chains(
             cause,
             links: vec![chain::PackageLink {
                 package: chain::PackageRef::own(),
+                // The protocol's own package: always asked.
+                asked: true,
                 acknowledged_by: acknowledged.iter().filter(|a| a.guarantee == guarantee).cloned().collect(),
                 origin: false,
             }],

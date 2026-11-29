@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 
-use super::{acknowledgement, Cause, Foreign, Model, LEGACY};
+use super::{acknowledgement, Cause, Model, LEGACY};
 use crate::schema::ir::frozen::unit::Guarantee;
 use crate::schema::ir::unverified::chain::{
     Chain, ChainCause, Chains, Hop, PackageLink, PackageRef, Tails,
@@ -32,11 +32,7 @@ use crate::schema::ir::unverified::Acknowledgement;
 
 use super::ChainsOutcome;
 
-pub(super) fn compute(
-    model: &Model,
-    foreign: &dyn Fn(&str) -> Foreign,
-    tails: &dyn Fn(&str) -> Tails,
-) -> ChainsOutcome {
+pub(super) fn compute(model: &Model, tails: &dyn Fn(&str) -> Tails) -> ChainsOutcome {
     let mut out = ChainsOutcome::default();
     // Nothing to find in the common package: no position without a maximum.
     if !model.elems.iter().any(|elem| elem.cause.is_some()) {
@@ -51,13 +47,11 @@ pub(super) fn compute(
         .collect();
     let mut walk = Enumerate {
         model,
-        foreign,
         tails,
         live: &live,
         hops: vec![],
         cover: vec![],
         on_path: vec![],
-        starts: vec![],
         entry: None,
         found: Chains::default(),
         declarations: HashMap::new(),
@@ -137,16 +131,13 @@ fn elem_live(model: &Model, live: &[bool], elem: usize) -> bool {
 
 struct Enumerate<'a> {
     model: &'a Model,
-    foreign: &'a dyn Fn(&str) -> Foreign,
     tails: &'a dyn Fn(&str) -> Tails,
     live: &'a [bool],
     /// The path so far, and the markers on it.
     hops: Vec<Hop>,
     cover: Vec<usize>,
-    /// The declarations on it, so a cycle isn't followed, and where each one's
-    /// hops start.
+    /// The declarations on it, so a cycle isn't followed.
     on_path: Vec<usize>,
-    starts: Vec<(usize, usize)>,
     /// Where a protocol reached the path from.
     entry: Option<String>,
     /// What this root (a protocol, a declaration) has found.
@@ -160,8 +151,8 @@ impl Enumerate<'_> {
         self.found.truncated
     }
 
-    /// `through_protocol` says the path starts at a protocol, so the chains
-    /// it ends in are credited to the declarations it passed through.
+    /// `through_protocol` says the path starts at a protocol, which asks the
+    /// package about the chains it ends in.
     fn elem(&mut self, id: usize, through_protocol: bool) {
         if self.stop() || !elem_live(self.model, self.live, id) {
             return;
@@ -199,14 +190,12 @@ impl Enumerate<'_> {
             return;
         }
         let model = self.model;
-        let (cover, starts) = (self.cover.len(), self.starts.len());
+        let cover = self.cover.len();
         self.cover.extend(model.decls[decl].mark);
         self.on_path.push(decl);
-        self.starts.push((decl, self.hops.len()));
         for &elem in &model.decls[decl].elems {
             self.elem(elem, through_protocol);
         }
-        self.starts.truncate(starts);
         self.on_path.pop();
         self.cover.truncate(cover);
     }
@@ -219,7 +208,11 @@ impl Enumerate<'_> {
 
         let own = PackageLink {
             package: PackageRef::own(),
-            acknowledged_by: self.credit(id),
+            // A protocol's own package is asked about its chains. A
+            // declaration's are asked about once a protocol of the package is
+            // found to reach the cause (`interpret`).
+            asked: through_protocol,
+            acknowledged_by: self.credit(),
             origin: false,
         };
         let origin = |mut link: PackageLink| {
@@ -251,6 +244,7 @@ impl Enumerate<'_> {
                             for link in tail.links {
                                 match links.last_mut() {
                                     Some(last) if last.package == link.package => {
+                                        last.asked |= link.asked;
                                         for ack in link.acknowledged_by {
                                             if !last.acknowledged_by.contains(&ack) {
                                                 last.acknowledged_by.push(ack);
@@ -281,20 +275,6 @@ impl Enumerate<'_> {
                 cause,
                 links,
             };
-            if through_protocol {
-                // Credit it to each declaration it passed through, from where
-                // that declaration's hops start.
-                for &(decl, start) in &self.starts {
-                    let suffix = Chain {
-                        guarantee: chain.guarantee,
-                        entries: vec![],
-                        hops: chain.hops[start..].to_vec(),
-                        cause: chain.cause.clone(),
-                        links: chain.links.clone(),
-                    };
-                    self.declarations.entry(decl).or_default().add(suffix);
-                }
-            }
             self.found.add(chain);
             if self.stop() {
                 return;
@@ -302,14 +282,12 @@ impl Enumerate<'_> {
         }
     }
 
-    /// The markers of this package that acknowledge the position `id` reached
-    /// by the current path, as the judgement credits it ([`super::classify`]).
-    fn credit(&self, id: usize) -> Vec<Acknowledgement> {
-        if let Some(Cause::Foreign(name)) = &self.model.elems[id].cause {
-            if let Foreign::Acknowledged(acks) = (self.foreign)(name) {
-                return acks;
-            }
-        }
+    /// The markers of this package on the path that reached the position `id`:
+    /// the innermost, as the judgement credits it ([`super::classify`]). Not
+    /// what another position under the same type has: a marker is credited to
+    /// the chains it is on the way to, and a protocol of the package that
+    /// reaches the cause is added once all of them are known.
+    fn credit(&self) -> Vec<Acknowledgement> {
         match self.cover.last() {
             None => vec![],
             Some(&LEGACY) => vec![],
