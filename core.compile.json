@@ -1,26 +1,26 @@
 {
-  "commit": "a832df1b38516c6566b7746f575cf659513d5baf",
+  "commit": "5306ef05f7717de09ff82b0258199c87285ce560",
   "format": 1,
   "profile": "release",
-  "run": "https://github.com/ComlineProject/core/actions/runs/46210104610",
+  "run": "https://github.com/ComlineProject/core/actions/runs/46211356698",
   "runner": "github-hosted",
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
-  "total_seconds": 89.44,
+  "total_seconds": 67.76,
   "units": {
     "comline-core": {
-      "seconds": 37.41
+      "seconds": 28.0
     },
     "comline-core-oracle": {
-      "seconds": 4.47
+      "seconds": 3.09
     },
     "comline-core-stdlib": {
-      "seconds": 0.05
+      "seconds": 0.03
     },
     "comline-ir-formats": {
-      "seconds": 12.37
+      "seconds": 8.99
     },
     "xtask": {
-      "seconds": 2.51
+      "seconds": 1.86
     }
   }
 }
