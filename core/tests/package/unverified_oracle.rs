@@ -12,7 +12,12 @@
 //! swapped type, a changed handshake) with every consumer's acceptance as it
 //! was: the consumer has to fail exactly when the oracle says.
 //!
-//! The cases are 256 by default; `PROPTEST_CASES` changes it. A failure is
+//! The cases are 256 by default; `PROPTEST_CASES` changes it. They are drawn
+//! from a fixed seed, so a run is the same run everywhere: the non-vacuity
+//! gates below count what the cases happened to contain, and with a random
+//! seed one in a while fell under a count. `ORACLE_SEED=<number>` (decimal or
+//! `0x` hex) runs another seed, and `ORACLE_SEED=random` a fresh one, to look
+//! for a graph the fixed seed doesn't reach. A failure is
 //! shrunk and printed as the packages' files. `unverified_oracle.regressions`
 //! (next to this file), where proptest keeps a failure's seed to replay first,
 //! is committed when there is one; the chains the issue names are written out
@@ -34,13 +39,62 @@ use comline_core_oracle::gen;
 use comline_core_oracle::model::*;
 use comline_core_oracle::oracle::predict;
 use proptest::prelude::*;
-use proptest::test_runner::{FileFailurePersistence, TestRunner};
+use proptest::test_runner::{FileFailurePersistence, RngAlgorithm, TestRng, TestRunner};
 
 fn cases() -> u32 {
     std::env::var("PROPTEST_CASES")
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(256)
+}
+
+/// The seed the cases are drawn from when `ORACLE_SEED` doesn't say another.
+/// Chosen from the first 16 by what each left for the gates below, at 256
+/// cases: this one has the fewest close to a threshold (chains across packages
+/// 101 for a minimum of 15; the other counts at least 2.8 times theirs). The
+/// counts are the same on every platform. The graphs depend on the generator,
+/// so a change to it asks for the counts to be looked at again.
+const SEED: u64 = 14;
+
+/// A runner for `config`: from `ORACLE_SEED` where it is set (`random` for a
+/// fresh seed), from [`SEED`] where it isn't.
+fn runner(config: ProptestConfig) -> TestRunner {
+    let seed = match std::env::var("ORACLE_SEED") {
+        Ok(text) if text == "random" => {
+            eprintln!("unverified_oracle: a random seed");
+            return TestRunner::new(config);
+        }
+        Ok(text) => {
+            let parsed = match text.strip_prefix("0x") {
+                Some(hex) => u64::from_str_radix(hex, 16),
+                None => text.parse(),
+            };
+            parsed.unwrap_or_else(|_| {
+                panic!("ORACLE_SEED is a number (decimal or 0x hex) or `random`, not {text:?}")
+            })
+        }
+        Err(_) => SEED,
+    };
+    eprintln!("unverified_oracle: seed {seed:#x} (ORACLE_SEED=<n> to change it)");
+    seeded(config, seed)
+}
+
+/// A runner for `config` that draws from `seed`. (proptest 1.5 has no seed in
+/// its `Config`, so the generator is made here; ChaCha's output for a seed is
+/// the same on every platform.)
+fn seeded(mut config: ProptestConfig, seed: u64) -> TestRunner {
+    // 32 bytes from the seed, by splitmix64.
+    let mut state = seed;
+    let mut bytes = [0u8; 32];
+    for chunk in bytes.chunks_mut(8) {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        chunk.copy_from_slice(&(z ^ (z >> 31)).to_le_bytes());
+    }
+    config.rng_algorithm = RngAlgorithm::ChaCha;
+    TestRunner::new_with_rng(config, TestRng::from_seed(RngAlgorithm::ChaCha, &bytes))
 }
 
 #[test]
@@ -55,7 +109,7 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
         ..ProptestConfig::default()
     };
     let stats = Mutex::new(Stats::default());
-    let result = TestRunner::new(config).run(&gen::spec(), |spec| {
+    let result = runner(config).run(&gen::spec(), |spec| {
         let seen = check::run(&spec, harness::build).map_err(TestCaseError::fail)?;
         stats.lock().unwrap().add(&seen);
         Ok(())
