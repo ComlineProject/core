@@ -23,7 +23,7 @@ fn handshake() -> impl Strategy<Value = Handshake> {
 /// the rest what a careless one does.
 fn marker() -> impl Strategy<Value = AckSpec> {
     prop_oneof![
-        1 => Just(AckSpec::Nothing),
+        3 => Just(AckSpec::Nothing),
         3 => Just(AckSpec::Plain),
         2 => Just(AckSpec::Needed),
         10 => Just(AckSpec::Auto),
@@ -43,6 +43,12 @@ fn package_ack() -> impl Strategy<Value = AckSpec> {
     ]
 }
 
+/// A marker below the protocol: mostly none, so a graph's protocols and
+/// packages still carry most of the acknowledgements.
+fn inner() -> impl Strategy<Value = InnerSpec> {
+    prop_oneof![8 => Just(InnerSpec::Nothing), 1 => Just(InnerSpec::Plain), 1 => Just(InnerSpec::Keyed)]
+}
+
 /// A field or an argument: mostly bounded, mostly a plain struct where one
 /// can be named, a list of it (which closes cycles) less often.
 fn ty() -> impl Strategy<Value = TySpec> {
@@ -54,7 +60,7 @@ fn ty() -> impl Strategy<Value = TySpec> {
         1 => Just(TyKind::Str { bounded: false }),
         1 => Just(TyKind::Bytes { bounded: false }),
     ];
-    (kind, any::<u8>()).prop_map(|(kind, pick)| TySpec { kind, pick })
+    (kind, any::<u8>(), inner()).prop_map(|(kind, pick, mark)| TySpec { kind, pick, mark })
 }
 
 /// What an upstream change puts in a field: as often one without a maximum
@@ -66,7 +72,7 @@ fn change_ty() -> impl Strategy<Value = TySpec> {
         1 => Just(TyKind::Str { bounded: true }),
         2 => any::<bool>().prop_map(|array| TyKind::Struct { array }),
     ];
-    (kind, any::<u8>()).prop_map(|(kind, pick)| TySpec { kind, pick })
+    (kind, any::<u8>(), inner()).prop_map(|(kind, pick, mark)| TySpec { kind, pick, mark })
 }
 
 fn accept() -> impl Strategy<Value = AcceptSpec> {
@@ -84,11 +90,12 @@ fn dep() -> impl Strategy<Value = DepSpec> {
 }
 
 fn structure() -> impl Strategy<Value = StructSpec> {
-    (prop_oneof![1 => Just(false), 2 => Just(true)], vec(ty(), 1..4)).prop_map(|(max_depth, fields)| StructSpec { max_depth, fields })
+    (prop_oneof![1 => Just(false), 2 => Just(true)], vec(ty(), 1..4), inner())
+        .prop_map(|(max_depth, fields, mark)| StructSpec { max_depth, fields, mark })
 }
 
 fn protocol() -> impl Strategy<Value = ProtocolSpec> {
-    (handshake(), marker(), vec(ty(), 1..3)).prop_map(|(handshake, marker, args)| ProtocolSpec { handshake, marker, args })
+    (handshake(), marker(), vec(ty(), 1..3), inner()).prop_map(|(handshake, marker, args, mark)| ProtocolSpec { handshake, marker, args, mark })
 }
 
 fn schema() -> impl Strategy<Value = SchemaSpec> {
@@ -137,7 +144,7 @@ fn edit_ty() -> impl Strategy<Value = TySpec> {
         1 => Just(TyKind::Str { bounded: false }),
         1 => Just(TyKind::Bytes { bounded: false }),
     ];
-    (kind, any::<u8>()).prop_map(|(kind, pick)| TySpec { kind, pick })
+    (kind, any::<u8>(), inner()).prop_map(|(kind, pick, mark)| TySpec { kind, pick, mark })
 }
 
 fn edit() -> impl Strategy<Value = Edit> {

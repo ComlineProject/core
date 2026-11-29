@@ -332,10 +332,11 @@ fn the_environment_is_the_scripts() {
 /// package that stops depending on the first and one that does again.
 fn small() -> History {
     use comline_core_oracle::history::{Action, Edit};
-    use comline_core_oracle::spec::{TyKind, TySpec};
+    use comline_core_oracle::spec::{InnerSpec, TyKind, TySpec};
     let field = TySpec {
         kind: TyKind::Bytes { bounded: true },
         pick: 0,
+        mark: InnerSpec::Nothing,
     };
     History {
         spec: super::histories::spec().well_written(),

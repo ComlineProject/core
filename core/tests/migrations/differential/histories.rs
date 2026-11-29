@@ -10,16 +10,19 @@ pub fn spec() -> Spec {
     let field = TySpec {
         kind: TyKind::Str { bounded: true },
         pick: 1,
+        mark: InnerSpec::Nothing,
     };
     let schema = SchemaSpec {
         structs: vec![StructSpec {
             max_depth: false,
             fields: vec![field],
+            mark: InnerSpec::Nothing,
         }],
         protocols: vec![ProtocolSpec {
             handshake: Handshake::Default,
             marker: AckSpec::Auto,
             args: vec![field],
+            mark: InnerSpec::Nothing,
         }],
     };
     let package = PackageSpec {
@@ -47,6 +50,7 @@ fn a_history_is_a_build_of_its_graph_then_a_step_for_each_command() {
     let field = TySpec {
         kind: TyKind::Bytes { bounded: true },
         pick: 0,
+        mark: InnerSpec::Nothing,
     };
     let history = History {
         spec: spec(),

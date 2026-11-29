@@ -22,6 +22,7 @@
 //! each caller includes (a test and a fuzz target that can't both depend on a
 //! crate that depends on core).
 
+pub mod chains;
 pub mod check;
 pub mod history;
 pub mod model;
