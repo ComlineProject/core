@@ -64,12 +64,31 @@ impl Graph {
     }
 }
 
+/// What one side did with a command. A command that ran past its time limit
+/// is an outcome of its own: it is compared like the others, and so it
+/// disagrees with a side that accepted or refused the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Accepted,
+    /// What the side said.
+    Refused(String),
+    TimedOut,
+}
+
+impl From<Result<(), String>> for Outcome {
+    fn from(outcome: Result<(), String>) -> Self {
+        outcome.map_or_else(Outcome::Refused, |()| Outcome::Accepted)
+    }
+}
+
 /// What a history showed.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Seen {
     pub commands: usize,
     /// Commands both sides refused.
     pub refused: usize,
+    /// Commands both sides ran past the time limit of.
+    pub timed_out: usize,
     /// The history left a store, which was compared.
     pub compared: Option<Compared>,
 }
@@ -129,10 +148,12 @@ pub fn migrate(old_store: &Path) -> Result<(TempDir, Report), String> {
 
 /// Both sides build `history`; the old store is migrated and compared with
 /// the fresh one. `old` runs a command on the old side, from its number (1
-/// first) and the package's directory.
-pub fn run_with(
+/// first) and the package's directory. The current side is in process, and
+/// has no time limit: a thread can't be stopped, and one that was left
+/// running would go on writing into the directory the test has moved on from.
+pub fn run_with<O: Into<Outcome>>(
     history: &History,
-    old: impl Fn(u64, &Path, Command) -> Result<(), String>,
+    old: impl Fn(u64, &Path, Command) -> O,
 ) -> Result<Seen, String> {
     let root = history.root();
     let (mut before, mut after) = (Graph::new(), Graph::new());
@@ -140,17 +161,20 @@ pub fn run_with(
     for (n, step) in history.steps().into_iter().enumerate() {
         before.lay(step.files.clone());
         after.lay(step.files);
-        let (had, has) = (
-            old(n as u64 + 1, &before.package(root), step.command),
-            current::run(&after.package(root), step.command),
+        let (had, has): (Outcome, Outcome) = (
+            old(n as u64 + 1, &before.package(root), step.command).into(),
+            current::run(&after.package(root), step.command).into(),
         );
         seen.commands += 1;
         match (had, has) {
-            (Ok(()), Ok(())) => {}
-            (Err(_), Err(_)) => seen.refused += 1,
+            (Outcome::Accepted, Outcome::Accepted) => {}
+            (Outcome::Refused(_), Outcome::Refused(_)) => seen.refused += 1,
+            (Outcome::TimedOut, Outcome::TimedOut) => seen.timed_out += 1,
             (had, has) => {
-                let said = |outcome: Result<(), String>| {
-                    outcome.map_or_else(|e| format!("refused it: {e}"), |()| "accepted it".into())
+                let said = |outcome: Outcome| match outcome {
+                    Outcome::Accepted => "accepted it".to_string(),
+                    Outcome::Refused(e) => format!("refused it: {e}"),
+                    Outcome::TimedOut => "timed out".to_string(),
                 };
                 return Err(format!(
                     "command {} (`{}`): the recorded CLI {}\nthe current core {}",
@@ -208,6 +232,7 @@ struct Stats {
     histories: usize,
     commands: usize,
     refused: usize,
+    timed_out: usize,
     stores: usize,
     versions: usize,
     releases: usize,
@@ -220,6 +245,7 @@ impl Stats {
         self.histories += 1;
         self.commands += seen.commands;
         self.refused += seen.refused;
+        self.timed_out += seen.timed_out;
         self.refused_everything += usize::from(seen.refused == seen.commands);
         if let Some(compared) = seen.compared {
             self.stores += 1;
@@ -411,9 +437,9 @@ fn an_old_side_that_builds_something_else_is_seen() {
 fn a_command_one_side_refuses_and_the_other_doesnt_is_seen() {
     let error = run_with(&small(), |step, package, command| {
         if step == 2 {
-            return Err("refused".into());
+            return Outcome::Refused("refused".into());
         }
-        current::run(package, command)
+        current::run(package, command).into()
     })
     .unwrap_err();
     assert!(
@@ -421,6 +447,76 @@ fn a_command_one_side_refuses_and_the_other_doesnt_is_seen() {
             && error.contains("the current core accepted it"),
         "{error}"
     );
+}
+
+#[test]
+fn a_command_the_old_side_times_out_on_is_seen() {
+    let error = run_with(&small(), |step, package, command| {
+        if step == 2 {
+            return Outcome::TimedOut;
+        }
+        current::run(package, command).into()
+    })
+    .unwrap_err();
+    assert!(
+        error.contains("the recorded CLI timed out")
+            && error.contains("the current core accepted it"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+mod limit {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::super::old::{run_within, Ended};
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn a_process_that_outlives_its_limit_is_killed_and_timed_out() {
+        let started = Instant::now();
+        let ended = run_within(&mut sh("exec sleep 30"), Duration::from_millis(200)).unwrap();
+        assert!(matches!(ended, Ended::TimedOut));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "it was waited for: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_process_within_its_limit_says_what_it_said() {
+        let ended = run_within(
+            &mut sh("echo out; echo err >&2; exit 3"),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let Ended::Exited(status, said) = ended else {
+            panic!("it timed out");
+        };
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(said, "out\nerr\n");
+    }
+
+    #[test]
+    fn output_larger_than_a_pipe_is_no_reason_to_time_out() {
+        let ended = run_within(
+            &mut sh("head -c 1000000 /dev/zero | tr '\\0' x"),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let Ended::Exited(status, said) = ended else {
+            panic!("it timed out");
+        };
+        assert!(status.success());
+        assert_eq!(said.len(), 1_000_000);
+    }
 }
 
 #[test]
