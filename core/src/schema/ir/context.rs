@@ -66,6 +66,16 @@ pub struct SchemaContext {
     /// (`bounds::check_bounded_in`). Another package's marker is no use to
     /// this one, and doesn't count there.
     pub acknowledged: RefCell<Option<std::collections::HashMap<String, Vec<crate::schema::ir::unverified::Acknowledgement>>>>,
+    /// For each of the types it declares that hold a value without a maximum
+    /// ([`Self::unbounded`]), each path from the type to a cause, as this
+    /// schema's package saw it: what a chain of a schema that uses the type
+    /// continues with (core#314). `None` until compiled, and a dependency's
+    /// schemas carry their own package's; a type it has no entry for is a
+    /// part of a chain the consumer can't see. In memory only: never frozen.
+    pub decl_chains: RefCell<Option<std::collections::HashMap<String, crate::schema::ir::unverified::chain::Chains>>>,
+    /// For each of its protocols that gives something up, the chain to each
+    /// cause (core#314), by protocol name. In memory only: never frozen.
+    pub protocol_chains: RefCell<std::collections::HashMap<String, crate::schema::ir::unverified::chain::Chains>>,
 }
 
 impl SchemaContext {
@@ -76,6 +86,8 @@ impl SchemaContext {
             hints: RefCell::new(Vec::new()),
             unbounded: RefCell::new(None),
             acknowledged: RefCell::new(None),
+            decl_chains: RefCell::new(None),
+            protocol_chains: RefCell::new(Default::default()),
         }
     }
 

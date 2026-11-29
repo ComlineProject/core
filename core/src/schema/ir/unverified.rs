@@ -51,6 +51,8 @@
 //! is frozen with the scope path it was made at ([`SCOPES_KEY`],
 //! [`Acknowledgement`]), as additive data on the protocol.
 
+pub mod chain;
+
 use crate::encodings::{official, EncodingKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::idl::annotations::{self, DEFAULT_FORMAT, DEFAULT_FRAMING, FORMAT_JSON, HANDSHAKE_NONE, IMPLICIT_FRAMING, IMPLICIT_HANDSHAKE};
@@ -372,6 +374,18 @@ struct Cause {
     /// Whether it comes from a package setting the protocol takes, which the
     /// package can acknowledge, and not from something the protocol writes.
     package: bool,
+    /// What it is, for the chain that ends at it ([`chains`]).
+    source: CauseSource,
+}
+
+/// What a [`Cause`] is.
+enum CauseSource {
+    /// The handshake `name`, which doesn't establish the guarantee.
+    Handshake(String),
+    /// The handshake `name` with `same_version_differs = warn`.
+    Policy(String),
+    /// A format or framing that ships no vectors.
+    Encoding(EncodingKind, String),
 }
 
 /// The guarantees a protocol with these parameters gives up, whether or not
@@ -406,13 +420,15 @@ fn causes_from(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inher
             } else {
                 format!("handshake `{handshake}` doesn't establish it")
             };
-            causes.push(Cause { guarantee, why, package: inherits.handshake });
+            let source = CauseSource::Handshake(handshake.to_string());
+            causes.push(Cause { guarantee, why, package: inherits.handshake, source });
         }
     }
 
     if annotations::HandshakeValue::of_protocol(parameters).param("same_version_differs") == Some("warn") {
         let why = format!("handshake `{handshake}` with `same_version_differs = warn`");
-        causes.push(Cause { guarantee: Guarantee::VersionHonesty, why, package: inherits.handshake });
+        let source = CauseSource::Policy(handshake.to_string());
+        causes.push(Cause { guarantee: Guarantee::VersionHonesty, why, package: inherits.handshake, source });
     }
 
     let format = encodings.format.unwrap_or(DEFAULT_FORMAT);
@@ -434,12 +450,104 @@ fn causes_from(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inher
                 guarantee: Guarantee::EncodingConformance,
                 why: format!("{} `{name}` ships no conformance vectors", kind.as_str()),
                 package,
+                source: CauseSource::Encoding(kind, name.to_string()),
             });
         }
     }
 
     causes.sort_by_key(|cause| cause.guarantee);
     causes
+}
+
+/// The chains to the causes a package's settings and encodings give a
+/// protocol (core#314): the handshake, the format and the framing, each a
+/// chain of no hops that ends at the setting or the encoding
+/// ([`chain::ChainCause`]), with the markers in `parameters` that acknowledge
+/// it ([`acknowledgements`], so call this once the protocol is frozen).
+/// `bounded_size` is the types' and has its chains from the bounds pass.
+///
+/// `declared_in` says which package declared an encoding the build sees
+/// (`None` where it's the package being built, or an official one).
+/// Where the encodings aren't complete ([`Encodings::complete`]), a
+/// declaration they can't find is a cause that counts as given up
+/// ([`chain::ChainCause::Unseen`]), where [`causes`] can't say.
+pub fn chains(
+    parameters: &[FrozenUnit],
+    encodings: &Encodings,
+    inherits: Inherits,
+    declared_in: &dyn Fn(EncodingKind, &str) -> Option<chain::PackageRef>,
+) -> Vec<chain::Chain> {
+    use chain::{Chain, ChainCause};
+
+    let acknowledged = acknowledgements(parameters);
+    let mut found: Vec<(Guarantee, ChainCause)> = vec![];
+    for cause in causes_from(parameters, encodings, inherits) {
+        let cause_is = match cause.source {
+            CauseSource::Handshake(name) if cause.package => {
+                ChainCause::PackageSetting { key: "handshake".to_string(), value: name }
+            }
+            CauseSource::Handshake(name) => {
+                ChainCause::ProtocolSetting { annotation: "@handshake".to_string(), value: name }
+            }
+            CauseSource::Policy(name) if cause.package => ChainCause::PackageSetting {
+                key: "handshake".to_string(),
+                value: format!("{name} with same_version_differs = warn"),
+            },
+            CauseSource::Policy(name) => ChainCause::ProtocolSetting {
+                annotation: "@handshake".to_string(),
+                value: format!("{name} with same_version_differs = warn"),
+            },
+            CauseSource::Encoding(kind, name) => {
+                let declared_in = declared_in(kind, &name);
+                ChainCause::Encoding { kind, name, declared_in }
+            }
+        };
+        found.push((cause.guarantee, cause_is));
+    }
+    found.extend(unseen_causes(parameters, encodings));
+
+    found
+        .into_iter()
+        .map(|(guarantee, cause)| Chain {
+            guarantee,
+            entries: vec![],
+            hops: vec![],
+            cause,
+            links: vec![chain::PackageLink {
+                package: chain::PackageRef::own(),
+                acknowledged_by: acknowledged.iter().filter(|a| a.guarantee == guarantee).cloned().collect(),
+                origin: false,
+            }],
+        })
+        .collect()
+}
+
+/// What an incomplete view can't tell about a protocol, each as the cause it
+/// has to be counted as ([`chains`]): the handshake or an encoding the
+/// encodings don't hold, which [`causes`] reads as established or as shipping
+/// vectors. Nothing for a complete view, whose answer is `causes`'.
+fn unseen_causes(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<(Guarantee, chain::ChainCause)> {
+    use chain::ChainCause::Unseen;
+
+    let mut unseen = vec![];
+    if encodings.complete {
+        return unseen;
+    }
+    let handshake = handshake(parameters);
+    if handshake != HANDSHAKE_NONE && encodings.find(EncodingKind::Handshake, handshake).is_none() {
+        let why = format!("the declaration of handshake `{handshake}` isn't visible to this view");
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+            unseen.push((guarantee, Unseen { package: None, why: why.clone() }));
+        }
+    }
+    let format = encodings.format.unwrap_or(DEFAULT_FORMAT);
+    for (kind, name) in [(EncodingKind::Format, format), (EncodingKind::Framing, framing(parameters, encodings))] {
+        if official::resolve(kind, name).is_none() && encodings.find(kind, name).is_none() {
+            let why = format!("the declaration of {} `{name}` isn't visible to this view", kind.as_str());
+            unseen.push((Guarantee::EncodingConformance, Unseen { package: None, why }));
+        }
+    }
+    unseen
 }
 
 /// The guarantees a protocol with these parameters gives up, whether or not

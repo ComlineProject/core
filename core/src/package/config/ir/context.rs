@@ -181,6 +181,37 @@ impl ProjectContext {
             .unwrap_or(crate::edition::Edition::LATEST)
     }
 
+    /// The chains to each cause of each guarantee the protocol `protocol` of
+    /// the schema `namespace` gives up, as this build computed them
+    /// (core#314), with each package on them named the way this package names
+    /// it: itself by its own name, a dependency's schema by the dependency's
+    /// name, and what a dependency reached by its own. `None` where the build
+    /// computed none: no such protocol, a schema that wasn't compiled, or
+    /// nothing it gives up. Not stored anywhere: a version read back from the
+    /// store has none, and is not "given up nothing".
+    pub fn protocol_chains(
+        &self,
+        namespace: &[String],
+        protocol: &str,
+    ) -> Option<crate::schema::ir::unverified::chain::Chains> {
+        use crate::schema::ir::unverified::chain::PackageRef;
+
+        let schema = self.schema_contexts.iter().find(|s| s.borrow().namespace == namespace)?;
+        let chains = schema.borrow().protocol_chains.borrow().get(protocol).cloned()?;
+        let id_of = |units: &[FrozenUnit]| crate::package::config::ir::frozen::package_id(units).map(str::to_string);
+        let package = match namespace.first().and_then(|first| self.dependency_configs.iter().find(|(name, _)| name == first)) {
+            Some((name, units)) => PackageRef::named(name.clone(), id_of(units)),
+            None => PackageRef::named(
+                self.config.name.value.to_string(),
+                id_of(self.config_frozen.as_deref().unwrap_or(&[])),
+            ),
+        };
+        Some(crate::schema::ir::unverified::chain::Chains {
+            chains: chains.chains.into_iter().map(|chain| chain.rebased(&package)).collect(),
+            truncated: chains.truncated,
+        })
+    }
+
     /// Every non-fatal diagnostic accumulated across this project's own
     /// schemas (e.g. a reference to a `@deprecated` struct/error), raw and
     /// structured - for a consumer that wants to inspect code/severity/span

@@ -19,6 +19,7 @@ use crate::schema::ir::compiler::settings::severity::resolve_diagnostic_override
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::compiler::bounds::Foreign;
 use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::unverified::chain::{Chains, PackageRef, Tails};
 use crate::schema::ir::unverified::Acknowledgement;
 use crate::schema::ir::validation;
 use crate::schema::ir::package_wire::PackageWire;
@@ -267,6 +268,9 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             &inherits,
         );
         package_covered.extend(crate::schema::ir::unverified::package_covered_by(&frozen_units));
+        // What the package's settings and encodings give each protocol up,
+        // as chains (core#314), now that what acknowledges it is frozen.
+        let mut protocol_chains = setting_chains(&frozen_units, &inherits, project_context);
         // Strict mode (`annotations.unverified.strict`): where it applies, what
         // a package setting gives up is acknowledged beside the setting.
         let strict = crate::schema::ir::compiler::strict::Strict::of(&frozen_units, &own_settings);
@@ -289,7 +293,19 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             imports_foreign(name, &declarations, &namespace, project_context, &own_namespaces)
         };
         let imported = |name: &str| !matches!(foreign(name), Foreign::Bounded);
-        let bounded = bounds::check_bounded_with(&mut frozen_units, &foreign, &strict);
+        let tails = |name: &str| {
+            imports_tails(name, &declarations, &namespace, project_context, &own_namespaces)
+        };
+        let bounded = bounds::check_bounded_chained(&mut frozen_units, &foreign, &tails, &strict);
+        for (protocol, chains) in bounded.chains.protocols {
+            let held: &mut Chains = protocol_chains.entry(protocol).or_default();
+            held.truncated |= chains.truncated;
+            for chain in chains.chains {
+                held.add(chain);
+            }
+        }
+        *schema_context.borrow().protocol_chains.borrow_mut() = protocol_chains;
+        *schema_context.borrow().decl_chains.borrow_mut() = Some(bounded.chains.declarations);
         let unbounded = bounded.errors;
         strict_errors.extend(bounded.strict);
         strict_errors.extend(crate::schema::ir::compiler::strict::check_keyed(&frozen_units, &strict));
@@ -590,24 +606,19 @@ fn imports_foreign(
     project_context: &ProjectContext,
     own: &HashSet<Vec<String>>,
 ) -> Foreign {
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
-    let (qualifier, bare) = match name.rsplit_once("::") {
-        Some((qualifier, bare)) => (Some(qualifier), bare),
-        None => (None, name),
-    };
     let mut answers: Vec<Foreign> = vec![];
-    let mut declares = |schema: &Rc<RefCell<SchemaContext>>, symbol: &str| {
+    for (schema, symbol) in foreign_sources(name, declarations, namespace, project_context) {
         let schema = schema.borrow();
         if schema.namespace == namespace {
-            return;
+            continue;
         }
-        let known = schema.unbounded.borrow().as_ref().map(|unbounded| unbounded.contains(symbol));
+        let known = schema.unbounded.borrow().as_ref().map(|unbounded| unbounded.contains(&symbol));
         if !known.unwrap_or(true) {
-            return;
+            continue;
         }
         // Only this package's own markers cover a use in this package.
         let acknowledged = own.contains(&schema.namespace)
-            .then(|| schema.acknowledged.borrow().as_ref().and_then(|a| a.get(symbol).cloned()))
+            .then(|| schema.acknowledged.borrow().as_ref().and_then(|a| a.get(&symbol).cloned()))
             .flatten();
         answers.push(match acknowledged {
             Some(acks) => Foreign::Acknowledged(
@@ -620,7 +631,42 @@ fn imports_foreign(
             ),
             None => Foreign::Unbounded,
         });
+    }
+
+    if answers.iter().any(|a| matches!(a, Foreign::Unbounded)) {
+        return Foreign::Unbounded;
+    }
+    let mut acks: Vec<Acknowledgement> = vec![];
+    let mut any = false;
+    for answer in answers {
+        if let Foreign::Acknowledged(more) = answer {
+            any = true;
+            for ack in more {
+                if !acks.contains(&ack) {
+                    acks.push(ack);
+                }
+            }
+        }
+    }
+    if any { Foreign::Acknowledged(acks) } else { Foreign::Bounded }
+}
+
+/// The schemas `name`, a name a schema with these `declarations` uses, may be
+/// declared in, each with the name it has there: a qualified name names its
+/// schema outright (core#290), any other is asked of every schema a `use`
+/// could bring it in from.
+fn foreign_sources(
+    name: &str,
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    namespace: &[String],
+    project_context: &ProjectContext,
+) -> Vec<(Rc<RefCell<SchemaContext>>, String)> {
+    let resolver = ImportResolver::new(vec![], Default::default(), None);
+    let (qualifier, bare) = match name.rsplit_once("::") {
+        Some((qualifier, bare)) => (Some(qualifier), bare),
+        None => (None, name),
     };
+    let mut sources: Vec<(Rc<RefCell<SchemaContext>>, String)> = vec![];
 
     // A qualified name is a path from the package's root (core#290): it names
     // its schema outright, and no `use` of the schema is asked about it.
@@ -631,7 +677,7 @@ fn imports_foreign(
             project_context.find_schema_by_import_namespace_parts(&parts)
         {
             if remaining.is_empty() {
-                declares(&schema, bare);
+                sources.push((schema, bare.to_string()));
                 named_outright = true;
             }
         }
@@ -657,25 +703,122 @@ fn imports_foreign(
             (Some(alias), Some(symbol)) if alias == bare => symbol.as_str(),
             _ => bare,
         };
-        declares(schema, symbol);
+        sources.push((Rc::clone(schema), symbol.to_string()));
     }
+    sources
+}
 
-    if answers.iter().any(|a| matches!(a, Foreign::Unbounded)) {
-        return Foreign::Unbounded;
-    }
-    let mut acks: Vec<Acknowledgement> = vec![];
-    let mut any = false;
-    for answer in answers {
-        if let Foreign::Acknowledged(more) = answer {
-            any = true;
-            for ack in more {
-                if !acks.contains(&ack) {
-                    acks.push(ack);
+/// What a chain through `name`, a name another schema declares, continues
+/// with (core#314): each path from the type to a cause that the schema's own
+/// package recorded ([`SchemaContext::decl_chains`]), taken into this package
+/// as a dependency's (named as this package names it) or as one of its own
+/// schemas'. What it can't be told is unseen, and counts as given up: a
+/// schema that recorded no chains for a type that holds a value without a
+/// maximum, which is a part of the chain the build didn't compile.
+fn imports_tails(
+    name: &str,
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    namespace: &[String],
+    project_context: &ProjectContext,
+    own: &HashSet<Vec<String>>,
+) -> Tails {
+    let mut all = Chains::default();
+    for (schema, symbol) in foreign_sources(name, declarations, namespace, project_context) {
+        let schema = schema.borrow();
+        if schema.namespace == namespace {
+            continue;
+        }
+        let known = schema.unbounded.borrow().as_ref().map(|unbounded| unbounded.contains(&symbol));
+        if !known.unwrap_or(true) {
+            continue;
+        }
+        let package = match own.contains(&schema.namespace) {
+            true => PackageRef::own(),
+            false => dependency_ref(project_context, schema.namespace.first().map(String::as_str).unwrap_or_default()),
+        };
+        let recorded = schema.decl_chains.borrow().as_ref().and_then(|chains| chains.get(&symbol).cloned());
+        match recorded {
+            Some(recorded) if !recorded.chains.is_empty() => {
+                all.truncated |= recorded.truncated;
+                for chain in recorded.chains {
+                    all.add(if package.is_own() { chain } else { chain.rebased(&package) });
                 }
+            }
+            _ => {
+                return Tails::Unseen {
+                    package: (!package.is_own()).then_some(package),
+                    why: format!(
+                        "`{}::{symbol}` holds a value without a maximum, and the build recorded no chain behind it",
+                        schema.namespace_joined()
+                    ),
+                };
             }
         }
     }
-    if any { Foreign::Acknowledged(acks) } else { Foreign::Bounded }
+    if all.chains.is_empty() {
+        return Tails::Unseen {
+            package: None,
+            why: format!("no schema this build compiled declares `{name}`"),
+        };
+    }
+    Tails::Seen(all)
+}
+
+/// The dependency `name` of the package being built, as a chain names it, with
+/// its `id`.
+fn dependency_ref(project_context: &ProjectContext, name: &str) -> PackageRef {
+    let id = project_context
+        .dependency_configs
+        .iter()
+        .find(|(dependency, _)| dependency == name)
+        .and_then(|(_, units)| crate::package::config::ir::frozen::package_id(units));
+    PackageRef::named(name, id.map(str::to_string))
+}
+
+/// The chains to the causes each protocol's package settings and encodings
+/// give it (core#314), by protocol name: what `unverified::chains` says of
+/// each, with the package that declared an encoding named.
+fn setting_chains(
+    units: &[FrozenUnit],
+    inherits: &[crate::schema::ir::unverified::Inherits],
+    project_context: &ProjectContext,
+) -> HashMap<String, Chains> {
+    use crate::schema::ir::unverified;
+
+    let mut found = HashMap::new();
+    if !units.iter().any(|unit| matches!(unit, FrozenUnit::Protocol { .. })) {
+        return found;
+    }
+    let encodings = unverified::Encodings::of(project_context);
+    let own_config = project_context.config_frozen.as_deref().unwrap_or(&[]);
+    let declares = |units: &[crate::package::config::ir::frozen::FrozenUnit],
+                    kind: crate::encodings::EncodingKind,
+                    name: &str| {
+        units.iter().any(|unit| {
+            matches!(unit, crate::package::config::ir::frozen::FrozenUnit::Encoding { name: n, kind: k, .. } if n == name && *k == kind)
+        })
+    };
+    let declared_in = |kind: crate::encodings::EncodingKind, name: &str| -> Option<PackageRef> {
+        if declares(own_config, kind, name) {
+            return Some(PackageRef::own());
+        }
+        let (dependency, _) = project_context.dependency_configs.iter().find(|(_, units)| declares(units, kind, name))?;
+        Some(dependency_ref(project_context, dependency))
+    };
+
+    let mut inherits = inherits.iter();
+    for unit in units {
+        let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+        let inherited = inherits.next().copied().unwrap_or_default();
+        let mut chains = Chains::default();
+        for chain in unverified::chains(parameters, &encodings, inherited, &declared_in) {
+            chains.add(chain);
+        }
+        if !chains.chains.is_empty() {
+            found.insert(name.clone(), chains);
+        }
+    }
+    found
 }
 
 /// The schemas to compile, each after the ones it imports, otherwise in

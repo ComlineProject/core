@@ -29,6 +29,8 @@
 //! A type another *schema of this package* declares is [`Foreign::Acknowledged`]
 //! where its marker covers all it holds.
 
+mod chains;
+
 use std::collections::{HashMap, HashSet};
 
 use comline_catalog::Scope;
@@ -41,6 +43,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::compiler::strict::{Strict, STRICT_SCOPE};
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use crate::schema::ir::unverified::chain::{Chains, Tails};
 use crate::schema::ir::unverified::{self, Acknowledgement};
 use crate::settings::keys::DeclPath;
 
@@ -84,6 +87,18 @@ pub struct Outcome {
     /// The protocols that give up bounded size: every one with a cause some
     /// marker covers.
     pub protocols: HashMap<String, Given>,
+}
+
+/// The chains [`analyze_with_chains`] found, in what a schema's package saw:
+/// "this package" is [`PackageRef::own`](crate::schema::ir::unverified::chain::PackageRef::own).
+#[derive(Debug, Default)]
+pub struct ChainsOutcome {
+    /// Each protocol that gives up `bounded_size`: the chain to each cause.
+    pub protocols: HashMap<String, Chains>,
+    /// Each declaration that holds a value without a maximum: each path from
+    /// it to a cause, with the markers of this package that acknowledge it
+    /// (its own, and those of the protocols that reach it).
+    pub declarations: HashMap<String, Chains>,
 }
 
 /// A marker that covers `bounded_size` where it sits.
@@ -135,6 +150,13 @@ struct Elem {
     /// The names it refers to.
     names: Vec<String>,
     span: Option<(usize, usize)>,
+    /// The declaration a chain passes through at this position: the type, and
+    /// the field it leaves through (core#314). None for a function's argument,
+    /// return or error, which a chain starts at.
+    hop: Option<(String, Option<String>)>,
+    /// Where a protocol reaches the position from, for a function's argument,
+    /// return or error: what [`Self::segment`] says.
+    entry: Option<String>,
 }
 
 struct Decl {
@@ -172,6 +194,8 @@ struct Model {
     protocols: Vec<Protocol>,
     /// Elements by the declaration they belong to.
     owner: HashMap<usize, usize>,
+    /// The schema's namespace, which its chains' hops name.
+    namespace: String,
 }
 
 /// The marker's reason if it covers `bounded_size` at `scope`: a plain
@@ -259,12 +283,21 @@ impl Model {
             cause,
             names,
             span,
+            hop: None,
+            entry: None,
         });
         self.elems.len() - 1
     }
 
     fn build(units: &[FrozenUnit], foreign: &dyn Fn(&str) -> Foreign, strict: &Strict) -> Model {
         let mut model = Model { strict: strict.clone(), ..Model::default() };
+        model.namespace = units
+            .iter()
+            .find_map(|unit| match unit {
+                FrozenUnit::Namespace(namespace) => Some(namespace.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
         let recursive = self_containing_structs(units);
         let local = local_names(units);
         let is_foreign =
@@ -317,6 +350,8 @@ impl Model {
                             cause: Some(Cause::Depth),
                             names: vec![],
                             span: Some(*span),
+                            hop: Some((name.clone(), None)),
+                            entry: None,
                         });
                         model.decls[decl].elems.push(id);
                         model.owner.insert(id, decl);
@@ -358,6 +393,7 @@ impl Model {
                         target,
                         Some(*span),
                     );
+                    model.elems[id].hop = Some((name.clone(), None));
                     model.decls[decl].elems.push(id);
                     model.owner.insert(id, decl);
                 }
@@ -458,6 +494,9 @@ impl Model {
                                 Some(*span),
                             ));
                         }
+                        for &id in &elems {
+                            model.elems[id].entry = Some(model.elems[id].segment.clone());
+                        }
                         protocol.functions.push(Func { mark, slot, elems });
                     }
                     model.protocols.push(protocol);
@@ -502,6 +541,7 @@ impl Model {
                 Some(*span),
             );
             self.elems[id].slot = slot;
+            self.elems[id].hop = Some((name.to_string(), Some(f.clone())));
             self.decls[decl].elems.push(id);
             self.owner.insert(id, decl);
         }
@@ -664,7 +704,25 @@ fn push_unique(acks: &mut Vec<Acknowledgement>, more: Vec<Acknowledgement>) {
 /// and the markers that cover nothing (warnings). `foreign` says what another
 /// schema's types hold.
 pub fn analyze(units: &[FrozenUnit], foreign: &dyn Fn(&str) -> Foreign, strict: &Strict) -> Outcome {
+    judge(&Model::build(units, foreign, strict), foreign)
+}
+
+/// [`analyze`], and the chains to each cause (core#314): of each protocol,
+/// and of each declaration, for a schema that uses it. `tails` says what the
+/// chain behind another schema's declaration is. The judgement is the same as
+/// [`analyze`]'s: chains are found beside it and change nothing in it.
+pub fn analyze_with_chains(
+    units: &[FrozenUnit],
+    foreign: &dyn Fn(&str) -> Foreign,
+    tails: &dyn Fn(&str) -> Tails,
+    strict: &Strict,
+) -> (Outcome, ChainsOutcome) {
     let model = Model::build(units, foreign, strict);
+    let chains = chains::compute(&model, foreign, tails);
+    (judge(&model, foreign), chains)
+}
+
+fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign) -> Outcome {
     let mut outcome = Outcome::default();
     let mut touched: HashSet<usize> = HashSet::new();
     let mut wide = Wide::default();
