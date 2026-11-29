@@ -563,6 +563,9 @@ struct Found {
 struct Walk<'m> {
     model: &'m Model,
     visited: HashSet<(usize, Vec<usize>)>,
+    /// The declarations the walk is inside of, so that one it comes back to
+    /// isn't walked again (core#321).
+    on_path: Vec<usize>,
     found: Vec<Found>,
 }
 
@@ -571,11 +574,19 @@ impl<'m> Walk<'m> {
         Walk {
             model,
             visited: HashSet::new(),
+            on_path: vec![],
             found: vec![],
         }
     }
 
     fn decl(&mut self, decl: usize, path: &mut Vec<String>, cover: &[usize], innermost: Option<usize>) {
+        // A declaration that reaches itself is walked once. Coming back to
+        // it is the same positions again, whatever the markers on the way
+        // round: `visited` can't say so, since each lap adds the cycle's
+        // markers to the cover and no two laps would match (core#321).
+        if self.on_path.contains(&decl) {
+            return;
+        }
         let mut cover = cover.to_vec();
         cover.extend(self.model.decls[decl].mark);
         if !self.visited.insert((decl, cover.clone())) {
@@ -583,9 +594,11 @@ impl<'m> Walk<'m> {
         }
         let innermost = self.model.decls[decl].slot.or(innermost);
         let elems = self.model.decls[decl].elems.clone();
+        self.on_path.push(decl);
         for elem in elems {
             self.elem(elem, path, &cover, innermost);
         }
+        self.on_path.pop();
     }
 
     fn elem(&mut self, elem: usize, path: &mut Vec<String>, cover: &[usize], innermost: Option<usize>) {
