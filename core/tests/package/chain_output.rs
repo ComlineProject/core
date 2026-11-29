@@ -251,6 +251,20 @@ fn a_chain_through_one_package_is_shown_hop_by_hop_in_the_one_refused() {
             .schema(["api"], schema),
     );
     assert!(error.contains("`string` has no maximum"), "{error}");
+    // What the report says from the help on, as it is written.
+    let block = "Help: write `char[max N]`, or set `bounds.string.max` in settings; or give up bounded size with `@unverified = \"…\"` on `Orders`, or `@unverified(bounded_size = \"…\")` on field `note` of `Leaf`\n\
+         \x20  │ \n\
+         \x20  │ Note: `Orders` gives up `bounded_size` through 2 chains, 2 not acknowledged in `app`:\n\
+         \x20  │   1. from `Orders.send(o)`\n\
+         \x20  │      app::api::Order.left\n\
+         \x20  │    → app::api::Left.leaf\n\
+         \x20  │    → app::api::Leaf.note    `app` (origin): `string` has no maximum; NOT acknowledged\n\
+         \x20  │   2. from `Orders.send(o)`\n\
+         \x20  │      app::api::Order.right\n\
+         \x20  │    → app::api::Right.leaf\n\
+         \x20  │    → app::api::Leaf.note     `app` (origin): `string` has no maximum; NOT acknowledged\n\
+         ───╯";
+    assert!(error.contains(block), "{error}");
     // Two paths to the one cause: two chains, numbered.
     assert!(
         error.contains(
@@ -288,7 +302,7 @@ fn a_chain_two_arguments_share_is_shown_from_the_refused_one_alone() {
         error.contains("`app` (origin): `string` has no maximum; NOT acknowledged"),
         "{error}"
     );
-    assert!(!error.contains("legacy blob"), "{error}");
+    assert!(!error.contains("acknowledged by"), "{error}");
 }
 
 #[test]
@@ -373,6 +387,14 @@ mod across {
             ),
             "{error}"
         );
+        let block = "Help: acknowledge it in `c`: `@unverified(bounded_size = \"…\")` on field `blob` of `Order`, or `@unverified = \"…\"` on `Orders`. The markers in `b` and `a` don't count here: each package on the chain acknowledges for itself\n\
+             \x20  │ \n\
+             \x20  │ Note: `Orders` gives up `bounded_size` through 1 chain, from `Orders.send(o)`:\n\
+             \x20  │     c::api::Order.blob    `c`: NOT acknowledged\n\
+             \x20  │   → b::api::Upload.data   `b`: not asked; marker on field `data` of `Upload`: \"uploads pass through whatever a gives us\"\n\
+             \x20  │   → a::api::Blob          `a` (origin): `u8[]` has no maximum; type `Blob`: \"legacy gateway, sized by the gateway\"\n\
+             ───╯";
+        assert!(error.contains(block), "{error}");
         // The chain, one line for each hop.
         assert!(
             error.contains(
