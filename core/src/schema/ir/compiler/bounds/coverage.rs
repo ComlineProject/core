@@ -43,7 +43,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::compiler::strict::{Strict, STRICT_SCOPE};
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
-use crate::schema::ir::unverified::chain::{Chains, Tails};
+use crate::schema::ir::unverified::chain::{text, Chain, Chains, Tails};
 use crate::schema::ir::unverified::{self, Acknowledgement};
 use crate::settings::keys::DeclPath;
 
@@ -717,25 +717,51 @@ fn push_unique(acks: &mut Vec<Acknowledgement>, more: Vec<Acknowledgement>) {
 /// and the markers that cover nothing (warnings). `foreign` says what another
 /// schema's types hold.
 pub fn analyze(units: &[FrozenUnit], foreign: &dyn Fn(&str) -> Foreign, strict: &Strict) -> Outcome {
-    judge(&Model::build(units, foreign, strict), foreign)
+    judge(&Model::build(units, foreign, strict), foreign, None, "")
 }
 
 /// [`analyze`], and the chains to each cause (core#314): of each protocol,
 /// and of each declaration, for a schema that uses it. `tails` says what the
 /// chain behind another schema's declaration is. The judgement is the same as
 /// [`analyze`]'s: chains are found beside it and change nothing in it.
+/// `own` is the name of the package being built, which the errors' notes call
+/// it by: the chains of a build's own schemas don't name it, and an error says
+/// which package a marker has to be in.
 pub fn analyze_with_chains(
     units: &[FrozenUnit],
     foreign: &dyn Fn(&str) -> Foreign,
     tails: &dyn Fn(&str) -> Tails,
     strict: &Strict,
+    own: &str,
 ) -> (Outcome, ChainsOutcome) {
     let model = Model::build(units, foreign, strict);
     let chains = chains::compute(&model, tails);
-    (judge(&model, foreign), chains)
+    (judge(&model, foreign, Some(&chains), own), chains)
 }
 
-fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign) -> Outcome {
+/// Whether `chain` passes through `elem`: through the declaration it is a hop
+/// of, or, for an argument, a return or an error, from where the protocol
+/// reaches it.
+fn passes(model: &Model, elem: &Elem, chain: &Chain) -> bool {
+    match &elem.hop {
+        Some((ty, member)) => chain.hops.iter().any(|hop| {
+            hop.package.is_own() && hop.namespace == model.namespace && hop.ty == *ty && hop.member == *member
+        }),
+        None => chain.entries.iter().any(|entry| *entry == elem.segment),
+    }
+}
+
+/// `` `b` ``, `` `b` and `a` ``, `` `b`, `a` and `x` ``.
+fn names_of(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    match quoted.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&ChainsOutcome>, own: &str) -> Outcome {
     let mut outcome = Outcome::default();
     let mut touched: HashSet<usize> = HashSet::new();
     let mut wide = Wide::default();
@@ -821,6 +847,33 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign) -> Outcome {
             .flatten()
             .map(|(p, _)| format!("`{p}`"))
             .collect();
+        // The chains through this position, of the first protocol that reaches
+        // it by a path no marker covers (core#314).
+        let first_protocol = by.and_then(|by| by.first()).map(|(protocol, _)| protocol.as_str());
+        let through: Vec<&Chain> = match (chains, first_protocol) {
+            (Some(chains), Some(protocol)) => chains
+                .protocols
+                .get(protocol)
+                .map(|held| {
+                    held.of(Guarantee::BoundedSize)
+                        .filter(|chain| passes(model, elem, chain))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => vec![],
+        };
+        // The package a type another schema declares is in, when it isn't
+        // this one.
+        let elsewhere: Option<String> = match cause {
+            Cause::Foreign(_) => through.iter().find_map(|chain| {
+                chain
+                    .hops
+                    .iter()
+                    .find(|hop| !hop.package.is_own())
+                    .map(|hop| text::package(chain, &hop.package, own))
+            }),
+            _ => None,
+        };
         let (code, message, help) = match cause {
             Cause::Depth => (
                 UNBOUNDED_DEPTH,
@@ -830,8 +883,12 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign) -> Outcome {
             Cause::Foreign(ty) => (
                 UNBOUNDED,
                 format!(
-                    "{}: `{ty}` holds a value without a maximum, where it's declared",
-                    elem.at
+                    "{}: `{ty}` holds a value without a maximum, {}",
+                    elem.at,
+                    match &elsewhere {
+                        Some(package) => format!("in `{package}`"),
+                        None => "where it's declared".to_string(),
+                    }
                 ),
                 format!("bound it where `{ty}` is declared"),
             ),
@@ -872,11 +929,50 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign) -> Outcome {
                 elem.marker_on
             )
         };
-        outcome.errors.push(
-            Diagnostic::new(code, message)
-                .with_help(help)
-                .maybe_span(elem.span),
-        );
+        let help = match (&elsewhere, cause) {
+            (Some(package), Cause::Foreign(ty)) => {
+                let built = if own.is_empty() { "this package".to_string() } else { format!("`{own}`") };
+                let upstream = text::upstream(&through, own);
+                let doesnt_count = match upstream.len() {
+                    0 => String::new(),
+                    1 => format!(
+                        " The marker in {} doesn't count here: each package on the chain acknowledges for itself",
+                        names_of(&upstream)
+                    ),
+                    _ => format!(
+                        " The markers in {} don't count here: each package on the chain acknowledges for itself",
+                        names_of(&upstream)
+                    ),
+                };
+                if protocols.is_empty() {
+                    format!(
+                        "bound it where `{ty}` is declared, in `{package}`, or acknowledge it in {built}: \
+                         `@unverified(bounded_size = \"…\")` on {}.{doesnt_count}",
+                        elem.marker_on
+                    )
+                } else if strict_here {
+                    format!(
+                        "acknowledge it in {built}: `@unverified(bounded_size = \"…\")` on {}.{doesnt_count}",
+                        elem.marker_on
+                    )
+                } else {
+                    format!(
+                        "acknowledge it in {built}: `@unverified(bounded_size = \"…\")` on {}, or \
+                         `@unverified = \"…\"` on {}.{doesnt_count}",
+                        elem.marker_on,
+                        protocols.join(", ")
+                    )
+                }
+            }
+            _ => help,
+        };
+        let mut error = Diagnostic::new(code, message).with_help(help).maybe_span(elem.span);
+        if code.id == UNBOUNDED.id {
+            if let Some(protocol) = first_protocol.filter(|_| !through.is_empty()) {
+                error = error.with_notes(text::note(protocol, Guarantee::BoundedSize.name(), &through, own));
+            }
+        }
+        outcome.errors.push(error);
     }
 
     // A marker wider than where its cause sits: an error under strict, a hint

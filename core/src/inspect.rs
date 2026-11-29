@@ -39,6 +39,7 @@ use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_FRAMING};
 use crate::schema::idl::annotations::{DEFAULT_FRAMING, DEFAULT_HANDSHAKE};
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use crate::schema::ir::unverified::chain::{text, Chain, Chains};
 use crate::schema::ir::unverified::{self, Encodings};
 
 // External Uses
@@ -123,6 +124,105 @@ pub struct GuaranteeRow {
     /// package's, where it acknowledges the guarantee and the marker has none.
     pub reason: Option<String>,
     pub acceptance: Acceptance,
+    /// The path to each cause of it, package by package, as this build
+    /// computed them (core#314): one chain for each distinct path. Absent
+    /// where they weren't computed (a version read back from the store, which
+    /// keeps the set a protocol gives up and not the path to its causes) or
+    /// where nothing is given up; never an empty list, which would read as
+    /// "no chain".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chains: Option<Vec<ChainRow>>,
+}
+
+/// One chain: the path from a protocol to a cause of a guarantee it gives up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChainRow {
+    /// Where the protocol reaches the first hop from (`Orders.send(o)`, one
+    /// for each argument that reaches the same path). Metadata, not part of
+    /// the chain's identity.
+    pub from: Vec<String>,
+    /// The declarations the path passes through, outward from the consumer,
+    /// in the full namespace with `.` before a member: `c::api::Order.blob`.
+    pub hops: Vec<String>,
+    pub cause: CauseRow,
+    /// Each package on the chain, consumer first.
+    pub packages: Vec<ChainPackage>,
+}
+
+/// Where a chain ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CauseRow {
+    /// `unbounded`, `unbounded_depth`, `encoding`, `package_setting`,
+    /// `protocol_setting` or `unseen` (a part of the chain the build couldn't
+    /// see, which counts as given up).
+    pub kind: String,
+    /// The type, for a value without a maximum or a depth, as the schema
+    /// writes it.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    /// What the cause is, in words, for the kinds with no type: the encoding
+    /// and where it was declared, the setting, or what couldn't be seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// What one package on a chain says about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChainPackage {
+    /// As its dependant names it.
+    pub package: String,
+    /// Whether the package is asked about the chain: a protocol of its own
+    /// reaches the cause. A package whose types lie on the path and none of
+    /// whose protocols reaches it is not asked.
+    pub asked: bool,
+    /// Whether the cause is in this package, whose reason travels with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub origin: bool,
+    /// The markers of the package that acknowledge the chain: on its part of
+    /// the path, or on a protocol of its own that reaches the cause. Empty
+    /// when none does.
+    pub acknowledged_by: Vec<ChainMarker>,
+}
+
+/// A marker that acknowledges a chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChainMarker {
+    /// `package`, `protocol`, `function`, `argument`, `field` or `type`.
+    pub scope: String,
+    /// Where it sits: `Orders`, `Order.blob`, `Orders.send(o)`.
+    pub path: String,
+    pub reason: String,
+}
+
+fn chain_row(chain: &Chain) -> ChainRow {
+    let (kind, ty) = text::cause_kind(&chain.cause);
+    ChainRow {
+        from: chain.entries.clone(),
+        hops: text::hops(chain, ""),
+        cause: CauseRow {
+            kind: kind.to_string(),
+            ty: ty.map(str::to_string),
+            detail: ty.is_none().then(|| text::cause(&chain.cause)),
+        },
+        packages: chain
+            .links
+            .iter()
+            .map(|link| ChainPackage {
+                package: text::package(chain, &link.package, ""),
+                asked: link.asked,
+                origin: link.origin,
+                acknowledged_by: link
+                    .acknowledged_by
+                    .iter()
+                    .map(|ack| ChainMarker {
+                        scope: ack.scope.as_str().to_string(),
+                        path: ack.path.clone(),
+                        reason: ack.reason.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
 }
 
 /// Whether a given-up guarantee has been accepted by a consumer.
@@ -203,6 +303,7 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
             let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
             let written = written_keys(&schema.declarations, name);
             let summary = summarize(Protocol {
+                chains: context.protocol_chains(&schema.namespace, name),
                 package: dependency.map(|(n, _)| n).unwrap_or(&own_name),
                 dependency: dependency.is_some(),
                 schema: schema.namespace.join("::"),
@@ -245,6 +346,8 @@ struct Protocol<'a> {
     encodings: &'a Encodings<'a>,
     /// For a dependency's protocol: the consumer, and what it accepts.
     accepted: Option<(&'a str, Option<&'a Vec<Guarantee>>)>,
+    /// The chains this build computed behind what it gives up, if it did.
+    chains: Option<Chains>,
 }
 
 fn summarize(p: Protocol) -> ProtocolSummary {
@@ -334,6 +437,12 @@ fn summarize(p: Protocol) -> ProtocolSummary {
                 causes: why,
                 reason: if held { None } else { unverified::reason_of(p.parameters, guarantee) },
                 acceptance,
+                chains: p
+                    .chains
+                    .as_ref()
+                    .filter(|_| !held)
+                    .map(|chains| chains.of(guarantee).map(chain_row).collect::<Vec<_>>())
+                    .filter(|rows| !rows.is_empty()),
             }
         })
         .collect();

@@ -44,6 +44,8 @@ use crate::encodings::EncodingKind;
 use crate::schema::ir::frozen::unit::Guarantee;
 use crate::schema::ir::unverified::Acknowledgement;
 
+pub mod text;
+
 /// The most chains kept for one protocol (or one declaration's tails). A
 /// pinned entry (core#317) lists every chain, and refuses beyond this.
 pub const MAX_CHAINS: usize = 256;

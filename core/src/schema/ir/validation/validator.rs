@@ -171,6 +171,13 @@ pub trait ImportLookup {
     fn constant(&self, _name: &str) -> Option<ResolvedConstant> {
         None
     }
+    /// The chains to each cause of each guarantee the protocol `protocol` of
+    /// this schema gives up, as the build computed them (core#314), for the
+    /// warning that says it gives one up. `None` when the lookup has none: an
+    /// editor's, which doesn't compile the packages behind them.
+    fn protocol_chains(&self, _protocol: &str) -> Option<crate::schema::ir::unverified::chain::Chains> {
+        None
+    }
 }
 
 /// The lookup for a schema validated on its own: no imports known.
@@ -426,7 +433,7 @@ pub fn validate_with(
                         .with_help("write a literal (`5`, `\"text\"`, `true`) or another constant's name")
                         .with_span(*span),
                     ),
-                    (None, _) => errors.push(Diagnostic { code: INVALID_CONSTANT_TYPE, help: text_type_hint(&ty.to_string()), secondary: None, severity_override: None, fix: None, unit: None,
+                    (None, _) => errors.push(Diagnostic { code: INVALID_CONSTANT_TYPE, help: text_type_hint(&ty.to_string()), secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                         message: format!("Constant '{}' cannot be a named type '{}' - only primitives allowed", name, ty),
                         context,
                         span: Some(*span),
@@ -500,7 +507,7 @@ pub fn validate_with(
                                         &format!(" - did you mean 'params.{}'?", s),
                                     );
                                 }
-                                errors.push(Diagnostic { code: UNKNOWN_VALIDATOR_PROPERTY, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+                                errors.push(Diagnostic { code: UNKNOWN_VALIDATOR_PROPERTY, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                                     message,
                                     context: vctx.clone(),
                                     span: Some(*vspan),
@@ -508,7 +515,7 @@ pub fn validate_with(
                             }
                         }
                     }
-                    other => errors.push(Diagnostic { code: INVALID_VALIDATOR_REFERENCE, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+                    other => errors.push(Diagnostic { code: INVALID_VALIDATOR_REFERENCE, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                         message: format!(
                             "validator '{}': `{}` is not a valid reference in `validate` \
                              (use `value.*` or `params.*`)",
@@ -624,7 +631,7 @@ pub fn validate_with(
                     }
                 }
                 Some(other) if other != SymbolType::Import => {
-                    errors.push(Diagnostic { code: NOT_A_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+                    errors.push(Diagnostic { code: NOT_A_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                         message: format!("'{}' is not a validator", vname),
                         context: field_ctx.clone(),
                         span: Some(*span),
@@ -643,7 +650,7 @@ pub fn validate_with(
                     if let Some(s) = suggest_similar_name(vname, &symbols) {
                         message.push_str(&format!(" - did you mean '{}'?", s));
                     }
-                    errors.push(Diagnostic { code: UNKNOWN_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+                    errors.push(Diagnostic { code: UNKNOWN_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                         message,
                         context: field_ctx.clone(),
                         span: Some(*span),
@@ -663,7 +670,7 @@ pub fn validate_with(
 
     check_validator_sizes(units, &symbols, imports, &constants, &mut errors, &mut warnings);
     check_annotation_values(units, imports, &mut errors);
-    check_unverified(units, &imports.encodings(), &mut errors, &mut warnings);
+    check_unverified(units, &imports.encodings(), imports, &mut errors, &mut warnings);
     check_provider(units, &imports.encodings(), &mut errors);
     check_format_fits_framing(units, &imports.encodings(), &mut errors);
     validate_throws(units, &mut errors);
@@ -1353,6 +1360,7 @@ fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, err
 fn check_unverified(
     units: &[FrozenUnit],
     encodings: &crate::schema::ir::unverified::Encodings,
+    imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) {
@@ -1364,6 +1372,8 @@ fn check_unverified(
         let FrozenUnit::Protocol { name, parameters, span, .. } = unit else {
             continue;
         };
+        // The chains behind what it gives up, where the build computed them.
+        let chains = imports.protocol_chains(name);
         let mut given_up = unverified::given_up(parameters, encodings);
         // Bounded size is worked out from the types a protocol reaches, by
         // the build's bounds pass, and frozen beside the rest (core#98).
@@ -1416,7 +1426,7 @@ fn check_unverified(
                     .maybe_span(Some(*span)),
                 );
             } else {
-                give_up_warnings(name, *span, &given_up, &why, warnings);
+                give_up_warnings(name, *span, &given_up, &why, chains.as_ref(), warnings);
             }
             continue;
         };
@@ -1503,7 +1513,7 @@ fn check_unverified(
                 .maybe_span(Some(*span)),
             );
         }
-        give_up_warnings(name, *span, &given_up, &why, warnings);
+        give_up_warnings(name, *span, &given_up, &why, chains.as_ref(), warnings);
     }
 }
 
@@ -1657,9 +1667,11 @@ fn give_up_warnings(
     span: (usize, usize),
     given_up: &[crate::schema::ir::frozen::unit::Guarantee],
     why: &dyn Fn(crate::schema::ir::frozen::unit::Guarantee) -> String,
+    chains: Option<&crate::schema::ir::unverified::chain::Chains>,
     warnings: &mut Vec<Diagnostic>,
 ) {
     use crate::schema::ir::frozen::unit::Guarantee;
+    use crate::schema::ir::unverified::chain::{text, Chain};
 
     for guarantee in given_up.iter().copied() {
         let code = match guarantee {
@@ -1669,17 +1681,26 @@ fn give_up_warnings(
             Guarantee::VersionHonesty => UNVERIFIED_VERSION_HONESTY,
             Guarantee::BoundedSize => UNVERIFIED_BOUNDED_SIZE,
         };
-        warnings.push(
-            Diagnostic::new(
-                code,
-                format!(
-                    "protocol `{name}` is unverified: {} isn't established ({})",
-                    guarantee.describe(),
-                    why(guarantee)
-                ),
-            )
-            .maybe_span(Some(span)),
-        );
+        // Where the build knows the chains to the cause, the warning says
+        // what it is and through how many chains, and shows them (core#314).
+        let held: Vec<&Chain> = match chains {
+            Some(chains) if guarantee == Guarantee::BoundedSize => chains.of(guarantee).collect(),
+            _ => vec![],
+        };
+        let cause = if held.is_empty() {
+            why(guarantee)
+        } else {
+            format!("{}: {}", why(guarantee), text::summary(&held, ""))
+        };
+        let mut warning = Diagnostic::new(
+            code,
+            format!("protocol `{name}` is unverified: {} isn't established ({cause})", guarantee.describe()),
+        )
+        .maybe_span(Some(span));
+        if !held.is_empty() {
+            warning = warning.with_notes(text::note(name, guarantee.name(), &held, ""));
+        }
+        warnings.push(warning);
     }
 }
 
@@ -2534,7 +2555,7 @@ fn validate_type(
                         message.push_str(&format!(" - did you mean '{}'?", suggestion));
                     }
                 }
-                errors.push(Diagnostic { code: UNKNOWN_TYPE, help: hint, secondary: None, severity_override: None, fix: None, unit: None,
+                errors.push(Diagnostic { code: UNKNOWN_TYPE, help: hint, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                     message,
                     context: context.to_string(),
                     span: Some(span),
@@ -2608,7 +2629,7 @@ fn check_validator_arguments(
 ) {
     let props = prop_names(fields);
     let mut error = |code, message, span| {
-        errors.push(Diagnostic { code, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+        errors.push(Diagnostic { code, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
             message,
             context: context.to_string(),
             span: Some(span),

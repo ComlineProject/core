@@ -296,7 +296,13 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         let tails = |name: &str| {
             imports_tails(name, &declarations, &namespace, project_context, &own_namespaces)
         };
-        let bounded = bounds::check_bounded_chained(&mut frozen_units, &foreign, &tails, &strict);
+        let bounded = bounds::check_bounded_chained_in(
+            &mut frozen_units,
+            &foreign,
+            &tails,
+            &strict,
+            &project_context.config.name.value.to_string(),
+        );
         for (protocol, chains) in bounded.chains.protocols {
             let held: &mut Chains = protocol_chains.entry(protocol).or_default();
             held.truncated |= chains.truncated;
@@ -306,6 +312,23 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         }
         *schema_context.borrow().protocol_chains.borrow_mut() = protocol_chains;
         *schema_context.borrow().decl_chains.borrow_mut() = Some(bounded.chains.declarations);
+        // A chain with a part this build can't see counts as given up, and a
+        // build refuses it (fail closed). A full build sees every part.
+        let own_name = project_context.config.name.value.to_string();
+        let unseen = {
+            let schema = schema_context.borrow();
+            let held = schema.protocol_chains.borrow();
+            unseen_chains(&frozen_units, &held, &own_name)
+        };
+        if !unseen.is_empty() {
+            let rendered: Vec<String> =
+                unseen.iter().map(|error| schema_context.borrow().render(error)).collect();
+            schema_errors.push(format!(
+                "Schema '{}' has chains this build can't see:\n{}",
+                namespace_joined,
+                rendered.join("\n\n")
+            ));
+        }
         let unbounded = bounded.errors;
         strict_errors.extend(bounded.strict);
         strict_errors.extend(crate::schema::ir::compiler::strict::check_keyed(&frozen_units, &strict));
@@ -776,6 +799,87 @@ fn dependency_ref(project_context: &ProjectContext, name: &str) -> PackageRef {
     PackageRef::named(name, id.map(str::to_string))
 }
 
+const UNSEEN: crate::diagnostics::DiagnosticCode = crate::diagnostics::DiagnosticCode::error("unverified::unseen");
+
+/// The protocols of `units` whose chains have a part the build can't see
+/// ([`ChainCause::Unseen`](crate::schema::ir::unverified::chain::ChainCause::Unseen)),
+/// each as an error naming the package that can't be seen (core#314). What
+/// can't be seen counts as given up, so a build never judges a protocol with
+/// less than the whole chain.
+fn unseen_chains(
+    units: &[FrozenUnit],
+    protocol_chains: &HashMap<String, Chains>,
+    own: &str,
+) -> Vec<crate::diagnostics::Diagnostic> {
+    use crate::schema::ir::unverified::chain::{text, Chain, ChainCause};
+
+    let mut errors = vec![];
+    for unit in units {
+        let FrozenUnit::Protocol { name, span, .. } = unit else { continue };
+        let Some(chains) = protocol_chains.get(name) else { continue };
+        let unseen: Vec<&Chain> = chains
+            .chains
+            .iter()
+            .filter(|chain| matches!(chain.cause, ChainCause::Unseen { .. }))
+            .collect();
+        if unseen.is_empty() {
+            continue;
+        }
+        let mut packages: Vec<String> = vec![];
+        let mut reasons: Vec<String> = vec![];
+        for chain in &unseen {
+            if let ChainCause::Unseen { package, why } = &chain.cause {
+                if let Some(package) = package.as_ref().filter(|package| !package.is_own()) {
+                    let label = package.label(false);
+                    if !packages.contains(&label) {
+                        packages.push(label);
+                    }
+                }
+                if !reasons.contains(why) {
+                    reasons.push(why.clone());
+                }
+            }
+        }
+        let who = match packages.len() {
+            0 => "a part of its chains".to_string(),
+            _ => format!(
+                "a part of its chains in {}",
+                packages.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")
+            ),
+        };
+        let guarantees: Vec<&str> = {
+            let mut found: Vec<&str> = vec![];
+            for chain in &unseen {
+                if !found.contains(&chain.guarantee.name()) {
+                    found.push(chain.guarantee.name());
+                }
+            }
+            found
+        };
+        let help = match packages.len() {
+            0 => "make the part of the chain visible to the build: a build never judges with less than the whole chain".to_string(),
+            _ => format!(
+                "make {} visible to the build: a build never judges with less than the whole chain",
+                packages.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")
+            ),
+        };
+        errors.push(
+            crate::diagnostics::Diagnostic::new(
+                UNSEEN,
+                format!(
+                    "protocol `{name}` gives up {} through {who} that this build can't see ({}), which counts as given up",
+                    guarantees.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", "),
+                    reasons.join("; ")
+                ),
+            )
+            .with_help(help)
+            .with_notes(text::note(name, guarantees.first().copied().unwrap_or("bounded_size"), &unseen, own))
+            .with_span(*span),
+        );
+    }
+    errors
+}
+
 /// Which chains the package is asked about, and what acknowledges them there
 /// (core#314, core#322): a package is asked about what its own protocols
 /// reach, and a protocol that reaches a cause acknowledges it for every chain
@@ -1033,4 +1137,63 @@ fn visit_for_cycle(
     visited.insert(node.to_string());
 
     None
+}
+
+#[cfg(test)]
+mod unseen_tests {
+    use super::*;
+    use crate::schema::ir::frozen::unit::Guarantee;
+    use crate::schema::ir::unverified::chain::{Chain, ChainCause, PackageLink};
+
+    fn protocol(name: &str) -> FrozenUnit {
+        FrozenUnit::Protocol {
+            docstring: String::new(),
+            parameters: vec![],
+            name: name.to_string(),
+            functions: vec![],
+            span: (0, 6),
+        }
+    }
+
+    fn chain(cause: ChainCause) -> Chain {
+        Chain {
+            guarantee: Guarantee::BoundedSize,
+            entries: vec!["Orders.send(b)".to_string()],
+            hops: vec![],
+            cause,
+            links: vec![PackageLink {
+                package: PackageRef::own(),
+                asked: true,
+                acknowledged_by: vec![],
+                origin: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_chain_the_build_cant_see_is_refused_naming_the_package() {
+        let mut chains = Chains::default();
+        chains.add(chain(ChainCause::Unseen {
+            package: Some(PackageRef::named("models", None)),
+            why: "its declaration wasn't compiled".to_string(),
+        }));
+        let held = HashMap::from([("Orders".to_string(), chains)]);
+        let errors = unseen_chains(&[protocol("Orders")], &held, "app");
+        let [error] = &errors[..] else { panic!("{errors:?}") };
+        assert_eq!(error.code.id, "unverified::unseen");
+        assert!(error.message.contains("protocol `Orders` gives up `bounded_size`"), "{}", error.message);
+        assert!(error.message.contains("in `models`"), "{}", error.message);
+        let help = error.help.as_deref().unwrap();
+        assert!(help.contains("make `models` visible to the build"), "{help}");
+        assert!(help.contains("never judges with less than the whole chain"), "{help}");
+        assert!(!error.notes.is_empty());
+    }
+
+    #[test]
+    fn a_chain_that_is_seen_is_not() {
+        let mut chains = Chains::default();
+        chains.add(chain(ChainCause::Unbounded { ty: "string".to_string() }));
+        let held = HashMap::from([("Orders".to_string(), chains)]);
+        assert!(unseen_chains(&[protocol("Orders")], &held, "app").is_empty());
+    }
 }

@@ -102,10 +102,15 @@ impl SchemaContext {
     /// path and non-fatal `warnings` share one implementation.
     pub fn render(&self, diagnostic: &Diagnostic) -> String {
         let Some(file) = self.codemap.files().first() else {
-            return match diagnostic.context.is_empty() {
+            let mut flat = match diagnostic.context.is_empty() {
                 true => diagnostic.message.clone(),
                 false => format!("{}\n  {}", diagnostic.message, diagnostic.context),
             };
+            for line in &diagnostic.notes {
+                flat.push_str("\n  ");
+                flat.push_str(line);
+            }
+            return flat;
         };
         crate::diagnostics::render(diagnostic, file.filename(), file.contents())
     }
