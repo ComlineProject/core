@@ -301,6 +301,7 @@ impl Spec {
                     package.schemas[s].structs.push(StructSpec {
                         max_depth: false,
                         fields: fields.clone(),
+                        mark: InnerSpec::Nothing,
                     });
                 }
             }

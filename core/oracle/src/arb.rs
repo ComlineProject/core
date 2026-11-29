@@ -24,12 +24,20 @@ fn handshake(u: &mut Unstructured) -> Result<Handshake> {
     })
 }
 
+fn inner(u: &mut Unstructured) -> Result<InnerSpec> {
+    Ok(match below(u, 10)? {
+        0..=7 => InnerSpec::Nothing,
+        8 => InnerSpec::Plain,
+        _ => InnerSpec::Keyed,
+    })
+}
+
 fn marker(u: &mut Unstructured) -> Result<AckSpec> {
-    Ok(match below(u, 17)? {
-        0 => AckSpec::Nothing,
-        1..=3 => AckSpec::Plain,
-        4 | 5 => AckSpec::Needed,
-        6..=15 => AckSpec::Auto,
+    Ok(match below(u, 19)? {
+        0..=2 => AckSpec::Nothing,
+        3..=5 => AckSpec::Plain,
+        6 | 7 => AckSpec::Needed,
+        8..=17 => AckSpec::Auto,
         _ => AckSpec::Keys(below(u, 64)?),
     })
 }
@@ -53,7 +61,7 @@ fn ty(u: &mut Unstructured) -> Result<TySpec> {
         21 => TyKind::Str { bounded: false },
         _ => TyKind::Bytes { bounded: false },
     };
-    Ok(TySpec { kind, pick: u.arbitrary()? })
+    Ok(TySpec { kind, pick: u.arbitrary()?, mark: inner(u)? })
 }
 
 fn tys(u: &mut Unstructured, from: usize, to: usize) -> Result<Vec<TySpec>> {
@@ -67,7 +75,7 @@ fn change_ty(u: &mut Unstructured) -> Result<TySpec> {
         4 => TyKind::Str { bounded: true },
         _ => TyKind::Struct { array: u.arbitrary()? },
     };
-    Ok(TySpec { kind, pick: u.arbitrary()? })
+    Ok(TySpec { kind, pick: u.arbitrary()?, mark: inner(u)? })
 }
 
 fn accept(u: &mut Unstructured) -> Result<AcceptSpec> {
@@ -85,11 +93,11 @@ fn dep(u: &mut Unstructured) -> Result<DepSpec> {
 }
 
 fn structure(u: &mut Unstructured) -> Result<StructSpec> {
-    Ok(StructSpec { max_depth: below(u, 3)? != 0, fields: tys(u, 1, 3)? })
+    Ok(StructSpec { max_depth: below(u, 3)? != 0, fields: tys(u, 1, 3)?, mark: inner(u)? })
 }
 
 fn protocol(u: &mut Unstructured) -> Result<ProtocolSpec> {
-    Ok(ProtocolSpec { handshake: handshake(u)?, marker: marker(u)?, args: tys(u, 1, 2)? })
+    Ok(ProtocolSpec { handshake: handshake(u)?, marker: marker(u)?, args: tys(u, 1, 2)?, mark: inner(u)? })
 }
 
 fn schema(u: &mut Unstructured) -> Result<SchemaSpec> {
@@ -141,7 +149,7 @@ fn edit_ty(u: &mut Unstructured) -> Result<TySpec> {
             }
         }
     };
-    Ok(TySpec { kind, pick: u.arbitrary()? })
+    Ok(TySpec { kind, pick: u.arbitrary()?, mark: inner(u)? })
 }
 
 fn edit(u: &mut Unstructured) -> Result<Edit> {

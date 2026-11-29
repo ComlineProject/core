@@ -61,12 +61,60 @@ pub enum Ack {
     Keyed(BTreeSet<Key>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Handshake {
     /// Nothing written: a protocol takes its package's, a package `comline@1`.
+    #[default]
     Default,
     None,
     Comline1,
+}
+
+/// A marker below the protocol, which can only be about `bounded_size`: the
+/// plain form (`@unverified = "..."`) or the keyed one
+/// (`@unverified(bounded_size = "...")`). Either names it, so either covers
+/// what it is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inner {
+    Plain,
+    Keyed,
+}
+
+/// Where a marker is, which is also what makes its reason its own: every
+/// marker the graph renders says `reason()`, so a chain's acknowledgement can
+/// be told from any other marker's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Site {
+    /// The protocol's own `@unverified`.
+    Protocol(ProtocolId),
+    /// On its function (a protocol has one, `f`).
+    Function(ProtocolId),
+    /// On argument `a<n>`.
+    Argument(ProtocolId, usize),
+    /// On field `f<n>` of a struct.
+    Field(TypeId, usize),
+    /// On the struct.
+    Type(TypeId),
+}
+
+impl Site {
+    pub fn reason(&self) -> String {
+        match self {
+            Site::Protocol(p) => format!("m-p{}s{}q{}", p.pkg, p.schema, p.idx),
+            Site::Function(p) => format!("m-p{}s{}q{}f", p.pkg, p.schema, p.idx),
+            Site::Argument(p, n) => format!("m-p{}s{}q{}a{n}", p.pkg, p.schema, p.idx),
+            Site::Field(t, n) => format!("m-p{}s{}t{}f{n}", t.pkg, t.schema, t.idx),
+            Site::Type(t) => format!("m-p{}s{}t{}", t.pkg, t.schema, t.idx),
+        }
+    }
+
+    /// The package the marker is in.
+    pub fn pkg(&self) -> usize {
+        match self {
+            Site::Protocol(p) | Site::Function(p) | Site::Argument(p, _) => p.pkg,
+            Site::Field(t, _) | Site::Type(t) => t.pkg,
+        }
+    }
 }
 
 /// A struct, by where it is declared; `Ord` is the order references follow.
@@ -96,20 +144,40 @@ pub enum Ty {
     Struct { of: TypeId, array: bool },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Struct {
     /// `@max_depth = 4`.
     pub max_depth: bool,
     pub fields: Vec<Ty>,
+    /// A marker on the struct.
+    pub mark: Option<Inner>,
+    /// A marker on each field, by position; a field past the end has none.
+    pub field_marks: Vec<Option<Inner>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl Struct {
+    pub fn field_mark(&self, field: usize) -> Option<Inner> {
+        self.field_marks.get(field).copied().flatten()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Protocol {
     pub handshake: Handshake,
     /// `@unverified`.
     pub marker: Option<Ack>,
     /// The arguments of its one function.
     pub args: Vec<Ty>,
+    /// A marker on its function.
+    pub function_mark: Option<Inner>,
+    /// A marker on each argument, by position; one past the end has none.
+    pub arg_marks: Vec<Option<Inner>>,
+}
+
+impl Protocol {
+    pub fn arg_mark(&self, arg: usize) -> Option<Inner> {
+        self.arg_marks.get(arg).copied().flatten()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -193,6 +261,7 @@ impl Model {
 
 // ---- Rendering ----
 
+/// The reason the package's `unverified` gives; a marker's is its [`Site`]'s.
 const REASON: &str = "because";
 
 /// The `id` of package `p<pkg>`: 32 lowercase hex digits, fixed.
@@ -215,6 +284,14 @@ fn key_text(key: &Key) -> &'static str {
     match key {
         Key::Guarantee(g) => g.name(),
         Key::Unknown => "bounded_sise",
+    }
+}
+
+/// A marker below the protocol, as written.
+fn inner_text(mark: Inner, site: &Site) -> String {
+    match mark {
+        Inner::Plain => format!("@unverified = \"{}\"", site.reason()),
+        Inner::Keyed => format!("@unverified(bounded_size = \"{}\")", site.reason()),
     }
 }
 
@@ -322,11 +399,18 @@ impl Model {
         }
 
         for (idx, st) in s.structs.iter().enumerate() {
+            let id = TypeId { pkg, schema, idx };
             if st.max_depth {
                 out += "@max_depth = 4\n";
             }
-            out += &format!("struct {} {{\n", self.type_name(TypeId { pkg, schema, idx }));
+            if let Some(mark) = st.mark {
+                out += &format!("{}\n", inner_text(mark, &Site::Type(id)));
+            }
+            out += &format!("struct {} {{\n", self.type_name(id));
             for (f, ty) in st.fields.iter().enumerate() {
+                if let Some(mark) = st.field_mark(f) {
+                    out += &format!("    {}\n", inner_text(mark, &Site::Field(id, f)));
+                }
                 out += &format!("    f{f}: {}\n", ty_text(self, ty));
             }
             out += "}\n\n";
@@ -336,21 +420,30 @@ impl Model {
             if let Some(h) = handshake_text(p.handshake) {
                 out += &format!("@handshake = {h}\n");
             }
+            let id = ProtocolId { pkg, schema, idx };
+            let why = Site::Protocol(id).reason();
             match &p.marker {
                 None => {}
-                Some(Ack::Plain) => out += &format!("@unverified = \"{REASON}\"\n"),
+                Some(Ack::Plain) => out += &format!("@unverified = \"{why}\"\n"),
                 Some(Ack::Keyed(keys)) => {
-                    let each: Vec<String> = keys.iter().map(|k| format!("{} = \"{REASON}\"", key_text(k))).collect();
+                    let each: Vec<String> = keys.iter().map(|k| format!("{} = \"{why}\"", key_text(k))).collect();
                     out += &format!("@unverified = {{ {} }}\n", each.join(", "));
                 }
             }
-            let args: Vec<String> =
-                p.args.iter().enumerate().map(|(a, ty)| format!("a{a}: {}", ty_text(self, ty))).collect();
-            out += &format!(
-                "protocol {} {{\n    function f({});\n}}\n\n",
-                self.protocol_name(ProtocolId { pkg, schema, idx }),
-                args.join(", ")
-            );
+            let args: Vec<String> = p
+                .args
+                .iter()
+                .enumerate()
+                .map(|(a, ty)| match p.arg_mark(a) {
+                    Some(mark) => format!("{} a{a}: {}", inner_text(mark, &Site::Argument(id, a)), ty_text(self, ty)),
+                    None => format!("a{a}: {}", ty_text(self, ty)),
+                })
+                .collect();
+            let function = match p.function_mark {
+                Some(mark) => format!("    {}\n    function", inner_text(mark, &Site::Function(id))),
+                None => "    function".to_string(),
+            };
+            out += &format!("protocol {} {{\n{function} f({});\n}}\n\n", self.protocol_name(id), args.join(", "));
         }
         out
     }

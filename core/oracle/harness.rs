@@ -12,13 +12,17 @@ use std::collections::BTreeSet;
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::unverified;
-use comline_core_oracle::check::Observed;
+use comline_core::schema::ir::unverified::chain::{Chain, ChainCause};
+use comline_core_oracle::check::{Observed, ObservedChain, ObservedChains, ObservedLink, ObservedProtocol};
 use comline_core_oracle::model::Model;
 
 /// Write the graph's packages side by side in a temporary directory, build
 /// the root as `comline build` does (`compile_package`, dependencies from
 /// the paths its config declares), and read what it gave: whether it built,
-/// and every protocol in the build with the set frozen as given up.
+/// and every protocol in the build with the set frozen as given up and the
+/// chains core computed for it (core#314). The chains come from
+/// `ProjectContext::protocol_chains`, the API the build gives: `inspect` doesn't
+/// carry them yet.
 pub fn build(m: &Model) -> Observed {
     let tmp = tempfile::tempdir().expect("a temporary directory");
     for (path, text) in m.files() {
@@ -37,9 +41,40 @@ pub fn build(m: &Model) -> Observed {
         for unit in frozen.as_deref().unwrap_or(&[]) {
             if let FrozenUnit::Protocol { name, parameters, .. } = unit {
                 let set: BTreeSet<String> = unverified::frozen_set(parameters).iter().map(|g| g.name().to_string()).collect();
-                protocols.push((name.clone(), set));
+                let chains = context.protocol_chains(&schema.namespace, name).map(|held| ObservedChains {
+                    chains: held.chains.iter().map(observed).collect(),
+                    truncated: held.truncated,
+                });
+                protocols.push(ObservedProtocol { name: name.clone(), set, chains });
             }
         }
     }
     Observed::Built(protocols)
+}
+
+/// A chain of core's as the check reads it: text.
+fn observed(chain: &Chain) -> ObservedChain {
+    let cause = match &chain.cause {
+        ChainCause::Unbounded { ty } if ty.contains("u8") => "unbounded:bytes",
+        ChainCause::Unbounded { .. } => "unbounded:string",
+        ChainCause::NoDepthLimit { .. } => "no_depth_limit",
+        ChainCause::Encoding { .. } => "encoding",
+        ChainCause::PackageSetting { .. } => "package_setting",
+        ChainCause::ProtocolSetting { .. } => "protocol_setting",
+        ChainCause::Unseen { .. } => "unseen",
+    };
+    ObservedChain {
+        guarantee: chain.guarantee.name().to_string(),
+        hops: chain.hops.iter().map(|hop| hop.to_string()).collect(),
+        cause: cause.to_string(),
+        links: chain
+            .links
+            .iter()
+            .map(|link| ObservedLink {
+                package: link.package.name.clone(),
+                reasons: link.acknowledged_by.iter().map(|ack| ack.reason.clone()).collect(),
+                origin: link.origin,
+            })
+            .collect(),
+    }
 }
