@@ -444,6 +444,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         schema_context.borrow().compile_state.borrow_mut().complete = true;
         first_own.get_or_insert_with(|| schema_context.clone());
     }
+    ask_packages(&own_schemas);
 
     // Under a strict package, its `unverified` is keyed too.
     if let Some(package_unverified) = package_unverified {
@@ -773,6 +774,65 @@ fn dependency_ref(project_context: &ProjectContext, name: &str) -> PackageRef {
         .find(|(dependency, _)| dependency == name)
         .and_then(|(_, units)| crate::package::config::ir::frozen::package_id(units));
     PackageRef::named(name, id.map(str::to_string))
+}
+
+/// Which chains the package is asked about, and what acknowledges them there
+/// (core#314, core#322): a package is asked about what its own protocols
+/// reach, and a protocol that reaches a cause acknowledges it for every chain
+/// to that position, whichever type the chain went through. So once every
+/// schema of the package is compiled, a chain whose cause some protocol of the
+/// package reaches is marked asked, and the markers that protocol's own path
+/// has are added to its link. What each chain had before is the markers on its
+/// own path; a chain through a type no protocol of the package reaches
+/// the cause through is not asked, and says so.
+fn ask_packages(own: &[Rc<RefCell<SchemaContext>>]) {
+    use crate::schema::ir::frozen::unit::Guarantee;
+    use crate::schema::ir::unverified::chain::Chain;
+
+    // The cause's position: where the last hop is, and what is there. A chain
+    // with no hops holds the cause in an argument, which only its protocol
+    // reaches.
+    let position = |chain: &Chain| {
+        let entries = if chain.hops.is_empty() { chain.entries.clone() } else { vec![] };
+        (chain.hops.last().cloned(), format!("{:?}", chain.cause), entries)
+    };
+    let mut reached: HashMap<_, Vec<Acknowledgement>> = HashMap::new();
+    for schema in own {
+        for chains in schema.borrow().protocol_chains.borrow().values() {
+            for chain in chains.of(Guarantee::BoundedSize) {
+                let Some(link) = chain.links.first().filter(|link| link.package.is_own()) else { continue };
+                let acks = reached.entry(position(chain)).or_default();
+                for ack in &link.acknowledged_by {
+                    if !acks.contains(ack) {
+                        acks.push(ack.clone());
+                    }
+                }
+            }
+        }
+    }
+    if reached.is_empty() {
+        return;
+    }
+    let apply = |chains: &mut Chains| {
+        for chain in chains.chains.iter_mut().filter(|c| c.guarantee == Guarantee::BoundedSize) {
+            let Some(acks) = reached.get(&position(chain)) else { continue };
+            let Some(link) = chain.links.first_mut().filter(|link| link.package.is_own()) else { continue };
+            link.asked = true;
+            for ack in acks {
+                if !link.acknowledged_by.contains(ack) {
+                    link.acknowledged_by.push(ack.clone());
+                }
+            }
+        }
+    };
+    for schema in own {
+        let schema = schema.borrow();
+        schema.protocol_chains.borrow_mut().values_mut().for_each(apply);
+        let mut declarations = schema.decl_chains.borrow_mut();
+        if let Some(declarations) = declarations.as_mut() {
+            declarations.values_mut().for_each(apply);
+        }
+    }
 }
 
 /// The chains to the causes each protocol's package settings and encodings
