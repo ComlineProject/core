@@ -4,6 +4,7 @@ mod compiler_cases;
 mod dependency_pin;
 #[cfg(feature = "deps")]
 mod git_dependency_checkout;
+mod chain_output;
 mod chains;
 mod connection_sets;
 mod encodings;

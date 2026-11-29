@@ -540,7 +540,20 @@ pub fn check_bounded_chained(
     tails: &dyn Fn(&str) -> Tails,
     strict: &Strict,
 ) -> Bounded {
-    let (outcome, chains) = coverage::analyze_with_chains(units, foreign, tails, strict);
+    check_bounded_chained_in(units, foreign, tails, strict, "")
+}
+
+/// [`check_bounded_chained`], with the name of the package being built: an
+/// error for a value without a maximum shows the chains behind it, and says
+/// in which package a marker acknowledges it (`own`).
+pub fn check_bounded_chained_in(
+    units: &mut [FrozenUnit],
+    foreign: &dyn Fn(&str) -> Foreign,
+    tails: &dyn Fn(&str) -> Tails,
+    strict: &Strict,
+    own: &str,
+) -> Bounded {
+    let (outcome, chains) = coverage::analyze_with_chains(units, foreign, tails, strict, own);
     freeze_bounded(units, outcome, chains)
 }
 

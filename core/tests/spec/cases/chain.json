@@ -284,6 +284,510 @@
                     "protocol `Upload` is unverified, giving up bounded size"
                 ]
             }
+        },
+        {
+            "id": "chain/three-packages-one-asked",
+            "description": "c, whose protocol reaches a's value through b, is the only package asked, and each package has a marker on its own part of the path",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                },
+                {
+                    "name": "c",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "b"
+                        }
+                    ]
+                }
+            ],
+            "build": "c",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Orders",
+                        "given_up": [
+                            "bounded_size"
+                        ],
+                        "chains": [
+                            {
+                                "guarantee": "bounded_size",
+                                "hops": [
+                                    "c::api::Order.blob",
+                                    "b::api::Upload.data",
+                                    "a::api::Blob"
+                                ],
+                                "cause": {
+                                    "kind": "unbounded",
+                                    "type": "u8[]"
+                                },
+                                "packages": [
+                                    {
+                                        "package": "c",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    },
+                                    {
+                                        "package": "b",
+                                        "asked": false,
+                                        "acknowledged": true
+                                    },
+                                    {
+                                        "package": "a",
+                                        "asked": false,
+                                        "acknowledged": true
+                                    }
+                                ],
+                                "origin_reason": "legacy gateway, sized by the gateway"
+                            }
+                        ]
+                    }
+                ],
+                "builds": true,
+                "diagnostics": [
+                    {
+                        "code": "unverified::bounded-size",
+                        "severity": "warning"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/two-causes-one-unacknowledged",
+            "description": "two paths to two causes are judged each on its own: the one c marked is acknowledged, the one it didn't is refused, whatever b and a marked",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n\n@unverified(bounded_size = \"free text from the old CRM\")\ntype Note = string\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\nuse a::api::Note\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nstruct Memo {\n    @unverified(bounded_size = \"memos are a's notes\")\n    text: Note\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                },
+                {
+                    "name": "c",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use b::api::Memo\nuse b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n    memo: Memo\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "b"
+                        }
+                    ]
+                }
+            ],
+            "build": "c",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "bounds::unbounded",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/upstream-markers-dont-satisfy-the-consumer",
+            "description": "a's and b's markers satisfy only a and b: c, whose protocol reaches the value, has to acknowledge it on its own",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                },
+                {
+                    "name": "c",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use b::api::Upload\n\nstruct Order {\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "b"
+                        }
+                    ]
+                }
+            ],
+            "build": "c",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "bounds::unbounded",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/upstream-marker-doesnt-satisfy-b",
+            "description": "a's marker on the value satisfies only a: b, whose protocol reaches it, has to acknowledge it too",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    data: Blob\n}\n\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                }
+            ],
+            "build": "b",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "bounds::unbounded",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/b-acknowledges-its-own-path",
+            "description": "with a marker on the field of its own, b's protocol is acknowledged, and a, which has no protocol, isn't asked",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                }
+            ],
+            "build": "b",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Uploader",
+                        "given_up": [
+                            "bounded_size"
+                        ],
+                        "chains": [
+                            {
+                                "guarantee": "bounded_size",
+                                "hops": [
+                                    "b::api::Upload.data",
+                                    "a::api::Blob"
+                                ],
+                                "cause": {
+                                    "kind": "unbounded",
+                                    "type": "u8[]"
+                                },
+                                "packages": [
+                                    {
+                                        "package": "b",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    },
+                                    {
+                                        "package": "a",
+                                        "asked": false,
+                                        "acknowledged": true
+                                    }
+                                ],
+                                "origin_reason": "legacy gateway, sized by the gateway"
+                            }
+                        ]
+                    }
+                ],
+                "builds": true,
+                "diagnostics": [
+                    {
+                        "code": "unverified::bounded-size",
+                        "severity": "warning"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/acknowledges-through-its-own-protocol",
+            "description": "b marks no field: its protocol, which reaches a's value, says why, so b is asked and has acknowledged it for c, which accepts that protocol",
+            "packages": [
+                {
+                    "name": "a",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "b",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    data: Blob\n}\n\n@unverified = \"b's uploader hands the blob on\"\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "a"
+                        }
+                    ]
+                },
+                {
+                    "name": "c",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Uploader = [\"bounded_size\"] }\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "b",
+                            "accept_unverified": {
+                                "Uploader": [
+                                    "bounded_size"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ],
+            "build": "c",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Orders",
+                        "given_up": [
+                            "bounded_size"
+                        ],
+                        "chains": [
+                            {
+                                "guarantee": "bounded_size",
+                                "hops": [
+                                    "c::api::Order.blob",
+                                    "b::api::Upload.data",
+                                    "a::api::Blob"
+                                ],
+                                "cause": {
+                                    "kind": "unbounded",
+                                    "type": "u8[]"
+                                },
+                                "packages": [
+                                    {
+                                        "package": "c",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    },
+                                    {
+                                        "package": "b",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    },
+                                    {
+                                        "package": "a",
+                                        "asked": false,
+                                        "acknowledged": true
+                                    }
+                                ],
+                                "origin_reason": "legacy gateway, sized by the gateway"
+                            }
+                        ]
+                    }
+                ],
+                "builds": true,
+                "diagnostics": [
+                    {
+                        "code": "unverified::bounded-size",
+                        "severity": "warning"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "chain/marked-struct-that-contains-itself",
+            "description": "a marker on a struct that contains itself covers its value and its depth, a chain for each, and the build ends (core#321)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "@unverified(bounded_size = \"trees\")\nstruct Node {\n    children: Node[max 4]\n    data: string\n}\n\nprotocol P {\n    function f(n: Node);\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "P",
+                        "given_up": [
+                            "bounded_size"
+                        ],
+                        "chains": [
+                            {
+                                "guarantee": "bounded_size",
+                                "hops": [
+                                    "app::api::Node.data"
+                                ],
+                                "cause": {
+                                    "kind": "unbounded",
+                                    "type": "string"
+                                },
+                                "packages": [
+                                    {
+                                        "package": "app",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    }
+                                ],
+                                "origin_reason": "trees"
+                            },
+                            {
+                                "guarantee": "bounded_size",
+                                "hops": [
+                                    "app::api::Node"
+                                ],
+                                "cause": {
+                                    "kind": "unbounded_depth",
+                                    "type": "Node"
+                                },
+                                "packages": [
+                                    {
+                                        "package": "app",
+                                        "asked": true,
+                                        "acknowledged": true
+                                    }
+                                ],
+                                "origin_reason": "trees"
+                            }
+                        ]
+                    }
+                ],
+                "builds": true,
+                "diagnostics": [
+                    {
+                        "code": "unverified::bounded-size",
+                        "severity": "warning"
+                    }
+                ]
+            }
         }
     ]
 }

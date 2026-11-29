@@ -683,7 +683,12 @@ fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
         .compile_state
         .borrow_mut()
         .complete = false;
-    interpret_context(&context).unwrap();
+    // A build refuses what it can't see (`unverified::unseen`); the chain is
+    // recorded all the same.
+    let refused = format!("{:?}", interpret_context(&context).unwrap_err());
+    assert!(refused.contains("unverified::unseen"), "{refused}");
+    assert!(refused.contains("protocol `Orders`"), "{refused}");
+    assert!(refused.contains("can't see"), "{refused}");
 
     let chains = api(&context, "Orders").unwrap();
     let [chain] = &chains.chains[..] else {

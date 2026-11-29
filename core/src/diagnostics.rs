@@ -121,13 +121,18 @@ pub struct Diagnostic {
     /// for a diagnostic found on frozen IR, which keeps no spans: a tool that
     /// has the source resolves it to one, and one that doesn't shows the path.
     pub unit: Option<String>,
+    /// More that the message and help leave out, one line each, shown as one
+    /// note after them: the chains behind a given-up guarantee (core#314). A
+    /// line that belongs under the one before it is indented by the caller.
+    /// Most diagnostics have none.
+    pub notes: Vec<String>,
 }
 
 impl Diagnostic {
     pub fn new(code: DiagnosticCode, message: impl Into<String>) -> Self {
         Self {
             code, message: message.into(), context: String::new(), span: None, help: None,
-            secondary: None, severity_override: None, fix: None, unit: None,
+            secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
         }
     }
 
@@ -186,6 +191,12 @@ impl Diagnostic {
     /// The schema unit it's about, by path; see [`Self::unit`].
     pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
         self.unit = Some(unit.into());
+        self
+    }
+
+    /// The lines of a note shown after the help; see [`Self::notes`].
+    pub fn with_notes(mut self, notes: Vec<String>) -> Self {
+        self.notes = notes;
         self
     }
 
@@ -513,10 +524,15 @@ fn get_suggestion(token: &str) -> Option<String> {
 pub fn render(d: &Diagnostic, filename: &str, source: &str) -> String {
     let flat = || {
         let prefixed = format!("[{}] {}", d.code.id, d.message);
-        match d.context.is_empty() {
+        let mut flat = match d.context.is_empty() {
             true => prefixed,
             false => format!("{prefixed}\n  {}", d.context),
+        };
+        for line in &d.notes {
+            flat.push_str("\n  ");
+            flat.push_str(line);
         }
+        flat
     };
 
     let Some(span) = d.span else {
@@ -545,8 +561,23 @@ pub fn render(d: &Diagnostic, filename: &str, source: &str) -> String {
     if let Some(help) = &d.help {
         builder = builder.with_help(help);
     }
-    if let Some(fix) = &d.fix {
-        builder = builder.with_note(format!("fix: {} (`comline fix` applies it)", fix.title));
+    // `ariadne` has one note. Its lines after the first are written as they
+    // are, so they get the margin the report draws beside it: the line number
+    // column's width and a bar.
+    if !d.notes.is_empty() || d.fix.is_some() {
+        let mut lines = d.notes.clone();
+        if let Some(fix) = &d.fix {
+            lines.push(format!("fix: {} (`comline fix` applies it)", fix.title));
+        }
+        let end = d.secondary.as_ref().map_or(span.1, |(secondary, _)| secondary.1.max(span.1));
+        let last_line = source.as_bytes()[..end.min(source.len())].iter().filter(|b| **b == b'\n').count() + 1;
+        let margin = format!("{}│ ", " ".repeat(last_line.to_string().len() + 2));
+        let note: Vec<String> = lines
+            .into_iter()
+            .enumerate()
+            .map(|(index, line)| if index == 0 { line } else { format!("{margin}{line}") })
+            .collect();
+        builder = builder.with_note(note.join("\n"));
     }
 
     let report = builder.finish();
@@ -706,6 +737,46 @@ mod tests {
         assert!(rendered.contains("main.ids"), "{rendered}");
         assert!(rendered.contains("must be a boolean"), "{rendered}");
         assert!(rendered.contains("struct 'S'"), "secondary label should appear: {rendered}");
+    }
+
+    /// `text` without the colour sequences the renderer writes on a terminal.
+    fn plain(text: &str) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\u{1b}' && chars.peek() == Some(&'[') {
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn render_with_notes_shows_one_note_whose_lines_keep_the_margin() {
+        let d = Diagnostic::new(TEST_CODE, "something went wrong")
+            .with_span((0, 3))
+            .with_notes(vec!["the chains:".to_string(), "  one".to_string(), "  two".to_string()]);
+        let rendered = plain(&render(&d, "main.ids", "abc\n"));
+        assert!(rendered.contains("Note: the chains:"), "{rendered}");
+        assert!(rendered.contains("│   one"), "{rendered}");
+        assert!(rendered.contains("│   two"), "{rendered}");
+        assert_eq!(rendered.matches("Note:").count(), 1, "{rendered}");
+    }
+
+    #[test]
+    fn render_without_a_span_puts_the_notes_under_the_message() {
+        let d = Diagnostic::new(TEST_CODE, "something went wrong")
+            .with_notes(vec!["the chains:".to_string(), "  one".to_string()]);
+        assert_eq!(
+            render(&d, "main.ids", "irrelevant"),
+            "[test::example] something went wrong\n  the chains:\n    one"
+        );
     }
 
     #[test]

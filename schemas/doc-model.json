@@ -752,6 +752,121 @@
       },
       "type": "object"
     },
+    "CauseRow": {
+      "description": "Where a chain ends.",
+      "properties": {
+        "detail": {
+          "description": "What the cause is, in words, for the kinds with no type: the encoding\nand where it was declared, the setting, or what couldn't be seen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`unbounded`, `unbounded_depth`, `encoding`, `package_setting`,\n`protocol_setting` or `unseen` (a part of the chain the build couldn't\nsee, which counts as given up).",
+          "type": "string"
+        },
+        "type": {
+          "description": "The type, for a value without a maximum or a depth, as the schema\nwrites it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ChainMarker": {
+      "description": "A marker that acknowledges a chain.",
+      "properties": {
+        "path": {
+          "description": "Where it sits: `Orders`, `Order.blob`, `Orders.send(o)`.",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "`package`, `protocol`, `function`, `argument`, `field` or `type`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "path",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ChainPackage": {
+      "description": "What one package on a chain says about it.",
+      "properties": {
+        "acknowledged_by": {
+          "description": "The markers of the package that acknowledge the chain: on its part of\nthe path, or on a protocol of its own that reaches the cause. Empty\nwhen none does.",
+          "items": {
+            "$ref": "#/definitions/ChainMarker"
+          },
+          "type": "array"
+        },
+        "asked": {
+          "description": "Whether the package is asked about the chain: a protocol of its own\nreaches the cause. A package whose types lie on the path and none of\nwhose protocols reaches it is not asked.",
+          "type": "boolean"
+        },
+        "origin": {
+          "description": "Whether the cause is in this package, whose reason travels with it.",
+          "type": "boolean"
+        },
+        "package": {
+          "description": "As its dependant names it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "asked",
+        "acknowledged_by"
+      ],
+      "type": "object"
+    },
+    "ChainRow": {
+      "description": "One chain: the path from a protocol to a cause of a guarantee it gives up.",
+      "properties": {
+        "cause": {
+          "$ref": "#/definitions/CauseRow"
+        },
+        "from": {
+          "description": "Where the protocol reaches the first hop from (`Orders.send(o)`, one\nfor each argument that reaches the same path). Metadata, not part of\nthe chain's identity.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hops": {
+          "description": "The declarations the path passes through, outward from the consumer,\nin the full namespace with `.` before a member: `c::api::Order.blob`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "packages": {
+          "description": "Each package on the chain, consumer first.",
+          "items": {
+            "$ref": "#/definitions/ChainPackage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from",
+        "hops",
+        "cause",
+        "packages"
+      ],
+      "type": "object"
+    },
     "Changelog": {
       "description": "What changed from one version to another, as `comline diff` reports it.\n\nNames in it are as the declarations write them, not qualified by\nmodule.",
       "properties": {
@@ -1018,6 +1133,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "chains": {
+          "description": "The path to each cause of it, package by package, as this build\ncomputed them (core#314): one chain for each distinct path. Absent\nwhere they weren't computed (a version read back from the store, which\nkeeps the set a protocol gives up and not the path to its causes) or\nwhere nothing is given up; never an empty list, which would read as\n\"no chain\".",
+          "items": {
+            "$ref": "#/definitions/ChainRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "guarantee": {
           "type": "string"

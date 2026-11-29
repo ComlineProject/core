@@ -627,6 +627,9 @@ impl ImportLookup for ProjectImports<'_> {
     fn encodings(&self) -> crate::schema::ir::unverified::Encodings<'_> {
         crate::schema::ir::unverified::Encodings::of(self.project)
     }
+    fn protocol_chains(&self, protocol: &str) -> Option<crate::schema::ir::unverified::chain::Chains> {
+        self.project.protocol_chains(self.namespace, protocol)
+    }
     fn reaches(&self, name: &str) -> bool {
         self.by_path(name).is_some()
     }
@@ -1094,7 +1097,7 @@ pub fn check_imports(
         let Declaration::Use(use_stmt) = &decl.value else {
             continue;
         };
-        let unresolved = |context: String| Diagnostic { code: UNRESOLVED, help: None, secondary: None, severity_override: None, fix: None, unit: None,
+        let unresolved = |context: String| Diagnostic { code: UNRESOLVED, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
             message: "Unresolved import".to_string(),
             context,
             span: Some(decl.span),

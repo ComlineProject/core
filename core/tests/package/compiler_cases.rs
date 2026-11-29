@@ -11,7 +11,10 @@
 //!   (what is frozen with it), and where the case states it, who acknowledged
 //!   a guarantee (the protocol's `@unverified` or the package's) and why; and
 //!   the warnings the package's own schemas and config reported, by code and
-//!   severity;
+//!   severity; and, where a protocol states `chains`, the chains core computed
+//!   for it (`ProjectContext::protocol_chains`), by what the format holds: the
+//!   hops, the cause's kind and type, whether each package on the chain was
+//!   asked and acknowledged it, and the origin's reason;
 //! - for one that didn't: the errors that have a code, and text the others
 //!   contain.
 //!
@@ -31,12 +34,13 @@
 //! The dependency cases need `deps`, which resolves a package's dependencies:
 //! the module is built with it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use comline_core::schema::ir::unverified;
+use comline_core::schema::ir::unverified::chain::{Chain, ChainCause, Chains};
 use serde_json::Value;
 
 /// Cases where core's behaviour breaks the rule the case states, and the
@@ -57,6 +61,9 @@ struct Outcome {
     /// The package's protocols: name, what it gives up, and for each guarantee
     /// the scope and reason it was acknowledged with.
     protocols: Vec<(String, Vec<Guarantee>, Vec<(Guarantee, &'static str, String)>)>,
+    /// The chains core computed for each protocol of the package (`None`:
+    /// none, which is what a protocol that gives up nothing has).
+    chains: BTreeMap<String, Option<Chains>>,
     /// A build that passed: the package's own warnings. One that failed: the
     /// coded errors in what it said.
     diagnostics: BTreeSet<Diag>,
@@ -158,7 +165,7 @@ fn build(case: &Value) -> Result<Outcome, String> {
         Err(error) => {
             let error = plain(&format!("{error:?}"));
             let diagnostics = coded(&error).into_iter().map(|code| (code, "error".to_string())).collect();
-            return Ok(Outcome { builds: false, protocols: vec![], diagnostics, error });
+            return Ok(Outcome { builds: false, protocols: vec![], chains: BTreeMap::new(), diagnostics, error });
         }
     };
 
@@ -172,6 +179,7 @@ fn build(case: &Value) -> Result<Outcome, String> {
     }
 
     let mut protocols = vec![];
+    let mut chains = BTreeMap::new();
     let mut diagnostics = BTreeSet::new();
     for schema in schemas {
         let schema = schema.borrow();
@@ -186,9 +194,10 @@ fn build(case: &Value) -> Result<Outcome, String> {
                 .filter_map(|g| acknowledgement(parameters, *g).map(|(scope, reason)| (*g, scope, reason)))
                 .collect();
             protocols.push((name.clone(), given_up, acknowledged));
+            chains.insert(name.clone(), context.protocol_chains(&schema.namespace, name));
         }
     }
-    Ok(Outcome { builds: true, protocols, diagnostics, error: String::new() })
+    Ok(Outcome { builds: true, protocols, chains, diagnostics, error: String::new() })
 }
 
 fn diagnostics_of(expect: &Value) -> BTreeSet<Diag> {
@@ -202,6 +211,96 @@ fn diagnostics_of(expect: &Value) -> BTreeSet<Diag> {
 
 fn names(set: impl IntoIterator<Item = Guarantee>) -> BTreeSet<&'static str> {
     set.into_iter().map(Guarantee::name).collect()
+}
+
+/// A chain's cause as a case states it: its kind, and the type for a value
+/// without a maximum or a depth.
+fn cause_of(cause: &ChainCause) -> (&'static str, Option<&str>) {
+    match cause {
+        ChainCause::Unbounded { ty } => ("unbounded", Some(ty.as_str())),
+        ChainCause::NoDepthLimit { ty } => ("unbounded_depth", Some(ty.as_str())),
+        ChainCause::Encoding { .. } => ("encoding", None),
+        ChainCause::PackageSetting { .. } => ("package_setting", None),
+        ChainCause::ProtocolSetting { .. } => ("protocol_setting", None),
+        ChainCause::Unseen { .. } => ("unseen", None),
+    }
+}
+
+fn hops_of(chain: &Chain) -> Vec<String> {
+    chain.hops.iter().map(ToString::to_string).collect()
+}
+
+/// A chain of core's as a case would write it, for a message.
+fn describe(chain: &Chain) -> String {
+    let (kind, ty) = cause_of(&chain.cause);
+    let packages: BTreeMap<&str, (bool, bool)> = chain
+        .links
+        .iter()
+        .map(|link| (link.package.name.as_str(), (link.asked, !link.acknowledged_by.is_empty())))
+        .collect();
+    format!(
+        "{} hops {:?} cause {kind} {ty:?} packages (asked, acknowledged) {packages:?} origin_reason {:?}",
+        chain.guarantee.name(),
+        hops_of(chain),
+        chain.origin_reason()
+    )
+}
+
+/// What a protocol's `chains` expect against what core computed: for each
+/// guarantee with a chain listed, the chains listed are all of its chains,
+/// each found by its hops and cause, and then compared on its packages (asked,
+/// acknowledged) and, where the case states it, the origin's reason.
+fn chain_mismatches(name: &str, protocol: &Value, actual: Option<&Chains>, out: &mut Vec<String>) {
+    let Some(expected) = protocol["chains"].as_array() else { return };
+    let Some(actual) = actual else {
+        out.push(format!("{name}: chains: expected {} chain(s), core computed none", expected.len()));
+        return;
+    };
+    let guarantees: BTreeSet<&str> = expected.iter().map(|c| c["guarantee"].as_str().unwrap()).collect();
+    let mut found: Vec<&Chain> = actual.chains.iter().filter(|c| guarantees.contains(c.guarantee.name())).collect();
+    for want in expected {
+        let guarantee = want["guarantee"].as_str().unwrap();
+        let hops: Vec<&str> = want["hops"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
+        let kind = want["cause"]["kind"].as_str().unwrap();
+        let ty = want["cause"]["type"].as_str();
+        let here = found.iter().position(|chain| {
+            let (k, t) = cause_of(&chain.cause);
+            chain.guarantee.name() == guarantee && hops_of(chain) == hops && k == kind && t == ty
+        });
+        let Some(here) = here else {
+            let have: Vec<String> = found.iter().filter(|c| c.guarantee.name() == guarantee).map(|c| describe(c)).collect();
+            out.push(format!("{name}: chains: expected {guarantee} hops {hops:?} cause {kind} {ty:?}, core has {have:#?}"));
+            continue;
+        };
+        let chain = found.remove(here);
+        let want_packages: BTreeMap<&str, (bool, bool)> = want["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["package"].as_str().unwrap(), (p["asked"].as_bool().unwrap(), p["acknowledged"].as_bool().unwrap())))
+            .collect();
+        let got_packages: BTreeMap<&str, (bool, bool)> = chain
+            .links
+            .iter()
+            .map(|link| (link.package.name.as_str(), (link.asked, !link.acknowledged_by.is_empty())))
+            .collect();
+        if want_packages != got_packages {
+            out.push(format!(
+                "{name}: chains: {guarantee} {hops:?}: packages (asked, acknowledged): expected {want_packages:?}, got {got_packages:?}"
+            ));
+        }
+        if let Some(reason) = want["origin_reason"].as_str() {
+            if chain.origin_reason() != Some(reason) {
+                out.push(format!(
+                    "{name}: chains: {guarantee} {hops:?}: origin_reason: expected {reason:?}, got {:?}",
+                    chain.origin_reason()
+                ));
+            }
+        }
+    }
+    for chain in found {
+        out.push(format!("{name}: chains: core has a chain the case doesn't list: {}", describe(chain)));
+    }
 }
 
 /// Every way `outcome` differs from what the case expects.
@@ -259,6 +358,7 @@ fn mismatches(case: &Value, outcome: &Outcome) -> Vec<String> {
                 }
             }
         }
+        chain_mismatches(name, protocol, outcome.chains.get(name).and_then(Option::as_ref), &mut out);
     }
     out
 }
