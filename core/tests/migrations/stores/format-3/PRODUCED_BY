@@ -1,0 +1,6 @@
+format: 3
+cli-rev: 901cac34a392d4d9b01950552d35c2b8b8026e66
+core-rev: 76c34d8cd1fef91750bc9dbec9ecfb54b8a29d39
+cli-lock-sha256: 2f10595ee2a4d06c73160efd3f9cefc5596599c406fc842bdc39bd0a2b04a66d
+toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+command: core/tests/migrations/fixtures/generate.sh --format 3
