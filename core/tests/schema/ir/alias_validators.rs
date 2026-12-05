@@ -4,6 +4,7 @@
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use comline_core::schema::ir::validation::{validate, validate_with, ImportLookup};
 
@@ -26,7 +27,7 @@ fn an_alias_freezes_its_validators() {
     let parameters = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::TypeAlias { name, parameters, .. } if name == "AccountName" => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, .. }) if name == "AccountName" => {
                 Some(parameters)
             }
             _ => None,
@@ -37,7 +38,7 @@ fn an_alias_freezes_its_validators() {
     let max = source.rfind("max = 5").unwrap();
     assert_eq!(
         *parameters,
-        [FrozenUnit::ValidatorRef {
+        [FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
             name: "Bounds".to_string(),
             args: vec![FrozenUnit::Property {
                 name: "max".to_string(),
@@ -45,7 +46,7 @@ fn an_alias_freezes_its_validators() {
             }],
             span: (call, call + "Bounds".len()),
             arg_spans: vec![(max, max + "max".len())],
-        }]
+        })]
     );
     assert!(validate(&units).is_ok());
 }
@@ -178,25 +179,25 @@ fn a_bare_validator_name_is_a_call_with_no_arguments() {
     let parameters = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::TypeAlias { name, parameters, .. } if name == "AccountName" => Some(parameters),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, .. }) if name == "AccountName" => Some(parameters),
             _ => None,
         })
         .expect("the alias");
     assert_eq!(
         *parameters,
         [
-            FrozenUnit::ValidatorRef {
+            FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
                 name: "Bounds".to_string(),
                 args: vec![],
                 span: (bare, bare + "Bounds".len()),
                 arg_spans: vec![],
-            },
-            FrozenUnit::ValidatorRef {
+            }),
+            FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
                 name: "Bounds".to_string(),
                 args: vec![FrozenUnit::Property { name: "max".to_string(), value: ConfigValue::Integer(5) }],
                 span: (call, call + "Bounds".len()),
                 arg_spans: vec![(max, max + "max".len())],
-            },
+            }),
         ]
     );
     assert!(validate(&units).is_ok());

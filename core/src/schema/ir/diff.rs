@@ -1,6 +1,7 @@
 // Schema diffing and change analysis
 
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{
     schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
@@ -429,7 +430,7 @@ impl WireFacts {
             for units in schemas {
                 let namespace = schema_namespace(units).unwrap_or("");
                 for unit in units {
-                    let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+                    let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
                     any = true;
                     // Absent from a compiled protocol only where it's the
                     // implicit one: read as built, whatever today's default.
@@ -529,10 +530,10 @@ impl<'a> Side<'a> {
         for units in schemas {
             let namespace = schema_namespace(units);
             for unit in units.iter() {
-                if let FrozenUnit::Validator { name, .. } = unit {
+                if let FrozenUnit::Validator(unit_items::Validator { name, .. }) = unit {
                     side.validators.insert(name.clone(), unit);
                 }
-                if let FrozenUnit::TypeAlias { name, .. } = unit {
+                if let FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) = unit {
                     side.aliases.insert(name.clone(), unit);
                     if let Some(ns) = namespace {
                         side.aliases.insert(format!("{ns}::{name}"), unit);
@@ -555,7 +556,7 @@ impl<'a> Side<'a> {
             .iter()
             .flat_map(|units| units.iter())
             .filter_map(|unit| match unit {
-                FrozenUnit::Constant { name, value: Some(Literal::Reference(r)), .. } => {
+                FrozenUnit::Constant(unit_items::Constant { name, value: Some(Literal::Reference(r)), .. }) => {
                     Some((name.as_str(), last_segment(r)))
                 }
                 _ => None,
@@ -581,14 +582,14 @@ impl<'a> Side<'a> {
             units.iter().for_each(|u| side.collect_references(u, v))
         };
         match unit {
-            FrozenUnit::Struct { parameters, fields, .. } | FrozenUnit::Error { parameters, fields, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. }) | FrozenUnit::Error(unit_items::Error { parameters, fields, .. }) => {
                 all(self, parameters, false);
                 all(self, fields, false);
             }
-            FrozenUnit::TypeAlias { parameters, .. } | FrozenUnit::Protocol { parameters, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. }) | FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => {
                 all(self, parameters, false)
             }
-            FrozenUnit::Field { parameters, default, .. } => {
+            FrozenUnit::Field(unit_items::Field { parameters, default, .. }) => {
                 if let Some(Literal::Reference(r)) = default {
                     let last = last_segment(r).to_string();
                     if in_validator {
@@ -599,8 +600,8 @@ impl<'a> Side<'a> {
                 }
                 all(self, parameters, in_validator);
             }
-            FrozenUnit::Validator { properties, .. } => all(self, properties, true),
-            FrozenUnit::ValidatorRef { args, .. } => all(self, args, true),
+            FrozenUnit::Validator(unit_items::Validator { properties, .. }) => all(self, properties, true),
+            FrozenUnit::ValidatorRef(unit_items::ValidatorRef { args, .. }) => all(self, args, true),
             FrozenUnit::Property { value, .. } if in_validator => self.collect_value(value),
             _ => {}
         }
@@ -631,7 +632,7 @@ impl<'a> Side<'a> {
         }
         match ty {
             TypeRef::Named(name) => match self.alias(name) {
-                Some(FrozenUnit::TypeAlias { target, .. }) => self.resolve_depth(target, depth + 1),
+                Some(FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. })) => self.resolve_depth(target, depth + 1),
                 _ => ty.clone(),
             },
             TypeRef::Array { element, length, max } => TypeRef::Array {
@@ -653,7 +654,7 @@ impl<'a> Side<'a> {
     fn with_defaults(&self, refs: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
         refs.into_iter()
             .map(|r| {
-                let FrozenUnit::ValidatorRef { name, args, span, arg_spans } = r else { return r };
+                let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, span, arg_spans }) = r else { return r };
                 let mut resolved: BTreeMap<String, String> = args
                     .iter()
                     .filter_map(|a| match a {
@@ -661,9 +662,9 @@ impl<'a> Side<'a> {
                         _ => None,
                     })
                     .collect();
-                if let Some(FrozenUnit::Validator { properties, .. }) = self.validators.get(last_segment(&name)) {
+                if let Some(FrozenUnit::Validator(unit_items::Validator { properties, .. })) = self.validators.get(last_segment(&name)) {
                     for property in properties {
-                        if let FrozenUnit::Field { name, default: Some(default), .. } = property {
+                        if let FrozenUnit::Field(unit_items::Field { name, default: Some(default), .. }) = property {
                             resolved.entry(name.clone()).or_insert_with(|| default.to_string());
                         }
                     }
@@ -672,7 +673,7 @@ impl<'a> Side<'a> {
                     .into_iter()
                     .map(|(name, text)| FrozenUnit::Property { name, value: ConfigValue::Str(text) })
                     .collect();
-                FrozenUnit::ValidatorRef { name, args, span, arg_spans }
+                FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, span, arg_spans })
             })
             .collect()
     }
@@ -683,7 +684,7 @@ impl<'a> Side<'a> {
         let mut ty = ty;
         for _ in 0..32 {
             let TypeRef::Named(name) = ty else { break };
-            let Some(FrozenUnit::TypeAlias { target, parameters, .. }) = self.alias(name) else { break };
+            let Some(FrozenUnit::TypeAlias(unit_items::TypeAlias { target, parameters, .. })) = self.alias(name) else { break };
             found.extend(validator_refs(parameters));
             ty = target;
         }
@@ -712,10 +713,10 @@ pub fn reached_by(own: &[&[Vec<FrozenUnit>]], dependency: &[&[Vec<FrozenUnit>]])
     for schemas in own {
         for units in schemas.iter() {
             for unit in units {
-                if let FrozenUnit::Import(path, _, _) = unit {
+                if let FrozenUnit::Import(unit_items::Import { path, .. }) = unit {
                     seeds.insert(last_segment(path).to_string());
                 }
-                if let FrozenUnit::Error { name, imported_from: Some(_), .. } = unit {
+                if let FrozenUnit::Error(unit_items::Error { name, imported_from: Some(_), .. }) = unit {
                     seeds.insert(name.clone());
                 }
                 uses(unit, &mut seeds);
@@ -781,31 +782,31 @@ fn uses(unit: &FrozenUnit, names: &mut BTreeSet<String>) {
     }
     let all = |units: &[FrozenUnit], names: &mut BTreeSet<String>| units.iter().for_each(|u| uses(u, names));
     match unit {
-        FrozenUnit::Struct { parameters, fields, .. } | FrozenUnit::Error { parameters, fields, .. } => {
+        FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. }) | FrozenUnit::Error(unit_items::Error { parameters, fields, .. }) => {
             all(parameters, names);
             all(fields, names);
         }
-        FrozenUnit::Field { ty, parameters, .. } => {
+        FrozenUnit::Field(unit_items::Field { ty, parameters, .. }) => {
             type_names(ty, names);
             all(parameters, names);
         }
-        FrozenUnit::TypeAlias { target, parameters, .. } => {
+        FrozenUnit::TypeAlias(unit_items::TypeAlias { target, parameters, .. }) => {
             type_names(target, names);
             all(parameters, names);
         }
-        FrozenUnit::Constant { ty, .. } => type_names(ty, names),
-        FrozenUnit::Protocol { parameters, functions, .. } => {
+        FrozenUnit::Constant(unit_items::Constant { ty, .. }) => type_names(ty, names),
+        FrozenUnit::Protocol(unit_items::Protocol { parameters, functions, .. }) => {
             all(parameters, names);
             all(functions, names);
         }
-        FrozenUnit::Function { arguments, _return, parameters, .. } => {
+        FrozenUnit::Function(unit_items::Function { arguments, _return, parameters, .. }) => {
             arguments.iter().for_each(|a| type_names(&a.ty, names));
             if let Some(ty) = _return {
                 type_names(ty, names);
             }
             all(parameters, names);
         }
-        FrozenUnit::ValidatorRef { name, .. } => {
+        FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, .. }) => {
             names.insert(last_segment(name).to_string());
         }
         _ => {}
@@ -929,11 +930,11 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
 
     // One protocol gone and one new with the same functions: a rename.
     let functions_of = |unit: &FrozenUnit| match unit {
-        FrozenUnit::Protocol { functions, .. } => Some(
+        FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => Some(
             functions
                 .iter()
                 .filter_map(|f| match f {
-                    FrozenUnit::Function { name, .. } => Some(name.clone()),
+                    FrozenUnit::Function(unit_items::Function { name, .. }) => Some(name.clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>(),
@@ -942,12 +943,12 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
     };
     let gone: Vec<&String> = old_index
         .iter()
-        .filter(|(n, u)| matches!(u, FrozenUnit::Protocol { .. }) && !new_index.contains_key(*n))
+        .filter(|(n, u)| matches!(u, FrozenUnit::Protocol(_)) && !new_index.contains_key(*n))
         .map(|(n, _)| n)
         .collect();
     let added: Vec<&String> = new_index
         .iter()
-        .filter(|(n, u)| matches!(u, FrozenUnit::Protocol { .. }) && !old_index.contains_key(*n))
+        .filter(|(n, u)| matches!(u, FrozenUnit::Protocol(_)) && !old_index.contains_key(*n))
         .map(|(n, _)| n)
         .collect();
     let renamed_protocol: Option<(String, String)> = match (gone.as_slice(), added.as_slice()) {
@@ -970,13 +971,13 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
         if !new_index.contains_key(name) && !renamed_to(name) {
             let name = name.clone();
             let removed = match old_unit {
-                FrozenUnit::Struct { .. } => Some(BreakingChange::RemovedStruct { name }),
-                FrozenUnit::Enum { .. } => Some(BreakingChange::RemovedEnum { name }),
-                FrozenUnit::Protocol { .. } => Some(BreakingChange::RemovedProtocol { name }),
-                FrozenUnit::Error { .. } => Some(BreakingChange::RemovedError { name }),
-                FrozenUnit::Constant { .. } => Some(BreakingChange::RemovedConstant { name }),
-                FrozenUnit::TypeAlias { .. } => Some(BreakingChange::RemovedTypeAlias { name }),
-                FrozenUnit::Validator { .. } => Some(BreakingChange::RemovedValidator { name }),
+                FrozenUnit::Struct(_) => Some(BreakingChange::RemovedStruct { name }),
+                FrozenUnit::Enum(_) => Some(BreakingChange::RemovedEnum { name }),
+                FrozenUnit::Protocol(_) => Some(BreakingChange::RemovedProtocol { name }),
+                FrozenUnit::Error(_) => Some(BreakingChange::RemovedError { name }),
+                FrozenUnit::Constant(_) => Some(BreakingChange::RemovedConstant { name }),
+                FrozenUnit::TypeAlias(_) => Some(BreakingChange::RemovedTypeAlias { name }),
+                FrozenUnit::Validator(_) => Some(BreakingChange::RemovedValidator { name }),
                 _ => None,
             };
             changes.breaking_changes.extend(removed);
@@ -988,31 +989,31 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
         if !old_index.contains_key(name) && renamed_from(name).is_none() {
             let name = name.clone();
             let added = match new_unit {
-                FrozenUnit::Struct { fields, .. } => Some(NewFeature::AddedStruct {
+                FrozenUnit::Struct(unit_items::Struct { fields, .. }) => Some(NewFeature::AddedStruct {
                     name,
                     field_count: fields.len(),
                 }),
-                FrozenUnit::Enum { variants, .. } => Some(NewFeature::AddedEnum {
+                FrozenUnit::Enum(unit_items::Enum { variants, .. }) => Some(NewFeature::AddedEnum {
                     name,
                     variant_count: variants.len(),
                 }),
-                FrozenUnit::Protocol { functions, .. } => Some(NewFeature::AddedProtocol {
+                FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => Some(NewFeature::AddedProtocol {
                     name,
                     function_count: functions.len(),
                 }),
-                FrozenUnit::Error { fields, .. } => Some(NewFeature::AddedError {
+                FrozenUnit::Error(unit_items::Error { fields, .. }) => Some(NewFeature::AddedError {
                     name,
                     field_count: fields.len(),
                 }),
-                FrozenUnit::Constant { ty, .. } => Some(NewFeature::AddedConstant {
+                FrozenUnit::Constant(unit_items::Constant { ty, .. }) => Some(NewFeature::AddedConstant {
                     name,
                     ty: ty.to_string(),
                 }),
-                FrozenUnit::TypeAlias { target, .. } => Some(NewFeature::AddedTypeAlias {
+                FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. }) => Some(NewFeature::AddedTypeAlias {
                     name,
                     target: target.to_string(),
                 }),
-                FrozenUnit::Validator { .. } => Some(NewFeature::AddedValidator { name }),
+                FrozenUnit::Validator(_) => Some(NewFeature::AddedValidator { name }),
                 _ => None,
             };
             changes.new_features.extend(added);
@@ -1031,51 +1032,51 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
         };
         match (old_unit, new_unit) {
             (
-                FrozenUnit::Struct {
+                FrozenUnit::Struct(unit_items::Struct {
                     docstring: old_docstring,
                     parameters: old_params,
                     fields: old_fields,
                     ..
-                },
-                FrozenUnit::Struct {
+                }),
+                FrozenUnit::Struct(unit_items::Struct {
                     docstring: new_docstring,
                     parameters: new_params,
                     fields: new_fields,
                     ..
-                },
+                }),
             ) => {
                 compare_struct_fields(name, old_fields, new_fields, cx, &mut changes);
                 compare_parameters(name, old_params, new_params, &mut changes);
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
-                FrozenUnit::Enum {
+                FrozenUnit::Enum(unit_items::Enum {
                     docstring: old_docstring,
                     variants: old_variants,
                     ..
-                },
-                FrozenUnit::Enum {
+                }),
+                FrozenUnit::Enum(unit_items::Enum {
                     docstring: new_docstring,
                     variants: new_variants,
                     ..
-                },
+                }),
             ) => {
                 compare_enum_variants(name, old_variants, new_variants, cx, &mut changes);
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
-                FrozenUnit::Protocol {
+                FrozenUnit::Protocol(unit_items::Protocol {
                     docstring: old_docstring,
                     parameters: old_params,
                     functions: old_funcs,
                     ..
-                },
-                FrozenUnit::Protocol {
+                }),
+                FrozenUnit::Protocol(unit_items::Protocol {
                     docstring: new_docstring,
                     parameters: new_params,
                     functions: new_funcs,
                     ..
-                },
+                }),
             ) => {
                 compare_protocol_functions(
                     name,
@@ -1096,18 +1097,18 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 );
             }
             (
-                FrozenUnit::Constant {
+                FrozenUnit::Constant(unit_items::Constant {
                     docstring: old_docstring,
                     ty: old_ty,
                     value: old_value,
                     ..
-                },
-                FrozenUnit::Constant {
+                }),
+                FrozenUnit::Constant(unit_items::Constant {
                     docstring: new_docstring,
                     ty: new_ty,
                     value: new_value,
                     ..
-                },
+                }),
             ) => {
                 if !compare_types(name, old_ty, new_ty, cx, &mut changes) {
                     changes
@@ -1146,22 +1147,22 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
-                FrozenUnit::Error {
+                FrozenUnit::Error(unit_items::Error {
                     docstring: old_docstring,
                     parameters: old_params,
                     ordinal: old_ordinal,
                     message: old_message,
                     fields: old_fields,
                     ..
-                },
-                FrozenUnit::Error {
+                }),
+                FrozenUnit::Error(unit_items::Error {
                     docstring: new_docstring,
                     parameters: new_params,
                     ordinal: new_ordinal,
                     message: new_message,
                     fields: new_fields,
                     ..
-                },
+                }),
             ) => {
                 // The ordinal travels where a framing sends errors by it.
                 if old_ordinal != new_ordinal && !cx.facts.errors_by_name {
@@ -1185,18 +1186,18 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
-                FrozenUnit::TypeAlias {
+                FrozenUnit::TypeAlias(unit_items::TypeAlias {
                     docstring: old_docstring,
                     parameters: old_params,
                     target: old_target,
                     ..
-                },
-                FrozenUnit::TypeAlias {
+                }),
+                FrozenUnit::TypeAlias(unit_items::TypeAlias {
                     docstring: new_docstring,
                     parameters: new_params,
                     target: new_target,
                     ..
-                },
+                }),
             ) => {
                 // What it resolves to changing is major (and shows again at
                 // every use); a respelled target is a patch.
@@ -1213,14 +1214,14 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
-                FrozenUnit::Validator {
+                FrozenUnit::Validator(unit_items::Validator {
                     docstring: old_docstring,
                     ..
-                },
-                FrozenUnit::Validator {
+                }),
+                FrozenUnit::Validator(unit_items::Validator {
                     docstring: new_docstring,
                     ..
-                },
+                }),
             ) => {
                 if validator_shape(old_unit) != validator_shape(new_unit) {
                     changes
@@ -1281,13 +1282,13 @@ fn build_index(schema: &[FrozenUnit]) -> BTreeMap<String, &FrozenUnit> {
     let mut index = BTreeMap::new();
     for unit in schema {
         let name = match unit {
-            FrozenUnit::Struct { name, .. }
-            | FrozenUnit::Enum { name, .. }
-            | FrozenUnit::Protocol { name, .. }
-            | FrozenUnit::Constant { name, .. }
-            | FrozenUnit::Error { name, .. }
-            | FrozenUnit::TypeAlias { name, .. }
-            | FrozenUnit::Validator { name, .. } => Some(name.clone()),
+            FrozenUnit::Struct(unit_items::Struct { name, .. })
+            | FrozenUnit::Enum(unit_items::Enum { name, .. })
+            | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
+            | FrozenUnit::Constant(unit_items::Constant { name, .. })
+            | FrozenUnit::Error(unit_items::Error { name, .. })
+            | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. })
+            | FrozenUnit::Validator(unit_items::Validator { name, .. }) => Some(name.clone()),
             _ => None,
         };
         if let Some(n) = name {
@@ -1301,7 +1302,7 @@ fn error_names(schema: &[FrozenUnit]) -> HashMap<u16, String> {
     schema
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Error { name, ordinal, .. } => Some((*ordinal, name.clone())),
+            FrozenUnit::Error(unit_items::Error { name, ordinal, .. }) => Some((*ordinal, name.clone())),
             _ => None,
         })
         .collect()
@@ -1448,7 +1449,7 @@ fn compare_struct_fields(
             side.with_defaults(refs)
         };
         let others = |parameters: &[FrozenUnit]| -> Vec<FrozenUnit> {
-            parameters.iter().filter(|p| !matches!(p, FrozenUnit::ValidatorRef { .. })).cloned().collect()
+            parameters.iter().filter(|p| !matches!(p, FrozenUnit::ValidatorRef(_))).cloned().collect()
         };
         let (old_others, new_others) = (others(old.parameters), others(new.parameters));
         compare_parameters_with(
@@ -1464,10 +1465,10 @@ fn compare_struct_fields(
 fn build_field_map(fields: &[FrozenUnit]) -> HashMap<String, FieldInfo<'_>> {
     fields
         .iter()
-        .filter(|f| matches!(f, FrozenUnit::Field { .. }))
+        .filter(|f| matches!(f, FrozenUnit::Field(_)))
         .enumerate()
         .filter_map(|(position, field)| match field {
-            FrozenUnit::Field {
+            FrozenUnit::Field(unit_items::Field {
                 name,
                 ty,
                 optional,
@@ -1475,7 +1476,7 @@ fn build_field_map(fields: &[FrozenUnit]) -> HashMap<String, FieldInfo<'_>> {
                 docstring,
                 parameters,
                 ..
-            } => Some((
+            }) => Some((
                 name.clone(),
                 FieldInfo {
                     position,
@@ -1587,7 +1588,7 @@ fn compare_protocol_functions(
         funcs
             .iter()
             .filter_map(|f| match f {
-                FrozenUnit::Function { name, .. } => Some(name.clone()),
+                FrozenUnit::Function(unit_items::Function { name, .. }) => Some(name.clone()),
                 _ => None,
             })
             .collect()
@@ -1699,7 +1700,7 @@ fn build_function_map<'a>(
     functions
         .iter()
         .filter_map(|func| match func {
-            FrozenUnit::Function {
+            FrozenUnit::Function(unit_items::Function {
                 name,
                 arguments,
                 _return,
@@ -1707,7 +1708,7 @@ fn build_function_map<'a>(
                 docstring,
                 parameters,
                 ..
-            } => Some((
+            }) => Some((
                 name.clone(),
                 FunctionInfo {
                     signature: format_function_signature(arguments, _return),
@@ -1997,7 +1998,7 @@ fn deprecation(parameters: &[FrozenUnit]) -> Option<String> {
 fn validator_refs(parameters: &[FrozenUnit]) -> Vec<FrozenUnit> {
     parameters
         .iter()
-        .filter(|p| matches!(p, FrozenUnit::ValidatorRef { .. }))
+        .filter(|p| matches!(p, FrozenUnit::ValidatorRef(_)))
         .map(without_spans)
         .collect()
 }
@@ -2006,13 +2007,13 @@ fn validator_refs(parameters: &[FrozenUnit]) -> Vec<FrozenUnit> {
 /// decides whether it accepts something differently.
 fn validator_shape(unit: &FrozenUnit) -> Option<FrozenUnit> {
     match without_spans(unit) {
-        FrozenUnit::Validator {
+        FrozenUnit::Validator(unit_items::Validator {
             properties,
             name,
             targets,
             expression_block,
             ..
-        } => Some(FrozenUnit::Validator {
+        }) => Some(FrozenUnit::Validator(unit_items::Validator {
             docstring: None,
             properties,
             name,
@@ -2020,7 +2021,7 @@ fn validator_shape(unit: &FrozenUnit) -> Option<FrozenUnit> {
             expression_block,
             span: (0, 0),
             validate_span: None,
-        }),
+        })),
         _ => None,
     }
 }
@@ -2031,14 +2032,14 @@ fn validator_shape(unit: &FrozenUnit) -> Option<FrozenUnit> {
 fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
     let all = |units: &[FrozenUnit]| units.iter().map(without_spans).collect::<Vec<_>>();
     match unit {
-        FrozenUnit::Validator {
+        FrozenUnit::Validator(unit_items::Validator {
             docstring,
             properties,
             name,
             targets,
             expression_block,
             ..
-        } => FrozenUnit::Validator {
+        }) => FrozenUnit::Validator(unit_items::Validator {
             docstring: docstring.clone(),
             properties: all(properties),
             name: name.clone(),
@@ -2046,32 +2047,32 @@ fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
             expression_block: Box::new(without_spans(expression_block)),
             span: (0, 0),
             validate_span: None,
-        },
-        FrozenUnit::ValidatorRef { name, args, .. } => FrozenUnit::ValidatorRef {
+        }),
+        FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, .. }) => FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
             name: name.clone(),
             args: all(args),
             span: (0, 0),
             arg_spans: vec![],
-        },
+        }),
         FrozenUnit::ExpressionBlock { asserts } => FrozenUnit::ExpressionBlock {
             asserts: all(asserts),
         },
-        FrozenUnit::Assert {
+        FrozenUnit::Assert(unit_items::Assert {
             condition,
             message,
             references,
             expr,
             uninterpolated,
             ..
-        } => FrozenUnit::Assert {
+        }) => FrozenUnit::Assert(unit_items::Assert {
             condition: condition.clone(),
             message: message.clone(),
             references: references.clone(),
             expr: expr.clone(),
             message_span: None,
             uninterpolated: uninterpolated.clone(),
-        },
-        FrozenUnit::Field {
+        }),
+        FrozenUnit::Field(unit_items::Field {
             docstring,
             parameters,
             optional,
@@ -2079,7 +2080,7 @@ fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
             ty,
             default,
             ..
-        } => FrozenUnit::Field {
+        }) => FrozenUnit::Field(unit_items::Field {
             docstring: docstring.clone(),
             parameters: all(parameters),
             optional: *optional,
@@ -2087,7 +2088,7 @@ fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
             ty: ty.clone(),
             default: default.clone(),
             span: (0, 0),
-        },
+        }),
         other => other.clone(),
     }
 }
@@ -2138,14 +2139,14 @@ pub fn protocol_reach(
                 continue;
             }
             for unit in units {
-                let FrozenUnit::Protocol { name, functions, .. } = unit else { continue };
+                let FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) = unit else { continue };
                 if name != protocol {
                     continue;
                 }
                 uses(unit, &mut seeds);
                 constants_named(unit, &mut seeds);
                 for function in functions {
-                    if let FrozenUnit::Function { throws, .. } = function {
+                    if let FrozenUnit::Function(unit_items::Function { throws, .. }) = function {
                         seeds.extend(throws.iter().filter_map(|o| errors.get(o).cloned()));
                     }
                 }
@@ -2184,27 +2185,27 @@ fn constants_named(unit: &FrozenUnit, names: &mut BTreeSet<String>) {
         units.iter().for_each(|u| constants_named(u, names))
     };
     match unit {
-        FrozenUnit::Struct { parameters, fields, .. } | FrozenUnit::Error { parameters, fields, .. } => {
+        FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. }) | FrozenUnit::Error(unit_items::Error { parameters, fields, .. }) => {
             all(parameters, names);
             all(fields, names);
         }
-        FrozenUnit::Field { parameters, default, .. } => {
+        FrozenUnit::Field(unit_items::Field { parameters, default, .. }) => {
             if let Some(Literal::Reference(r)) = default {
                 names.insert(last_segment(r).to_string());
             }
             all(parameters, names);
         }
-        FrozenUnit::Constant { value: Some(Literal::Reference(r)), .. } => {
+        FrozenUnit::Constant(unit_items::Constant { value: Some(Literal::Reference(r)), .. }) => {
             names.insert(last_segment(r).to_string());
         }
-        FrozenUnit::TypeAlias { parameters, .. } => all(parameters, names),
-        FrozenUnit::Protocol { parameters, functions, .. } => {
+        FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. }) => all(parameters, names),
+        FrozenUnit::Protocol(unit_items::Protocol { parameters, functions, .. }) => {
             all(parameters, names);
             all(functions, names);
         }
-        FrozenUnit::Function { parameters, .. } => all(parameters, names),
-        FrozenUnit::Validator { properties, .. } => all(properties, names),
-        FrozenUnit::ValidatorRef { args, .. } => all(args, names),
+        FrozenUnit::Function(unit_items::Function { parameters, .. }) => all(parameters, names),
+        FrozenUnit::Validator(unit_items::Validator { properties, .. }) => all(properties, names),
+        FrozenUnit::ValidatorRef(unit_items::ValidatorRef { args, .. }) => all(args, names),
         FrozenUnit::Property { value: v, .. } => value(v, names),
         _ => {}
     }

@@ -8,6 +8,7 @@ use comline_core::schema::ir::diff::{
     analyze_schema_changes, BreakingChange, Modification, NewFeature,
 };
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified;
 
 const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
@@ -32,7 +33,7 @@ fn protocol_params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUn
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { name, parameters, .. } if name == protocol => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == protocol => {
                 Some(parameters.as_slice())
             }
             _ => None,

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigFrozenUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit as SchemaFrozenUnit};
 
 use super::merge::{merge, merge_spans};
@@ -23,7 +24,7 @@ pub struct SchemaSettings {
 pub fn schema_settings(frozen_schema_units: &[SchemaFrozenUnit]) -> SchemaSettings {
     let mut out = SchemaSettings::default();
     for unit in frozen_schema_units {
-        if let SchemaFrozenUnit::Settings { name, values, spans, .. } = unit {
+        if let SchemaFrozenUnit::Settings(unit_items::Settings { name, values, spans, .. }) = unit {
             match name {
                 None => {
                     out.unnamed = Some(values.clone());
@@ -188,18 +189,18 @@ mod tests {
     #[test]
     fn schema_settings_splits_unnamed_and_named() {
         let units = vec![
-            SchemaFrozenUnit::Settings {
+            SchemaFrozenUnit::Settings(unit_items::Settings {
                 docstring: None,
                 name: None,
                 values: dict(&[("a", leaf(true))]),
                 spans: spans(&[("a", (0, 1))]),
-            },
-            SchemaFrozenUnit::Settings {
+            }),
+            SchemaFrozenUnit::Settings(unit_items::Settings {
                 docstring: None,
                 name: Some("Strict".to_string()),
                 values: dict(&[("b", leaf(false))]),
                 spans: spans(&[("b", (2, 3))]),
-            },
+            }),
         ];
         let s = schema_settings(&units);
         assert_eq!(s.unnamed.unwrap().get("a"), Some(&leaf(true)));

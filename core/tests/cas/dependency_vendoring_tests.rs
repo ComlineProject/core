@@ -5,6 +5,7 @@
 // content (core#6).
 
 use std::fs;
+use comline_core::schema::ir::frozen::unit_items;
 use std::path::Path;
 
 use comline_core::package::build::build;
@@ -296,7 +297,7 @@ fn a_dependency_keeps_its_own_settings_and_default_handshake() {
     let parameters = api
         .iter()
         .find_map(|unit| match unit {
-            FrozenUnit::Protocol { name, parameters, .. } if name == "Legacy" => Some(parameters),
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "Legacy" => Some(parameters),
             _ => None,
         })
         .unwrap();

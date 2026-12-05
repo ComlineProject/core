@@ -25,6 +25,7 @@ use comline_catalog::Scope;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::unverified::{self, Encodings, Inherits};
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings,
@@ -140,13 +141,13 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
     };
     for unit in units {
         match unit {
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 name,
                 parameters,
                 functions,
                 span,
                 ..
-            } => {
+            }) => {
                 // What the plain marker covers: what is acknowledged at the
                 // protocol, which is what the marker said of each.
                 let at_protocol = unverified::acknowledgements(parameters);
@@ -167,13 +168,13 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
                     Some(*span),
                 );
                 for function in functions {
-                    let FrozenUnit::Function {
+                    let FrozenUnit::Function(unit_items::Function {
                         name: f,
                         parameters,
                         arguments,
                         span,
                         ..
-                    } = function
+                    }) = function
                     else {
                         continue;
                     };
@@ -199,13 +200,13 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
                     }
                 }
             }
-            FrozenUnit::Struct {
+            FrozenUnit::Struct(unit_items::Struct {
                 name,
                 parameters,
                 fields,
                 span,
                 ..
-            } => {
+            }) => {
                 check.site(
                     parameters,
                     DeclPath::Struct,
@@ -215,14 +216,14 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
                 );
                 check.fields(fields, DeclPath::StructField, name);
             }
-            FrozenUnit::Error {
+            FrozenUnit::Error(unit_items::Error {
                 name,
                 parameters,
                 fields,
                 span,
                 imported_from: None,
                 ..
-            } => {
+            }) => {
                 check.site(
                     parameters,
                     DeclPath::Error,
@@ -232,12 +233,12 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
                 );
                 check.fields(fields, DeclPath::ErrorField, name);
             }
-            FrozenUnit::TypeAlias {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias {
                 name,
                 parameters,
                 span,
                 ..
-            } => {
+            }) => {
                 check.site(
                     parameters,
                     DeclPath::Struct,
@@ -276,12 +277,12 @@ impl Keyed<'_> {
 
     fn fields(&mut self, fields: &[FrozenUnit], decl: DeclPath, owner: &str) {
         for field in fields {
-            if let FrozenUnit::Field {
+            if let FrozenUnit::Field(unit_items::Field {
                 name,
                 parameters,
                 span,
                 ..
-            } = field
+            }) = field
             {
                 let label = format!("field `{name}` of `{owner}`");
                 self.site(
@@ -345,12 +346,12 @@ pub fn check_package_default(
     let mut errors = vec![];
     let mut inherits = inherits.iter();
     for unit in units {
-        let FrozenUnit::Protocol {
+        let FrozenUnit::Protocol(unit_items::Protocol {
             name,
             parameters,
             span,
             ..
-        } = unit
+        }) = unit
         else {
             continue;
         };

@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified;
 use comline_core::schema::ir::unverified::chain::{Chain, ChainCause};
 use comline_core_oracle::check::{
@@ -41,9 +42,9 @@ pub fn build(m: &Model) -> Observed {
         let schema = schema.borrow();
         let frozen = schema.frozen_schema.borrow();
         for unit in frozen.as_deref().unwrap_or(&[]) {
-            if let FrozenUnit::Protocol {
+            if let FrozenUnit::Protocol(unit_items::Protocol {
                 name, parameters, ..
-            } = unit
+            }) = unit
             {
                 let set: BTreeSet<String> = unverified::frozen_set(parameters)
                     .iter()

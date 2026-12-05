@@ -3,6 +3,7 @@
 // encodings' parameter hashes (`comline_core::compat`).
 
 use std::fs;
+use comline_core::schema::ir::frozen::unit_items;
 use std::path::Path;
 
 use comline_core::compat::{self, PackageFacts};
@@ -940,7 +941,7 @@ fn a_package_stating_its_encodings_sees_no_change() {
         let schema = schema.borrow();
         let frozen = schema.frozen_schema.borrow();
         for unit in frozen.as_ref().unwrap() {
-            if let comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { parameters, .. } = unit {
+            if let comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = unit {
                 assert!(parameters.is_empty(), "{parameters:?}");
             }
         }

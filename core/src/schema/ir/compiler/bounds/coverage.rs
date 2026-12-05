@@ -42,6 +42,7 @@ use super::{UNBOUNDED, UNBOUNDED_DEPTH};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::compiler::strict::{Strict, STRICT_SCOPE};
 use crate::schema::ir::frozen::types::TypeRef;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::unverified::chain::{text, Chain, Chains, Tails};
 use crate::schema::ir::unverified::{self, Acknowledgement};
@@ -306,13 +307,13 @@ impl Model {
         // Declarations first, in order, so an index exists for every name.
         for unit in units {
             let name = match unit {
-                FrozenUnit::Struct { name, .. }
-                | FrozenUnit::Error {
+                FrozenUnit::Struct(unit_items::Struct { name, .. })
+                | FrozenUnit::Error(unit_items::Error {
                     name,
                     imported_from: None,
                     ..
-                }
-                | FrozenUnit::TypeAlias { name, .. } => name,
+                })
+                | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => name,
                 _ => continue,
             };
             model.index.insert(name.clone(), model.decls.len());
@@ -325,13 +326,13 @@ impl Model {
 
         for unit in units {
             match unit {
-                FrozenUnit::Struct {
+                FrozenUnit::Struct(unit_items::Struct {
                     name,
                     fields,
                     parameters,
                     span,
                     ..
-                } => {
+                }) => {
                     let decl = model.index[name];
                     let label = format!("struct `{name}`");
                     let mark = model.mark(parameters, Scope::Type, DeclPath::Struct, name.clone(), &label, Some(*span));
@@ -357,14 +358,14 @@ impl Model {
                         model.owner.insert(id, decl);
                     }
                 }
-                FrozenUnit::Error {
+                FrozenUnit::Error(unit_items::Error {
                     name,
                     fields,
                     parameters,
                     span,
                     imported_from: None,
                     ..
-                } => {
+                }) => {
                     let decl = model.index[name];
                     let label = format!("error `{name}`");
                     let mark = model.mark(parameters, Scope::Type, DeclPath::Error, name.clone(), &label, *span);
@@ -372,13 +373,13 @@ impl Model {
                     model.decls[decl].slot = model.slot(Scope::Type, &label, mark);
                     model.fields(&is_foreign, decl, "error", name, fields);
                 }
-                FrozenUnit::TypeAlias {
+                FrozenUnit::TypeAlias(unit_items::TypeAlias {
                     name,
                     target,
                     parameters,
                     span,
                     ..
-                } => {
+                }) => {
                     let decl = model.index[name];
                     let label = format!("type `{name}`");
                     let mark = model.mark(parameters, Scope::Type, DeclPath::Struct, name.clone(), &label, Some(*span));
@@ -397,13 +398,13 @@ impl Model {
                     model.decls[decl].elems.push(id);
                     model.owner.insert(id, decl);
                 }
-                FrozenUnit::Protocol {
+                FrozenUnit::Protocol(unit_items::Protocol {
                     name,
                     functions,
                     parameters,
                     span: protocol_span,
                     ..
-                } => {
+                }) => {
                     let label = format!("protocol `{name}`");
                     let mark = model.mark(parameters, Scope::Protocol, DeclPath::Protocol, name.clone(), &label, Some(*protocol_span));
                     let slot = model.slot(Scope::Protocol, &label, mark);
@@ -418,7 +419,7 @@ impl Model {
                         functions: vec![],
                     };
                     for function in functions {
-                        let FrozenUnit::Function {
+                        let FrozenUnit::Function(unit_items::Function {
                             name: f,
                             parameters,
                             arguments,
@@ -426,7 +427,7 @@ impl Model {
                             throws,
                             span,
                             ..
-                        } = function
+                        }) = function
                         else {
                             continue;
                         };
@@ -516,13 +517,13 @@ impl Model {
         fields: &[FrozenUnit],
     ) {
         for field in fields {
-            let FrozenUnit::Field {
+            let FrozenUnit::Field(unit_items::Field {
                 name: f,
                 ty,
                 parameters,
                 span,
                 ..
-            } = field
+            }) = field
             else {
                 continue;
             };

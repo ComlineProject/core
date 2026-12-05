@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use crate::package::config::ir::frozen::{self as config, FrozenUnit as ConfigUnit};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::annotations::{package_default_handshake, IMPLICIT_FRAMING, IMPLICIT_HANDSHAKE};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
@@ -103,7 +104,7 @@ impl PackageWire {
 pub fn apply_package_wire(schemas: &mut [&mut [FrozenUnit]], config: &[ConfigUnit]) {
     let wire = {
         let protocols = schemas.iter().flat_map(|units| units.iter()).filter_map(|u| match u {
-            FrozenUnit::Protocol { parameters, .. } => Some(parameters.as_slice()),
+            FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(parameters.as_slice()),
             _ => None,
         });
         PackageWire::of(config, protocols)
@@ -115,7 +116,7 @@ pub fn apply_package_wire(schemas: &mut [&mut [FrozenUnit]], config: &[ConfigUni
 
 fn freeze_property(units: &mut [FrozenUnit], key: &str, value: &ConfigValue) {
     for unit in units {
-        let FrozenUnit::Protocol { parameters, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = unit else {
             continue;
         };
         let declared = parameters

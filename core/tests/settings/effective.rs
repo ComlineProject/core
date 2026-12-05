@@ -5,6 +5,7 @@
 
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::FrozenUnit as SchemaFrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::settings::effective::{effective_settings, package_settings};
 use comline_core::settings::value::SettingsValue;
 
@@ -90,7 +91,7 @@ struct Message { body: char[max 256] }
     let message_parameters = schema_units
         .iter()
         .find_map(|u| match u {
-            SchemaFrozenUnit::Struct { name, parameters, .. } if name == "Message" => {
+            SchemaFrozenUnit::Struct(unit_items::Struct { name, parameters, .. }) if name == "Message" => {
                 Some(parameters.clone())
             }
             _ => None,

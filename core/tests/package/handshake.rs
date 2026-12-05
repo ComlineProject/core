@@ -5,6 +5,7 @@
 
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use comline_core::schema::ir::frozen::unit_items;
 
 const SCHEMA: &str = "@unverified = \"talks to a legacy peer\"\nprotocol Plain {\n    function f();\n}\n\n\
                       @handshake = \"comline@1\"\nprotocol Own {\n    function g();\n}\n\n\
@@ -29,7 +30,7 @@ fn compile(handshake: Option<&str>, schema: &str) -> eyre::Result<Vec<FrozenUnit
 /// A protocol's `@handshake`, as frozen.
 fn handshake_of(units: &[FrozenUnit], protocol: &str) -> Option<String> {
     units.iter().find_map(|u| match u {
-        FrozenUnit::Protocol { name, parameters, .. } if name == protocol => {
+        FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == protocol => {
             Some(parameters.iter().find_map(|p| match p {
                 FrozenUnit::Property { name, value: ConfigValue::Str(v) } if name == "handshake" => {
                     Some(v.clone())
@@ -48,8 +49,8 @@ fn the_package_default_is_frozen_into_protocols_without_their_own() {
     // A protocol's own annotation wins.
     assert_eq!(handshake_of(&units, "Own").as_deref(), Some("comline@1"));
     // A struct takes nothing.
-    let s = units.iter().find(|u| matches!(u, FrozenUnit::Struct { name, .. } if name == "S"));
-    assert!(matches!(s, Some(FrozenUnit::Struct { parameters, .. }) if parameters.is_empty()));
+    let s = units.iter().find(|u| matches!(u, FrozenUnit::Struct(unit_items::Struct { name, .. }) if name == "S"));
+    assert!(matches!(s, Some(FrozenUnit::Struct(unit_items::Struct { parameters, .. })) if parameters.is_empty()));
 }
 
 #[test]
@@ -87,7 +88,7 @@ fn an_unknown_handshake_annotation_is_refused() {
 /// A protocol's `@handshake`, as frozen, in either form.
 fn value_of(units: &[FrozenUnit], protocol: &str) -> Option<ConfigValue> {
     units.iter().find_map(|u| match u {
-        FrozenUnit::Protocol { name, parameters, .. } if name == protocol => parameters.iter().find_map(|p| match p {
+        FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == protocol => parameters.iter().find_map(|p| match p {
             FrozenUnit::Property { name, value } if name == "handshake" => Some(value.clone()),
             _ => None,
         }),

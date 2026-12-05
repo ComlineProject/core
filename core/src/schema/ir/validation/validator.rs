@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use super::symbols::{SymbolTable, SymbolType};
 use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, DeprecatedValue, FrozenUnit};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::compiler::interpreter::incremental::{NOT_AN_ERROR_PREFIX, UNRESOLVED_PREFIX};
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
 use crate::schema::ir::resolve::Import;
@@ -224,7 +225,7 @@ pub fn validate_with(
         // resolves), and the bare name a `use` brought into scope goes in a
         // separate set (so it never conflicts and a local declaration shadows
         // it). Redundant identical `use`s are fine, hence `let _`.
-        if let FrozenUnit::Import(path, _, span) = unit {
+        if let FrozenUnit::Import(unit_items::Import { path, span, .. }) = unit {
             let _ = symbols.insert(path.as_str(), SymbolType::Import, Some(*span));
             if let Some(import) = Import::of(unit) {
                 symbols.add_import(import);
@@ -233,14 +234,14 @@ pub fn validate_with(
         }
 
         let (name, kind, span) = match unit {
-            FrozenUnit::Struct { name, span, .. } => (name.as_str(), SymbolType::Struct, Some(*span)),
-            FrozenUnit::Enum { name, span, .. } => (name.as_str(), SymbolType::Enum, Some(*span)),
-            FrozenUnit::Protocol { name, span, .. } => (name.as_str(), SymbolType::Protocol, Some(*span)),
-            FrozenUnit::Constant { name, span, .. } => (name.as_str(), SymbolType::Constant, Some(*span)),
-            FrozenUnit::Validator { name, span, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, span, .. }) => (name.as_str(), SymbolType::Struct, Some(*span)),
+            FrozenUnit::Enum(unit_items::Enum { name, span, .. }) => (name.as_str(), SymbolType::Enum, Some(*span)),
+            FrozenUnit::Protocol(unit_items::Protocol { name, span, .. }) => (name.as_str(), SymbolType::Protocol, Some(*span)),
+            FrozenUnit::Constant(unit_items::Constant { name, span, .. }) => (name.as_str(), SymbolType::Constant, Some(*span)),
+            FrozenUnit::Validator(unit_items::Validator { name, span, .. }) => {
                 (name.as_str(), SymbolType::Validator, Some(*span))
             }
-            FrozenUnit::TypeAlias { name, span, .. } => (name.as_str(), SymbolType::TypeAlias, Some(*span)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, span, .. }) => (name.as_str(), SymbolType::TypeAlias, Some(*span)),
             // An error shares this one namespace with every other
             // declaration, because it generates a type named after itself -
             // `export interface Rejected` in TypeScript, `pub struct
@@ -254,7 +255,7 @@ pub fn validate_with(
             // than written here - so it must not collide with a local
             // declaration of that name. Its `span` is `None` for the same
             // reason: it was written in another file.
-            FrozenUnit::Error { name, imported_from: None, span, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, imported_from: None, span, .. }) => {
                 (name.as_str(), SymbolType::Error, *span)
             }
             // TODO: Function handling if they become top-level
@@ -294,7 +295,7 @@ pub fn validate_with(
         // `validate` runs (`interpreter::incremental` resolves it), so
         // `@deprecated` on an error, a protocol, a field, or a function
         // parses fine and has nothing for this check to flag.
-        if let FrozenUnit::Struct { parameters, .. } | FrozenUnit::TypeAlias { parameters, .. } =
+        if let FrozenUnit::Struct(unit_items::Struct { parameters, .. }) | FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. }) =
             unit
         {
             match deprecation_of(parameters, span) {
@@ -337,7 +338,7 @@ pub fn validate_with(
     let local_aliases: HashMap<&str, &TypeRef> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::TypeAlias { name, target, .. } => Some((name.as_str(), target)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
             _ => None,
         })
         .collect();
@@ -360,10 +361,10 @@ pub fn validate_with(
     // Pass 2: Type Resolution & Usage
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, fields, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 for field in fields {
                     match field {
-                        FrozenUnit::Field { name: field_name, ty, default, span, .. } => {
+                        FrozenUnit::Field(unit_items::Field { name: field_name, ty, default, span, .. }) => {
                             let context = format!("Struct '{}', field '{}'", name, field_name);
                             validate_type(ty, &symbols, &deprecated, &mut errors, &mut warnings, &context, *span);
                             if let Some(default) = default {
@@ -376,26 +377,26 @@ pub fn validate_with(
             }
             // An error's fields and a validator's properties take defaults
             // the same way a struct's fields do.
-            FrozenUnit::Error { name, fields, imported_from: None, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, fields, imported_from: None, .. }) => {
                 for field in fields {
-                    if let FrozenUnit::Field { name: field_name, ty, default: Some(default), span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: field_name, ty, default: Some(default), span, .. }) = field {
                         let context = format!("Error '{name}', field '{field_name}'");
                         check_default(ty, default, &context, *span, &mut errors);
                     }
                 }
             }
-            FrozenUnit::Validator { name, properties, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { name, properties, .. }) => {
                 for property in properties {
-                    if let FrozenUnit::Field { name: property_name, ty, default: Some(default), span, .. } = property {
+                    if let FrozenUnit::Field(unit_items::Field { name: property_name, ty, default: Some(default), span, .. }) = property {
                         let context = format!("Validator '{name}', property '{property_name}'");
                         check_default(ty, default, &context, *span, &mut errors);
                     }
                 }
             }
-            FrozenUnit::Protocol { name, functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) => {
                 for func in functions {
                     match func {
-                        FrozenUnit::Function { name: func_name, arguments, _return, span, .. } => {
+                        FrozenUnit::Function(unit_items::Function { name: func_name, arguments, _return, span, .. }) => {
                             for arg in arguments {
                                 validate_type(&arg.ty, &symbols, &deprecated, &mut errors, &mut warnings, &format!("Protocol '{}', function '{}', arg '{}'", name, func_name, arg.name), arg.span);
                             }
@@ -407,7 +408,7 @@ pub fn validate_with(
                     }
                 }
             }
-            FrozenUnit::Constant { name, ty, value, span, .. } => {
+            FrozenUnit::Constant(unit_items::Constant { name, ty, value, span, .. }) => {
                 let context = format!("Constant '{name}'");
                 match (ty.as_primitive(), value) {
                     // A constant is a primitive with a value: a literal, or
@@ -440,7 +441,7 @@ pub fn validate_with(
                     }),
                 }
             }
-            FrozenUnit::TypeAlias { name, target, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, span, .. }) => {
                 // Catches an unresolvable target even on a path that skips
                 // `alias_resolution::check_aliases`'s own pre-freeze check
                 // (e.g. `Compile::from_source`/`from_declarations`, used
@@ -462,7 +463,7 @@ pub fn validate_with(
     let validator_fields: HashMap<&str, &[FrozenUnit]> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Validator { name, properties, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { name, properties, .. }) => {
                 Some((name.as_str(), properties.as_slice()))
             }
             _ => None,
@@ -476,7 +477,7 @@ pub fn validate_with(
     // Pass 2.6: a `validate {}` block references only `value.*` and this
     // validator's own `params.*`.
     for unit in units {
-        let FrozenUnit::Validator { name: vname, expression_block, span: vspan, .. } = unit else {
+        let FrozenUnit::Validator(unit_items::Validator { name: vname, expression_block, span: vspan, .. }) = unit else {
             continue;
         };
         let props = validator_props
@@ -488,7 +489,7 @@ pub fn validate_with(
         };
         let vctx = format!("Validator '{}'", vname);
         for a in asserts {
-            let FrozenUnit::Assert { references, .. } = a else {
+            let FrozenUnit::Assert(unit_items::Assert { references, .. }) = a else {
                 continue;
             };
             for path in references {
@@ -533,9 +534,9 @@ pub fn validate_with(
     // reads. Both build, so both warn: the first passes every value, the
     // second can be set in a call and has no effect.
     for unit in units {
-        let FrozenUnit::Validator {
+        let FrozenUnit::Validator(unit_items::Validator {
             name, properties, targets, expression_block, span, validate_span, ..
-        } = unit
+        }) = unit
         else {
             continue;
         };
@@ -578,7 +579,7 @@ pub fn validate_with(
         let used: HashSet<&str> = asserts
             .iter()
             .flat_map(|a| match a {
-                FrozenUnit::Assert { references, message, .. } => references
+                FrozenUnit::Assert(unit_items::Assert { references, message, .. }) => references
                     .iter()
                     .map(String::as_str)
                     .chain(message_placeholders(message))
@@ -589,7 +590,7 @@ pub fn validate_with(
             .map(|rest| rest.split('.').next().unwrap_or(rest))
             .collect();
         for property in properties {
-            let FrozenUnit::Field { name: prop, span: prop_span, .. } = property else {
+            let FrozenUnit::Field(unit_items::Field { name: prop, span: prop_span, .. }) = property else {
                 continue;
             };
             if !used.contains(prop.as_str()) {
@@ -611,7 +612,7 @@ pub fn validate_with(
     for site in validated_sites(units) {
         let span = &site.span;
         for param in site.parameters {
-            let FrozenUnit::ValidatorRef { name: vname, args, span: call_span, arg_spans } = param else {
+            let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name: vname, args, span: call_span, arg_spans }) = param else {
                 continue;
             };
             // The call's own name, when the lowering recorded it.
@@ -723,29 +724,29 @@ fn check_duplicate_members(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
         members
             .iter()
             .filter_map(|m| match m {
-                FrozenUnit::Field { name, span, .. } => Some((name.as_str(), *span)),
+                FrozenUnit::Field(unit_items::Field { name, span, .. }) => Some((name.as_str(), *span)),
                 _ => None,
             })
             .collect()
     }
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, fields: members, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields: members, .. }) => {
                 for (field, first, again) in repeats(fields(members)) {
                     report(DUPLICATE_FIELD, "field", format!("struct '{name}'"), field, first, again);
                 }
             }
-            FrozenUnit::Error { name, fields: members, imported_from: None, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, fields: members, imported_from: None, .. }) => {
                 for (field, first, again) in repeats(fields(members)) {
                     report(DUPLICATE_FIELD, "field", format!("error '{name}'"), field, first, again);
                 }
             }
-            FrozenUnit::Validator { name, properties, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { name, properties, .. }) => {
                 for (param, first, again) in repeats(fields(properties)) {
                     report(DUPLICATE_PARAMETER, "parameter", format!("validator '{name}'"), param, first, again);
                 }
             }
-            FrozenUnit::Enum { name, variants, .. } => {
+            FrozenUnit::Enum(unit_items::Enum { name, variants, .. }) => {
                 let named = variants.iter().filter_map(|v| match v {
                     FrozenUnit::EnumVariant(variant, span) => Some((variant.as_str(), *span)),
                     _ => None,
@@ -754,16 +755,16 @@ fn check_duplicate_members(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
                     report(DUPLICATE_VARIANT, "variant", format!("enum '{name}'"), variant, first, again);
                 }
             }
-            FrozenUnit::Protocol { name, functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) => {
                 let named = functions.iter().filter_map(|f| match f {
-                    FrozenUnit::Function { name, span, .. } => Some((name.as_str(), *span)),
+                    FrozenUnit::Function(unit_items::Function { name, span, .. }) => Some((name.as_str(), *span)),
                     _ => None,
                 });
                 for (function, first, again) in repeats(named) {
                     report(DUPLICATE_FUNCTION, "function", format!("protocol '{name}'"), function, first, again);
                 }
                 for function in functions {
-                    let FrozenUnit::Function { name: function, arguments, .. } = function else {
+                    let FrozenUnit::Function(unit_items::Function { name: function, arguments, .. }) = function else {
                         continue;
                     };
                     let named = arguments.iter().map(|a| (a.name.as_str(), a.span));
@@ -826,13 +827,13 @@ fn check_uninterpolated_messages(units: &[FrozenUnit], warnings: &mut Vec<Diagno
     };
     for unit in units {
         match unit {
-            FrozenUnit::Error { name, uninterpolated, message_span, .. } if !uninterpolated.is_empty() => {
+            FrozenUnit::Error(unit_items::Error { name, uninterpolated, message_span, .. }) if !uninterpolated.is_empty() => {
                 warnings.push(warn(uninterpolated, *message_span, format!("Error '{name}'")));
             }
-            FrozenUnit::Validator { name, expression_block, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { name, expression_block, .. }) => {
                 let FrozenUnit::ExpressionBlock { asserts } = &**expression_block else { continue };
                 for assert in asserts {
-                    if let FrozenUnit::Assert { uninterpolated, message_span, .. } = assert {
+                    if let FrozenUnit::Assert(unit_items::Assert { uninterpolated, message_span, .. }) = assert {
                         if !uninterpolated.is_empty() {
                             warnings.push(warn(uninterpolated, *message_span, format!("Validator '{name}'")));
                         }
@@ -853,7 +854,7 @@ fn check_validator_targets(
     let local_aliases: HashMap<&str, &TypeRef> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::TypeAlias { name, target, .. } => Some((name.as_str(), target)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
             _ => None,
         })
         .collect();
@@ -863,7 +864,7 @@ fn check_validator_targets(
     // any.
     let mut local_targets: HashMap<&str, Vec<(TypeRef, TypeRef)>> = HashMap::new();
     for unit in units {
-        let FrozenUnit::Validator { name, targets, expression_block, span, .. } = unit else {
+        let FrozenUnit::Validator(unit_items::Validator { name, targets, expression_block, span, .. }) = unit else {
             continue;
         };
         if targets.is_empty() {
@@ -899,7 +900,7 @@ fn check_validator_targets(
         if let FrozenUnit::ExpressionBlock { asserts } = &**expression_block {
             let mut reported = HashSet::new();
             let references = asserts.iter().flat_map(|a| match a {
-                FrozenUnit::Assert { references, .. } => references.as_slice(),
+                FrozenUnit::Assert(unit_items::Assert { references, .. }) => references.as_slice(),
                 _ => &[],
             });
             for path in references {
@@ -957,7 +958,7 @@ fn check_validator_targets(
         }
 
         for param in site.parameters {
-            let FrozenUnit::ValidatorRef { name: vname, span: call_span, .. } = param else {
+            let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name: vname, span: call_span, .. }) = param else {
                 continue;
             };
             let span = &known_or(*call_span, *span);
@@ -1014,10 +1015,10 @@ fn validated_sites(units: &[FrozenUnit]) -> Vec<ValidatedSite<'_>> {
     let mut sites = Vec::new();
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, fields, .. } | FrozenUnit::Error { name, fields, .. } => {
-                let kind = if matches!(unit, FrozenUnit::Struct { .. }) { "Struct" } else { "Error" };
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) | FrozenUnit::Error(unit_items::Error { name, fields, .. }) => {
+                let kind = if matches!(unit, FrozenUnit::Struct(_)) { "Struct" } else { "Error" };
                 for field in fields {
-                    if let FrozenUnit::Field { name: field_name, parameters, ty, span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: field_name, parameters, ty, span, .. }) = field {
                         sites.push(ValidatedSite {
                             context: format!("{kind} '{name}', field '{field_name}'"),
                             parameters,
@@ -1027,7 +1028,7 @@ fn validated_sites(units: &[FrozenUnit]) -> Vec<ValidatedSite<'_>> {
                     }
                 }
             }
-            FrozenUnit::TypeAlias { name, parameters, target, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, target, span, .. }) => {
                 sites.push(ValidatedSite {
                     context: format!("Type alias '{name}'"),
                     parameters,
@@ -1063,21 +1064,21 @@ fn check_misplaced_validators(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>
             ),
         );
     };
-    let has_refs = |ps: &[FrozenUnit]| ps.iter().any(|p| matches!(p, FrozenUnit::ValidatorRef { .. }));
+    let has_refs = |ps: &[FrozenUnit]| ps.iter().any(|p| matches!(p, FrozenUnit::ValidatorRef(_)));
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, parameters, span, .. } if has_refs(parameters) => {
+            FrozenUnit::Struct(unit_items::Struct { name, parameters, span, .. }) if has_refs(parameters) => {
                 report(format!("Struct '{name}'"), Some(*span))
             }
-            FrozenUnit::Error { name, parameters, span, .. } if has_refs(parameters) => {
+            FrozenUnit::Error(unit_items::Error { name, parameters, span, .. }) if has_refs(parameters) => {
                 report(format!("Error '{name}'"), *span)
             }
-            FrozenUnit::Protocol { name, parameters, functions, span, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, functions, span, .. }) => {
                 if has_refs(parameters) {
                     report(format!("Protocol '{name}'"), Some(*span));
                 }
                 for function in functions {
-                    if let FrozenUnit::Function { name: f, parameters, span, .. } = function {
+                    if let FrozenUnit::Function(unit_items::Function { name: f, parameters, span, .. }) = function {
                         if has_refs(parameters) {
                             report(format!("Protocol '{name}', function '{f}'"), Some(*span));
                         }
@@ -1205,12 +1206,12 @@ fn check_validator_sizes(
     let local_aliases: HashMap<&str, &TypeRef> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::TypeAlias { name, target, .. } => Some((name.as_str(), target)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
             _ => None,
         })
         .collect();
     let declared_here = |name: &str| {
-        units.iter().any(|u| matches!(u, FrozenUnit::Validator { name: n, .. } if n == name))
+        units.iter().any(|u| matches!(u, FrozenUnit::Validator(unit_items::Validator { name: n, .. }) if n == name))
     };
     for site in validated_sites(units) {
         let resolved = resolve_type(site.ty, &local_aliases, symbols, imports);
@@ -1222,7 +1223,7 @@ fn check_validator_sizes(
         };
         let Some(size) = size else { continue };
         for param in site.parameters {
-            let FrozenUnit::ValidatorRef { name, args, span, .. } = param else { continue };
+            let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, span, .. }) = param else { continue };
             let bare = name.rsplit("::").next().unwrap_or(name);
             if declared_here(bare) || !std_validator(symbols, name) {
                 continue;
@@ -1314,18 +1315,18 @@ fn has_length(resolved: &TypeRef) -> bool {
 fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, parameters, fields, span, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, parameters, fields, span, .. }) => {
                 check_params(parameters, &format!("struct '{name}'"), Some(*span), imports, errors);
                 check_field_params(fields, imports, errors);
             }
-            FrozenUnit::Error { name, parameters, fields, span, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, parameters, fields, span, .. }) => {
                 check_params(parameters, &format!("error '{name}'"), *span, imports, errors);
                 check_field_params(fields, imports, errors);
             }
-            FrozenUnit::Protocol { name, parameters, functions, span, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, functions, span, .. }) => {
                 check_params(parameters, &format!("protocol '{name}'"), Some(*span), imports, errors);
                 for function in functions {
-                    if let FrozenUnit::Function { name: fname, parameters, arguments, span, .. } = function {
+                    if let FrozenUnit::Function(unit_items::Function { name: fname, parameters, arguments, span, .. }) = function {
                         check_params(
                             parameters,
                             &format!("protocol '{name}', function '{fname}'"),
@@ -1345,7 +1346,7 @@ fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, err
                     }
                 }
             }
-            FrozenUnit::TypeAlias { name, parameters, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, span, .. }) => {
                 check_params(parameters, &format!("type alias '{name}'"), Some(*span), imports, errors);
             }
             _ => {}
@@ -1369,7 +1370,7 @@ fn check_unverified(
 
     check_inner_markers(units, errors);
     for unit in units {
-        let FrozenUnit::Protocol { name, parameters, span, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
         // The chains behind what it gives up, where the build computed them.
@@ -1552,28 +1553,28 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     };
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, parameters, fields, span, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, parameters, fields, span, .. }) => {
                 at(parameters, Scope::Type, format!("struct `{name}`"), Some(*span));
                 for field in fields {
-                    if let FrozenUnit::Field { name: f, parameters, span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: f, parameters, span, .. }) = field {
                         at(parameters, Scope::Field, format!("field `{f}` of `{name}`"), Some(*span));
                     }
                 }
             }
-            FrozenUnit::Error { name, parameters, fields, span, imported_from: None, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, parameters, fields, span, imported_from: None, .. }) => {
                 at(parameters, Scope::Type, format!("error `{name}`"), *span);
                 for field in fields {
-                    if let FrozenUnit::Field { name: f, parameters, span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: f, parameters, span, .. }) = field {
                         at(parameters, Scope::Field, format!("field `{f}` of `{name}`"), Some(*span));
                     }
                 }
             }
-            FrozenUnit::TypeAlias { name, parameters, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, span, .. }) => {
                 at(parameters, Scope::Type, format!("type `{name}`"), Some(*span));
             }
-            FrozenUnit::Protocol { name, functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) => {
                 for function in functions {
-                    let FrozenUnit::Function { name: f, parameters, arguments, span, .. } = function else { continue };
+                    let FrozenUnit::Function(unit_items::Function { name: f, parameters, arguments, span, .. }) = function else { continue };
                     at(parameters, Scope::Function, format!("function `{name}.{f}`"), Some(*span));
                     for argument in arguments {
                         at(
@@ -1822,7 +1823,7 @@ pub fn check_package_unverified_used(
 /// reply.
 fn check_provider(units: &[FrozenUnit], encodings: &crate::schema::ir::unverified::Encodings, errors: &mut Vec<Diagnostic>) {
     for unit in units {
-        let FrozenUnit::Protocol { name, parameters, span, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
         let side = |key: &str| {
@@ -1889,7 +1890,7 @@ fn check_provider(units: &[FrozenUnit], encodings: &crate::schema::ir::unverifie
 /// ([`unverified::misfit`]): caught here, as no runtime checks it on the wire.
 fn check_format_fits_framing(units: &[FrozenUnit], encodings: &crate::schema::ir::unverified::Encodings, errors: &mut Vec<Diagnostic>) {
     for unit in units {
-        let FrozenUnit::Protocol { name, parameters, span, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
         if let Some((framing, grammar, format)) = crate::schema::ir::unverified::misfit(parameters, encodings) {
@@ -1913,7 +1914,7 @@ fn check_format_fits_framing(units: &[FrozenUnit], encodings: &crate::schema::ir
 
 fn check_field_params(fields: &[FrozenUnit], imports: &dyn ImportLookup, errors: &mut Vec<Diagnostic>) {
     for field in fields {
-        if let FrozenUnit::Field { name, parameters, span, .. } = field {
+        if let FrozenUnit::Field(unit_items::Field { name, parameters, span, .. }) = field {
             check_params(parameters, &format!("field '{name}'"), Some(*span), imports, errors);
         }
     }
@@ -2128,14 +2129,14 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     let structs: Vec<(&str, &[FrozenUnit], (usize, usize))> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Struct { name, fields, span, .. } => Some((name.as_str(), fields.as_slice(), *span)),
+            FrozenUnit::Struct(unit_items::Struct { name, fields, span, .. }) => Some((name.as_str(), fields.as_slice(), *span)),
             _ => None,
         })
         .collect();
     let aliases: HashMap<&str, &TypeRef> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::TypeAlias { name, target, .. } => Some((name.as_str(), target)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
             _ => None,
         })
         .collect();
@@ -2173,7 +2174,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
         }
     }
     let field_ends = |field: &FrozenUnit, finite: &HashSet<&str>| match field {
-        FrozenUnit::Field { optional, ty, .. } => {
+        FrozenUnit::Field(unit_items::Field { optional, ty, .. }) => {
             (*optional && OPTIONAL_ENDS_A_CYCLE) || ends(ty, finite, &is_struct, &aliases, &mut vec![])
         }
         _ => true,
@@ -2213,7 +2214,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
         .map(|(name, fields, _)| {
             let mut out = vec![];
             for field in fields.iter().filter(|f| !field_ends(f, &finite)) {
-                if let FrozenUnit::Field { ty, .. } = field {
+                if let FrozenUnit::Field(unit_items::Field { ty, .. }) = field {
                     named_in(ty, &aliases, &mut out, 0);
                 }
             }
@@ -2434,7 +2435,7 @@ fn validate_throws(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     let mut slots: HashMap<u16, (&str, Option<&str>)> = HashMap::new();
     let mut real_errors: Vec<&str> = vec![];
     for unit in units {
-        if let FrozenUnit::Error { ordinal, name, imported_from, .. } = unit {
+        if let FrozenUnit::Error(unit_items::Error { ordinal, name, imported_from, .. }) = unit {
             let marker = imported_from.as_deref().filter(|from| {
                 from.starts_with(UNRESOLVED_PREFIX) || from.starts_with(NOT_AN_ERROR_PREFIX)
             });
@@ -2446,11 +2447,11 @@ fn validate_throws(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 
     for unit in units {
-        let FrozenUnit::Protocol { name: proto, functions, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name: proto, functions, .. }) = unit else {
             continue;
         };
         for function in functions {
-            let FrozenUnit::Function { name: func, throws, span, .. } = function else {
+            let FrozenUnit::Function(unit_items::Function { name: func, throws, span, .. }) = function else {
                 continue;
             };
             let context = format!("Protocol '{proto}', function '{func}'");
@@ -2668,7 +2669,7 @@ fn check_validator_arguments(
         // and the declared type maps onto the same vocabulary - so this no
         // longer re-parses rendered text to guess a category.
         let want = prop_field(fields, kw).and_then(|f| match f {
-            FrozenUnit::Field { ty, .. } => expected_value_type(ty),
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => expected_value_type(ty),
             _ => None,
         });
         if let Some(mismatch) = want.and_then(|want| argument_mismatch(&want, val)) {
@@ -2685,7 +2686,7 @@ fn check_validator_arguments(
         // A constant's name is read for its value, and an integer has to fit
         // the property's width, as a default does.
         let primitive = prop_field(fields, kw).and_then(|f| match f {
-            FrozenUnit::Field { ty, .. } => ty.as_primitive(),
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => ty.as_primitive(),
             _ => None,
         });
         let value = match val {
@@ -2702,7 +2703,7 @@ fn check_validator_arguments(
     // Every property without a default has to be given - a bare `Name` gives
     // none.
     for field in fields {
-        if let FrozenUnit::Field { name: prop, default: None, .. } = field {
+        if let FrozenUnit::Field(unit_items::Field { name: prop, default: None, .. }) = field {
             if !seen.contains(&prop.as_str()) && !suggested.contains(prop) {
                 error(MISSING_VALIDATOR_ARGUMENT, format!("validator '{}' is missing argument '{}'", vname, prop), span);
             }
@@ -2720,7 +2721,7 @@ fn prop_names(props: &[FrozenUnit]) -> Vec<&str> {
     props
         .iter()
         .filter_map(|p| match p {
-            FrozenUnit::Field { name, .. } => Some(name.as_str()),
+            FrozenUnit::Field(unit_items::Field { name, .. }) => Some(name.as_str()),
             _ => None,
         })
         .collect()
@@ -2730,7 +2731,7 @@ fn prop_names(props: &[FrozenUnit]) -> Vec<&str> {
 fn prop_field<'a>(props: &'a [FrozenUnit], name: &str) -> Option<&'a FrozenUnit> {
     props
         .iter()
-        .find(|p| matches!(p, FrozenUnit::Field { name: n, .. } if n == name))
+        .find(|p| matches!(p, FrozenUnit::Field(unit_items::Field { name: n, .. }) if n == name))
 }
 
 /// Whether a validator-call argument's value conflicts with the property's

@@ -8,6 +8,7 @@ use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 
 use std::path::PathBuf;
 
@@ -65,7 +66,7 @@ fn test_imports_package_compiles_with_resolved_cross_file_use() {
     let import_paths: Vec<&str> = frozen
         .iter()
         .filter_map(|unit| match unit {
-            FrozenUnit::Import(path, _, _) => Some(path.as_str()),
+            FrozenUnit::Import(unit_items::Import { path, .. }) => Some(path.as_str()),
             _ => None,
         })
         .collect();

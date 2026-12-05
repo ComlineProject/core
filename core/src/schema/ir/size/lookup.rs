@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 use crate::schema::ir::frozen::types::TypeRef;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 use crate::schema::ir::resolve::Resolver;
 
@@ -102,12 +103,12 @@ impl Lookup for FrozenLookup<'_> {
 /// A frozen declaration's size-relevant parts.
 fn decl(unit: &FrozenUnit) -> Decl<'_> {
     match unit {
-        FrozenUnit::Struct { name, fields, parameters, .. } => Decl::Struct {
+        FrozenUnit::Struct(unit_items::Struct { name, fields, parameters, .. }) => Decl::Struct {
             name: Cow::Borrowed(name),
             fields: fields
                 .iter()
                 .filter_map(|f| match f {
-                    FrozenUnit::Field { name, ty, optional, .. } => {
+                    FrozenUnit::Field(unit_items::Field { name, ty, optional, .. }) => {
                         Some(Member { name: Cow::Borrowed(name), ty: Cow::Borrowed(ty), optional: *optional })
                     }
                     _ => None,
@@ -115,7 +116,7 @@ fn decl(unit: &FrozenUnit) -> Decl<'_> {
                 .collect(),
             max_depth: max_depth(parameters),
         },
-        FrozenUnit::Enum { name, variants, .. } => {
+        FrozenUnit::Enum(unit_items::Enum { name, variants, .. }) => {
             let names: Vec<Cow<str>> = variants
                 .iter()
                 .filter_map(|v| match v {
@@ -130,7 +131,7 @@ fn decl(unit: &FrozenUnit) -> Decl<'_> {
                 Decl::Opaque
             }
         }
-        FrozenUnit::TypeAlias { target, parameters, .. } => {
+        FrozenUnit::TypeAlias(unit_items::TypeAlias { target, parameters, .. }) => {
             Decl::Alias { target: Cow::Borrowed(target), max_depth: max_depth(parameters) }
         }
         _ => Decl::Opaque,

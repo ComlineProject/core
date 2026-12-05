@@ -24,6 +24,7 @@ use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::{Declaration, SizeValue, Type};
 use crate::schema::ir::compiler::import_resolver::size_constant;
 use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 pub use crate::schema::ir::unverified::chain::Tails;
 use crate::settings::effective::{
@@ -276,7 +277,7 @@ pub fn apply_default_bounds(units: &mut [FrozenUnit], package_settings: &Setting
 
     for unit in units.iter_mut() {
         match unit {
-            FrozenUnit::Struct { name, parameters, fields, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, parameters, fields, .. }) => {
                 let decl = effective(parameters);
                 if recursive.contains(name.as_str()) && !has_max_depth(parameters) {
                     if let Some(depth) = default_for(&decl, DeclPath::Struct, keys::BOUND_DEPTH) {
@@ -288,12 +289,12 @@ pub fn apply_default_bounds(units: &mut [FrozenUnit], package_settings: &Setting
                 }
                 fill_fields(fields, DeclPath::StructField, &effective);
             }
-            FrozenUnit::Error { fields, imported_from: None, .. } => {
+            FrozenUnit::Error(unit_items::Error { fields, imported_from: None, .. }) => {
                 fill_fields(fields, DeclPath::ErrorField, &effective);
             }
-            FrozenUnit::Protocol { functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 for function in functions {
-                    if let FrozenUnit::Function { parameters, arguments, _return, .. } = function {
+                    if let FrozenUnit::Function(unit_items::Function { parameters, arguments, _return, .. }) = function {
                         let decl = effective(parameters);
                         let defaults = Defaults::of(&decl, DeclPath::ProtocolFunction);
                         for argument in arguments {
@@ -308,13 +309,13 @@ pub fn apply_default_bounds(units: &mut [FrozenUnit], package_settings: &Setting
             // An alias is filled where it's declared, so wherever it's used
             // holds the same type. A validator's properties are its call's
             // arguments, bounded like any other value.
-            FrozenUnit::TypeAlias { parameters, target, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, target, .. }) => {
                 Defaults::global(&effective(parameters)).fill(target);
             }
-            FrozenUnit::Validator { properties, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { properties, .. }) => {
                 let defaults = Defaults::global(&schema_effective);
                 for property in properties {
-                    if let FrozenUnit::Field { ty, .. } = property {
+                    if let FrozenUnit::Field(unit_items::Field { ty, .. }) = property {
                         defaults.fill(ty);
                     }
                 }
@@ -326,7 +327,7 @@ pub fn apply_default_bounds(units: &mut [FrozenUnit], package_settings: &Setting
 
 fn fill_fields(fields: &mut [FrozenUnit], decl: DeclPath, effective: &dyn Fn(&[FrozenUnit]) -> SettingsDict) {
     for field in fields {
-        if let FrozenUnit::Field { parameters, ty, .. } = field {
+        if let FrozenUnit::Field(unit_items::Field { parameters, ty, .. }) = field {
             Defaults::of(&effective(parameters), decl).fill(ty);
         }
     }
@@ -403,17 +404,17 @@ fn self_containing_structs(units: &[FrozenUnit]) -> HashSet<String> {
     let aliases: HashMap<&str, &TypeRef> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::TypeAlias { name, target, .. } => Some((name.as_str(), target)),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
             _ => None,
         })
         .collect();
     let edges: HashMap<&str, HashSet<&str>> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Struct { name, fields, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 let mut reached = HashSet::new();
                 for field in fields {
-                    if let FrozenUnit::Field { ty, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { ty, .. }) = field {
                         named(ty, &aliases, &mut reached, 0);
                     }
                 }
@@ -563,7 +564,7 @@ fn freeze_bounded(units: &mut [FrozenUnit], outcome: coverage::Outcome, chains: 
 
     // Each protocol giving up bounded size says so, beside the rest.
     for unit in units.iter_mut() {
-        let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
         let Some(given) = outcome.protocols.get(name.as_str()) else { continue };
         match parameters.iter_mut().find_map(|p| match p {
             FrozenUnit::Unverified(set) => Some(set),
@@ -598,12 +599,12 @@ fn local_names(units: &[FrozenUnit]) -> HashSet<&str> {
     units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Struct { name, .. }
-            | FrozenUnit::Enum { name, .. }
-            | FrozenUnit::Error { name, imported_from: None, .. }
-            | FrozenUnit::TypeAlias { name, .. }
-            | FrozenUnit::Protocol { name, .. }
-            | FrozenUnit::Constant { name, .. } => Some(name.as_str()),
+            FrozenUnit::Struct(unit_items::Struct { name, .. })
+            | FrozenUnit::Enum(unit_items::Enum { name, .. })
+            | FrozenUnit::Error(unit_items::Error { name, imported_from: None, .. })
+            | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. })
+            | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
+            | FrozenUnit::Constant(unit_items::Constant { name, .. }) => Some(name.as_str()),
             _ => None,
         })
         .collect()
@@ -614,7 +615,7 @@ fn imported_errors<'a>(units: &'a [FrozenUnit], throws: &[u16]) -> Vec<&'a str> 
     units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Error { name, ordinal, imported_from: Some(_), .. } if throws.contains(ordinal) => {
+            FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from: Some(_), .. }) if throws.contains(ordinal) => {
                 Some(name.as_str())
             }
             _ => None,
@@ -637,14 +638,14 @@ pub fn unbounded_declarations(units: &[FrozenUnit], imported: &dyn Fn(&str) -> b
     let mut types: HashMap<&str, Vec<&TypeRef>> = HashMap::new();
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, fields, .. } | FrozenUnit::Error { name, fields, imported_from: None, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) | FrozenUnit::Error(unit_items::Error { name, fields, imported_from: None, .. }) => {
                 let fields = fields.iter().filter_map(|f| match f {
-                    FrozenUnit::Field { ty, .. } => Some(ty),
+                    FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty),
                     _ => None,
                 });
                 types.insert(name.as_str(), fields.collect());
             }
-            FrozenUnit::TypeAlias { name, target, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => {
                 types.insert(name.as_str(), vec![target]);
             }
             _ => {}
@@ -655,7 +656,7 @@ pub fn unbounded_declarations(units: &[FrozenUnit], imported: &dyn Fn(&str) -> b
         .filter(|(name, tys)| {
             tys.iter().any(|ty| first_unbounded(ty, &foreign).is_some())
                 || recursive.contains(**name)
-                    && !units.iter().any(|u| matches!(u, FrozenUnit::Struct { name: n, parameters, .. } if n == *name && has_max_depth(parameters)))
+                    && !units.iter().any(|u| matches!(u, FrozenUnit::Struct(unit_items::Struct { name: n, parameters, .. }) if n == *name && has_max_depth(parameters)))
         })
         .map(|(name, _)| *name)
         .collect();

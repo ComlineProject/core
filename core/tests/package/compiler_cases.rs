@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified;
 use comline_core::schema::ir::unverified::chain::{Chain, ChainCause, Chains};
 use serde_json::Value;
@@ -187,7 +188,7 @@ fn build(case: &Value) -> Result<Outcome, String> {
             diagnostics.insert((warning.code.id.to_string(), severity(warning.effective_severity()).to_string()));
         }
         for unit in schema.frozen_schema.borrow().as_ref().unwrap() {
-            let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+            let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
             let given_up = unverified::frozen_set(parameters).to_vec();
             let acknowledged = given_up
                 .iter()

@@ -5,6 +5,7 @@
 
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 
 fn write(dir: &std::path::Path, config: &str, schema: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -37,7 +38,7 @@ fn connection_is_not_frozen_and_the_protocols_parameters_are_as_without_it() {
         let schema = schema.borrow();
         let frozen = schema.frozen_schema.borrow();
         for unit in frozen.iter().flatten() {
-            let FrozenUnit::Protocol { parameters, .. } = unit else {
+            let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = unit else {
                 continue;
             };
             protocols += 1;
@@ -46,7 +47,7 @@ fn connection_is_not_frozen_and_the_protocols_parameters_are_as_without_it() {
             for parameter in parameters {
                 match parameter {
                     FrozenUnit::Property { name, .. } => assert_ne!(name, "connection"),
-                    FrozenUnit::ValidatorRef { name, .. } => {
+                    FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, .. }) => {
                         panic!("a set froze as a validator call: {name}")
                     }
                     _ => {}

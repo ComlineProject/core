@@ -1,6 +1,7 @@
 //! `PackageSources` — compiling a package from in-memory strings, no filesystem.
 
 use comline_core::package::build::PackageSources;
+use comline_core::schema::ir::frozen::unit_items;
 
 #[test]
 fn compiles_a_single_schema_with_a_synthesised_congregation() {
@@ -582,8 +583,8 @@ fn a_package_default_bound_reaches_its_schemas() {
     let schema = ctx.schema_contexts[0].borrow();
     let frozen = schema.frozen_schema.borrow();
     let ty = frozen.as_ref().unwrap().iter().find_map(|u| match u {
-        comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { fields, .. } => match &fields[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Field { ty, .. } => Some(ty.to_string()),
+        comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty.to_string()),
             _ => None,
         },
         _ => None,

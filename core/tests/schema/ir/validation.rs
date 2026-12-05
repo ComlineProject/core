@@ -1,6 +1,7 @@
 // IR validation tests - verify actual FrozenUnit content
 
 use comline_core::schema::idl::grammar;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 
@@ -31,7 +32,7 @@ struct TestStruct {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 assert_eq!(name, "TestStruct");
                 assert_eq!(fields.len(), 4);
                 // We could check individual field types here
@@ -52,17 +53,17 @@ struct User {
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct {
                 docstring,
                 fields,
                 ..
-            } => {
+            }) => {
                 assert_eq!(docstring.as_deref(), Some("A user account."));
 
                 match &fields[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         docstring, ..
-                    } => {
+                    }) => {
                         assert_eq!(docstring.as_deref(), Some("The user's unique id."));
                     }
                     _ => panic!("Expected Field"),
@@ -70,9 +71,9 @@ struct User {
                 // A field with no docstring keeps behaving exactly as
                 // before the shared build_kind_value/docstring wiring.
                 match &fields[1] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         docstring, ..
-                    } => {
+                    }) => {
                         assert_eq!(*docstring, None);
                     }
                     _ => panic!("Expected Field"),
@@ -93,7 +94,7 @@ struct StringBounds {
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { docstring, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { docstring, .. }) => {
                 assert_eq!(
                     docstring.as_deref(),
                     Some(
@@ -116,17 +117,17 @@ protocol UserService {
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol {
                 docstring,
                 functions,
                 ..
-            } => {
+            }) => {
                 assert_eq!(docstring, "A user service.");
 
                 match &functions[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         docstring, ..
-                    } => {
+                    }) => {
                         assert_eq!(docstring, "Get a user by id.");
                     }
                     _ => panic!("Expected Function"),
@@ -149,13 +150,13 @@ const MAX: u32 = 10
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum { docstring, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum(unit_items::Enum { docstring, .. }) => {
                 assert_eq!(docstring.as_deref(), Some("Status values."));
             }
             _ => panic!("Expected Enum"),
         }
         match &ir_units[1] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant { docstring, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant(unit_items::Constant { docstring, .. }) => {
                 assert_eq!(docstring.as_deref(), Some("The max allowed."));
             }
             _ => panic!("Expected Constant"),
@@ -173,13 +174,13 @@ error NotFoundError {
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Error {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Error(unit_items::Error {
                 docstring,
                 name,
                 message,
                 fields,
                 ..
-            } => {
+            }) => {
                 assert_eq!(
                     docstring.as_deref(),
                     Some("Thrown when a user can't be found.")
@@ -205,7 +206,7 @@ error NotFoundError {
         ] {
             let ir_units = IncrementalInterpreter::from_source(code);
             match &ir_units[0] {
-                comline_core::schema::ir::frozen::unit::FrozenUnit::Error { message, .. } => {
+                comline_core::schema::ir::frozen::unit::FrozenUnit::Error(unit_items::Error { message, .. }) => {
                     assert_eq!(message, template, "{code}");
                 }
                 _ => panic!("Expected Error"),
@@ -223,10 +224,10 @@ error NotFoundError {
         let code = "protocol P {\n    function get(u64) -> string ! NotFoundError;\n}";
         let ir_units = IncrementalInterpreter::from_source(code);
 
-        let FrozenUnit::Protocol { functions, .. } = &ir_units[0] else {
+        let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = &ir_units[0] else {
             panic!("Expected Protocol");
         };
-        let FrozenUnit::Function { throws, .. } = &functions[0] else {
+        let FrozenUnit::Function(unit_items::Function { throws, .. }) = &functions[0] else {
             panic!("Expected Function");
         };
         assert_eq!(throws, &vec![0u16]);
@@ -234,7 +235,7 @@ error NotFoundError {
         let reexport = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Error { name, ordinal, imported_from, .. } if name == "NotFoundError" => {
+                FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from, .. }) if name == "NotFoundError" => {
                     Some((*ordinal, imported_from.clone()))
                 }
                 _ => None,
@@ -333,14 +334,14 @@ error NotFoundError {
         let ir_units = IncrementalInterpreter::from_source(source);
         assert!(validate(&ir_units).is_ok(), "both errors are declared");
 
-        let FrozenUnit::Protocol { functions, .. } = ir_units
+        let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = ir_units
             .iter()
-            .find(|u| matches!(u, FrozenUnit::Protocol { .. }))
+            .find(|u| matches!(u, FrozenUnit::Protocol(_)))
             .expect("a protocol")
         else {
             unreachable!()
         };
-        let FrozenUnit::Function { throws, .. } = &functions[0] else {
+        let FrozenUnit::Function(unit_items::Function { throws, .. }) = &functions[0] else {
             panic!("expected a function");
         };
         // Declaration order gives the ordinals (NotFound 0, Denied 1); the
@@ -355,12 +356,12 @@ error NotFoundError {
         let code = "protocol P {\n    function get(u64) -> string;\n}";
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 match &functions[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         throws,
                         ..
-                    } => {
+                    }) => {
                         assert!(throws.is_empty());
                     }
                     _ => panic!("Expected Function"),
@@ -383,7 +384,7 @@ protocol P {\n    function get(u64) -> string ! Denied;\n}";
         // Declaration order: Missing = 0, Denied = 1.
         let ordinal_of = |want: &str| {
             ir_units.iter().find_map(|u| match u {
-                FrozenUnit::Error { name, ordinal, imported_from: None, .. } if name == want => {
+                FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from: None, .. }) if name == want => {
                     Some(*ordinal)
                 }
                 _ => None,
@@ -392,12 +393,12 @@ protocol P {\n    function get(u64) -> string ! Denied;\n}";
         assert_eq!(ordinal_of("Missing"), Some(0));
         assert_eq!(ordinal_of("Denied"), Some(1));
 
-        let FrozenUnit::Protocol { functions, .. } =
-            ir_units.iter().find(|u| matches!(u, FrozenUnit::Protocol { .. })).unwrap()
+        let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) =
+            ir_units.iter().find(|u| matches!(u, FrozenUnit::Protocol(_))).unwrap()
         else {
             unreachable!()
         };
-        let FrozenUnit::Function { throws, .. } = &functions[0] else {
+        let FrozenUnit::Function(unit_items::Function { throws, .. }) = &functions[0] else {
             panic!("Expected Function");
         };
         assert_eq!(throws, &vec![1u16]);
@@ -425,13 +426,13 @@ struct Widths {
 }
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
-        let FrozenUnit::Struct { fields, .. } = &ir_units[0] else {
+        let FrozenUnit::Struct(unit_items::Struct { fields, .. }) = &ir_units[0] else {
             panic!("expected a struct");
         };
         let kinds: Vec<(&TypeRef, &Option<Literal>)> = fields
             .iter()
             .map(|f| match f {
-                FrozenUnit::Field { ty, default, .. } => (ty, default),
+                FrozenUnit::Field(unit_items::Field { ty, default, .. }) => (ty, default),
                 _ => panic!("expected a field"),
             })
             .collect();
@@ -459,13 +460,13 @@ struct Flags {
 }
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
-        let FrozenUnit::Struct { fields, .. } = &ir_units[0] else {
+        let FrozenUnit::Struct(unit_items::Struct { fields, .. }) = &ir_units[0] else {
             panic!("expected a struct");
         };
         let defaults: Vec<&Option<Literal>> = fields
             .iter()
             .map(|f| match f {
-                FrozenUnit::Field { default, .. } => default,
+                FrozenUnit::Field(unit_items::Field { default, .. }) => default,
                 _ => panic!("expected a field"),
             })
             .collect();
@@ -485,7 +486,7 @@ struct Flags {
 
         let ir_units = IncrementalInterpreter::from_source("const BIG: u128 = 7
 ");
-        let FrozenUnit::Constant { ty, value, .. } = &ir_units[0] else {
+        let FrozenUnit::Constant(unit_items::Constant { ty, value, .. }) = &ir_units[0] else {
             panic!("expected a constant");
         };
         assert_eq!(*ty, TypeRef::Primitive(P::U128));
@@ -558,13 +559,13 @@ struct Config {
 
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { fields, .. }) => {
                 assert_eq!(fields.len(), 4);
 
                 match &fields[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         ty, default, ..
-                    } => {
+                    }) => {
                         // `u32`, not `u64`: the type is the declared one,
                         // never inferred from the literal - which is what
                         // once made `retries: u8 = 5` reach a generator as
@@ -575,18 +576,18 @@ struct Config {
                     _ => panic!("Expected Field"),
                 }
                 match &fields[1] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         ty, default, ..
-                    } => {
+                    }) => {
                         assert_eq!(*ty, TypeRef::Primitive(P::String));
                         assert_eq!(*default, Some(Literal::String("default".to_string())));
                     }
                     _ => panic!("Expected Field"),
                 }
                 match &fields[2] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         ty, default, ..
-                    } => {
+                    }) => {
                         assert_eq!(*ty, TypeRef::Primitive(P::S64));
                         assert_eq!(*default, Some(Literal::Integer(-1)));
                     }
@@ -594,9 +595,9 @@ struct Config {
                 }
                 // A field with no default has the same type, and no literal.
                 match &fields[3] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field {
                         ty, default, ..
-                    } => {
+                    }) => {
                         assert_eq!(*ty, TypeRef::Primitive(P::String));
                         assert_eq!(*default, None);
                     }
@@ -625,7 +626,7 @@ enum Color {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum { name, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum(unit_items::Enum { name, .. }) => {
                 assert_eq!(name, "Color");
                 // TODO: Verify variants count when exposed
             }
@@ -649,11 +650,11 @@ protocol TestService {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol {
                 name,
                 functions,
                 ..
-            } => {
+            }) => {
                 assert_eq!(name, "TestService");
                 assert_eq!(functions.len(), 4);
             }
@@ -674,11 +675,11 @@ protocol TestService {
 
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 match &functions[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         arguments, ..
-                    } => {
+                    }) => {
                         // No names given - falls back to synthesized arg0/arg1.
                         assert_eq!(arguments[0].name, "arg0");
                         assert_eq!(arguments[1].name, "arg1");
@@ -686,9 +687,9 @@ protocol TestService {
                     _ => panic!("Expected Function"),
                 }
                 match &functions[1] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         arguments, ..
-                    } => {
+                    }) => {
                         // Real names given - used as-is.
                         assert_eq!(arguments[0].name, "id");
                         assert_eq!(arguments[1].name, "name");
@@ -717,7 +718,7 @@ protocol ReturnTypes {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 assert_eq!(functions.len(), 5);
             }
             _ => panic!("Expected Protocol"),
@@ -742,7 +743,7 @@ const STR_VAL: string = "hello"
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 8); // 8 constants
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant { name, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant(unit_items::Constant { name, .. }) => {
                 assert_eq!(name, "U8_VAL");
             }
             _ => panic!("Expected Constant"),
@@ -772,7 +773,7 @@ protocol Service {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 3); // inner, outer, service
         match &ir_units[1] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 assert_eq!(name, "Outer");
                 assert_eq!(fields.len(), 2);
             }
@@ -801,7 +802,7 @@ struct Inner {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 2); // Struct + Inner Struct
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 assert_eq!(name, "ArrayTest");
                 assert_eq!(fields.len(), 5);
             }
@@ -953,14 +954,14 @@ protocol MessagingService {
         assert_eq!(ir_units.len(), 2, "the alias freezes to its own unit, alongside the struct");
         assert!(ir_units.iter().any(|u| matches!(
             u,
-            FrozenUnit::TypeAlias { name, target, .. }
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. })
                 if name == "UserId" && *target == TypeRef::Primitive(PrimitiveType::U64)
         )));
         let field_kind = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Struct { fields, .. } => match &fields[0] {
-                    FrozenUnit::Field { ty, .. } => Some(ty),
+                FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+                    FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty),
                     _ => None,
                 },
                 _ => None,

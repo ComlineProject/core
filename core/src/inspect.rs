@@ -35,6 +35,7 @@ use std::collections::BTreeMap;
 use crate::package::config::dependency::Acceptance as Entry;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_FRAMING};
 #[cfg(test)]
 use crate::schema::idl::annotations::{DEFAULT_FRAMING, DEFAULT_HANDSHAKE};
@@ -301,7 +302,7 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
         let frozen = schema.frozen_schema.borrow();
         let Some(units) = frozen.as_ref() else { continue };
         for unit in units {
-            let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+            let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
             let written = written_keys(&schema.declarations, name);
             let summary = summarize(Protocol {
                 chains: context.protocol_chains(&schema.namespace, name),

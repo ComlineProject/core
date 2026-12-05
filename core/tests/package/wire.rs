@@ -4,6 +4,7 @@
 
 use comline_core::package::build::PackageSources;
 use comline_core::package::config::ir::frozen::{self as config_ir, FrozenUnit as ConfigUnit};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
 const SCHEMA: &str = "protocol Plain {\n    function f();\n}\n\n\
@@ -34,7 +35,7 @@ fn compile(wire: Option<&str>, schema: &str) -> eyre::Result<Compiled> {
 /// A protocol's `@framing`, as frozen.
 fn framing_of(units: &[FrozenUnit], protocol: &str) -> Option<String> {
     units.iter().find_map(|u| match u {
-        FrozenUnit::Protocol { name, parameters, .. } if name == protocol => {
+        FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == protocol => {
             Some(parameters.iter().find_map(|p| match p {
                 FrozenUnit::Property { name, value: ConfigValue::Str(v) } if name == "framing" => Some(v.clone()),
                 _ => None,
@@ -76,8 +77,8 @@ fn the_package_framing_is_frozen_into_protocols_without_their_own() {
     // Canonical: `datagram@1` is a spelling of `datagram`.
     assert_eq!(framing_of(&units, "Plain").as_deref(), Some("datagram"));
     assert_eq!(framing_of(&units, "Own").as_deref(), Some("datagram@2"));
-    let s = units.iter().find(|u| matches!(u, FrozenUnit::Struct { name, .. } if name == "S"));
-    assert!(matches!(s, Some(FrozenUnit::Struct { parameters, .. }) if parameters.is_empty()));
+    let s = units.iter().find(|u| matches!(u, FrozenUnit::Struct(unit_items::Struct { name, .. }) if name == "S"));
+    assert!(matches!(s, Some(FrozenUnit::Struct(unit_items::Struct { parameters, .. })) if parameters.is_empty()));
 }
 
 #[test]

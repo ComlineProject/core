@@ -5,6 +5,7 @@ use crate::package::build::cas::objects::{Blob, Tree, TreeEntry, EntryMode};
 use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::frozen::unit_items;
 use eyre::Result;
 
 /// A canonical, cross-language-stable digest of one schema's frozen units:
@@ -70,11 +71,11 @@ pub fn build_tree_from_schema(
 fn get_unit_name(unit: &FrozenUnit, index: usize) -> String {
     match unit {
         FrozenUnit::Namespace(ns) => format!("namespace_{}", ns),
-        FrozenUnit::Struct { name, .. } => format!("struct_{}", name),
-        FrozenUnit::Enum { name, .. } => format!("enum_{}", name),
-        FrozenUnit::Protocol { name, .. } => format!("protocol_{}", name),
-        FrozenUnit::Constant { name, .. } => format!("const_{}", name),
-        FrozenUnit::Import { .. } => format!("import_{}", index),
+        FrozenUnit::Struct(unit_items::Struct { name, .. }) => format!("struct_{}", name),
+        FrozenUnit::Enum(unit_items::Enum { name, .. }) => format!("enum_{}", name),
+        FrozenUnit::Protocol(unit_items::Protocol { name, .. }) => format!("protocol_{}", name),
+        FrozenUnit::Constant(unit_items::Constant { name, .. }) => format!("const_{}", name),
+        FrozenUnit::Import(_) => format!("import_{}", index),
         _ => format!("unit_{}", index), // Catch-all for other variants
     }
 }

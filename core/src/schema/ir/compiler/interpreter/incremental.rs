@@ -14,6 +14,7 @@ use crate::schema::ir::compiler::import_resolver::{size_constant,
     importable_names, ImportResolver,
 };
 use crate::schema::ir::frozen::types::{Condition, Literal, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::compiler::Compile;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 use crate::diagnostics::Diagnostic;
@@ -122,7 +123,7 @@ impl IncrementalInterpreter {
             match spanned_decl.value {
                 Declaration::Import(import) => {
                     // Legacy import support
-                    frozen_units.push(FrozenUnit::Import(import.path(), None, span));
+                    frozen_units.push(FrozenUnit::Import(unit_items::Import { path: import.path(), alias: None, span }));
                 }
                 Declaration::Use(use_stmt) => {
                     let alias = use_stmt.alias.as_ref().map(|a| a.name.text.clone());
@@ -134,11 +135,7 @@ impl IncrementalInterpreter {
                             alias,
                             span,
                         ),
-                        None => vec![FrozenUnit::Import(
-                            extract_use_path(&use_stmt.path),
-                            alias,
-                            span,
-                        )],
+                        None => vec![FrozenUnit::Import(unit_items::Import { path: extract_use_path(&use_stmt.path), alias, span })],
                     };
                     frozen_units.extend(units);
                 }
@@ -147,13 +144,13 @@ impl IncrementalInterpreter {
                     let type_def = const_decl.type_def();
                     let value = const_decl.value();
 
-                    frozen_units.push(FrozenUnit::Constant {
+                    frozen_units.push(FrozenUnit::Constant(unit_items::Constant {
                         docstring: const_decl.docstring(),
                         name,
                         ty: TypeRef::from_grammar_sized(type_def, &size),
                         value: Literal::from_grammar(value),
                         span,
-                    });
+                    }));
                 }
                 Declaration::Struct(struct_def) => {
                     let struct_name = struct_def.name();
@@ -165,7 +162,7 @@ impl IncrementalInterpreter {
                             let fname = field.name();
                             let field_type = field.field_type();
 
-                            FrozenUnit::Field {
+                            FrozenUnit::Field(unit_items::Field {
                                 docstring: field.docstring(),
                                 parameters: annotation_units(&field.annotations()),
                                 optional: field.optional(),
@@ -173,17 +170,17 @@ impl IncrementalInterpreter {
                                 ty: TypeRef::from_grammar_sized(field_type, &size),
                                 default: field.default_value().and_then(Literal::from_grammar),
                                 span: field.span,
-                            }
+                            })
                         })
                         .collect();
 
-                    frozen_units.push(FrozenUnit::Struct {
+                    frozen_units.push(FrozenUnit::Struct(unit_items::Struct {
                         docstring: struct_def.docstring(),
                         parameters: annotation_units(&struct_def.annotations()),
                         name: struct_name,
                         fields: field_units,
                         span,
-                    });
+                    }));
                 }
                 Declaration::Enum(enum_def) => {
                     let enum_name = enum_def.name();
@@ -199,12 +196,12 @@ impl IncrementalInterpreter {
                         })
                         .collect();
 
-                    frozen_units.push(FrozenUnit::Enum {
+                    frozen_units.push(FrozenUnit::Enum(unit_items::Enum {
                         docstring: enum_def.docstring(),
                         name: enum_name,
                         variants: variant_units,
                         span,
-                    });
+                    }));
                 }
                 Declaration::Protocol(protocol) => {
                     let protocol_name = protocol.name();
@@ -253,7 +250,7 @@ impl IncrementalInterpreter {
                                 .as_ref()
                                 .map(|rt| TypeRef::from_grammar_sized(rt.return_type(), &size));
 
-                            FrozenUnit::Function {
+                            FrozenUnit::Function(unit_items::Function {
                                 name: func_name,
                                 parameters: annotation_units(&func.annotations()),
                                 arguments,
@@ -270,17 +267,17 @@ impl IncrementalInterpreter {
                                     })
                                     .collect(),
                                 span: func.span,
-                            }
+                            })
                         })
                         .collect();
 
-                    frozen_units.push(FrozenUnit::Protocol {
+                    frozen_units.push(FrozenUnit::Protocol(unit_items::Protocol {
                         docstring: protocol.docstring().unwrap_or_default(),
                         name: protocol_name,
                         functions: function_units,
                         parameters: annotation_units(&protocol.annotations()),
                         span,
-                    });
+                    }));
                 }
                 Declaration::Error(error_decl) => {
                     // Local errors keep the ordinal `plan_error_space` gave
@@ -317,12 +314,12 @@ impl IncrementalInterpreter {
                             .collect(),
                     );
 
-                    frozen_units.push(FrozenUnit::Settings {
+                    frozen_units.push(FrozenUnit::Settings(unit_items::Settings {
                         docstring: settings_def.docstring(),
                         name: settings_def.name(),
                         values,
                         spans,
-                    });
+                    }));
                 }
                 Declaration::Validator(validator_def) => {
                     let properties = freeze_validator_properties_sized(&validator_def, &size);
@@ -330,20 +327,20 @@ impl IncrementalInterpreter {
                     let asserts = validator_def
                         .asserts()
                         .into_iter()
-                        .map(|a| FrozenUnit::Assert {
+                        .map(|a| FrozenUnit::Assert(unit_items::Assert {
                             condition: a.condition.reconstruct(),
                             message: a.message.value.template(),
                             references: a.condition.member_paths(),
                             expr: Condition::from_grammar(&a.condition),
                             message_span: Some(a.message.span),
                             uninterpolated: a.message.value.uninterpolated(),
-                        })
+                        }))
                         .collect();
 
                     let targets =
                         validator_def.targets().into_iter().map(|t| TypeRef::from_grammar_sized(t, &size)).collect();
 
-                    frozen_units.push(FrozenUnit::Validator {
+                    frozen_units.push(FrozenUnit::Validator(unit_items::Validator {
                         docstring: validator_def.docstring(),
                         properties,
                         name: validator_def.name(),
@@ -351,7 +348,7 @@ impl IncrementalInterpreter {
                         expression_block: Box::new(FrozenUnit::ExpressionBlock { asserts }),
                         span,
                         validate_span: validator_def.validate_span(),
-                    });
+                    }));
                 }
                 Declaration::TypeAlias(alias) => {
                     // Transparent like Rust's own `type`: a reference to
@@ -364,13 +361,13 @@ impl IncrementalInterpreter {
                     // a generator renders it with the same type mapping it
                     // uses everywhere else, plus one new top-level case to
                     // emit the declaration itself.
-                    frozen_units.push(FrozenUnit::TypeAlias {
+                    frozen_units.push(FrozenUnit::TypeAlias(unit_items::TypeAlias {
                         docstring: alias.docstring(),
                         parameters: annotation_units(&alias.annotations()),
                         name: alias.name(),
                         target: TypeRef::from_grammar_sized(alias.target_type(), &size),
                         span,
-                    });
+                    }));
                 }
             }
         }
@@ -463,7 +460,7 @@ fn plan_error_space(
                                 Some(kind) => format!("{NOT_AN_ERROR_PREFIX}{name}: {kind}>"),
                                 None => format!("{UNRESOLVED_PREFIX}{name}>"),
                             };
-                            FrozenUnit::Error {
+                            FrozenUnit::Error(unit_items::Error {
                                 docstring: None,
                                 parameters: vec![],
                                 ordinal: ord,
@@ -474,7 +471,7 @@ fn plan_error_space(
                                 span: None,
                                 message_span: None,
                                 uninterpolated: vec![],
-                            }
+                            })
                         },
                     ),
                 );
@@ -534,7 +531,7 @@ fn frozen_error(
     let field_units: Vec<FrozenUnit> = error_decl
         .fields()
         .iter()
-        .map(|field| FrozenUnit::Field {
+        .map(|field| FrozenUnit::Field(unit_items::Field {
             docstring: field.docstring(),
             parameters: annotation_units(&field.annotations()),
             optional: field.optional(),
@@ -542,10 +539,10 @@ fn frozen_error(
             ty: TypeRef::from_grammar_sized(field.field_type(), size),
             default: field.default_value().and_then(Literal::from_grammar),
             span: field.span,
-        })
+        }))
         .collect();
 
-    FrozenUnit::Error {
+    FrozenUnit::Error(unit_items::Error {
         docstring: error_decl.docstring(),
         parameters: annotation_units(&error_decl.annotations()),
         ordinal,
@@ -561,7 +558,7 @@ fn frozen_error(
             None => Vec::new(),
         },
         span,
-    }
+    })
 }
 
 /// Turn a declaration's annotations into frozen units, in source order.
@@ -620,7 +617,7 @@ pub(crate) fn annotation_units(annotations: &[&Annotation]) -> Vec<FrozenUnit> {
             }),
             AnnotationValue::List(list) => {
                 for call in &list.items {
-                    units.push(FrozenUnit::ValidatorRef {
+                    units.push(FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
                         name: call.name.text.clone(),
                         span: call.name.span,
                         arg_spans: call.args().iter().map(|arg| arg.name.span).collect(),
@@ -632,7 +629,7 @@ pub(crate) fn annotation_units(annotations: &[&Annotation]) -> Vec<FrozenUnit> {
                                 value: config_value_of(&arg.value),
                             })
                             .collect(),
-                    });
+                    }));
                 }
             }
         }
@@ -724,7 +721,7 @@ pub fn freeze_validator_properties_sized(
     validator
         .properties()
         .iter()
-        .map(|prop| FrozenUnit::Field {
+        .map(|prop| FrozenUnit::Field(unit_items::Field {
             docstring: prop.docstring(),
             parameters: vec![],
             optional: false,
@@ -732,7 +729,7 @@ pub fn freeze_validator_properties_sized(
             ty: TypeRef::from_grammar_sized(prop.property_type(), size),
             default: prop.default_value().and_then(Literal::from_grammar),
             span: prop.span,
-        })
+        }))
         .collect()
 }
 
@@ -779,7 +776,7 @@ fn resolve_use_declaration(
         Ok(target) => target,
         Err(message) => {
             tracing::warn!("Failed to resolve use path: {}", message);
-            return vec![FrozenUnit::Import(format!("<unresolved: {}>", message), alias, span)];
+            return vec![FrozenUnit::Import(unit_items::Import { path: format!("<unresolved: {}>", message), alias, span })];
         }
     };
 
@@ -787,10 +784,10 @@ fn resolve_use_declaration(
 
     // Glob import: `use ns::*;` — an alias here is meaningless.
     if target.resolved.symbols == ["*".to_string()] {
-        let mut units = vec![FrozenUnit::Import(format!("{}::*", joined_namespace), None, span)];
+        let mut units = vec![FrozenUnit::Import(unit_items::Import { path: format!("{}::*", joined_namespace), alias: None, span })];
         if let Some(schema) = &target.schema {
             units.extend(declared_symbol_names(&schema.borrow()).into_iter().map(|name| {
-                FrozenUnit::Import(format!("{}::{}", joined_namespace, name), None, span)
+                FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", joined_namespace, name), alias: None, span })
             }));
         }
         return units;
@@ -807,7 +804,7 @@ fn resolve_use_declaration(
                 {
                     tracing::warn!("Symbol '{}' not found in schema '{}'", item, joined_namespace);
                 }
-                FrozenUnit::Import(format!("{}::{}", joined_namespace, item), None, span)
+                FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", joined_namespace, item), alias: None, span })
             })
             .collect();
     }
@@ -817,11 +814,11 @@ fn resolve_use_declaration(
     match &target.schema {
         Some(schema) if target.remaining.is_empty() => {
             let ns = schema.borrow().namespace_joined();
-            let mut units = vec![FrozenUnit::Import(ns.clone(), alias, span)];
+            let mut units = vec![FrozenUnit::Import(unit_items::Import { path: ns.clone(), alias, span })];
             units.extend(
                 declared_symbol_names(&schema.borrow())
                     .into_iter()
-                    .map(|name| FrozenUnit::Import(format!("{}::{}", ns, name), None, span)),
+                    .map(|name| FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", ns, name), alias: None, span })),
             );
             units
         }
@@ -833,14 +830,10 @@ fn resolve_use_declaration(
                 tracing::warn!("Symbol '{}' not found in schema '{}'", symbol, schema_namespace);
             }
 
-            vec![FrozenUnit::Import(
-                format!("{}::{}", schema_namespace, symbol),
-                alias,
-                span,
-            )]
+            vec![FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", schema_namespace, symbol), alias, span })]
         }
         // Not part of this project (external dependency, stdlib, or genuinely
         // unresolved) - fall back to the raw resolved namespace.
-        None => vec![FrozenUnit::Import(joined_namespace, alias, span)],
+        None => vec![FrozenUnit::Import(unit_items::Import { path: joined_namespace, alias, span })],
     }
 }

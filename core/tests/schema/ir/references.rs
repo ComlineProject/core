@@ -16,6 +16,7 @@ use comline_core::schema::ir::compiler::references::{
 };
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::types::TypeRef;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::utils::codemap::CodeMap;
 
@@ -99,8 +100,8 @@ fn field_of_a(project: &ProjectContext, namespace: &str) -> TypeRef {
     frozen
         .iter()
         .find_map(|unit| match unit {
-            FrozenUnit::Struct { name, fields, .. } if name == "A" => match &fields[0] {
-                FrozenUnit::Field { ty, .. } => Some(ty.clone()),
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) if name == "A" => match &fields[0] {
+                FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty.clone()),
                 _ => None,
             },
             _ => None,
@@ -458,7 +459,7 @@ fn an_alias_target_and_a_function_read_qualified_names_too() {
         .unwrap();
     let frozen = schema.borrow().frozen_schema.borrow().clone().unwrap();
     let alias = frozen.iter().find_map(|u| match u {
-        FrozenUnit::TypeAlias { target, .. } => Some(target.clone()),
+        FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. }) => Some(target.clone()),
         _ => None,
     });
     assert_eq!(alias, Some(TypeRef::Named("billing::api::Invoice".into())));
@@ -485,7 +486,7 @@ fn a_whole_namespace_use_and_a_qualified_name_freeze_as_they_always_did() {
     let imports: Vec<&str> = frozen
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Import(path, _, _) => Some(path.as_str()),
+            FrozenUnit::Import(unit_items::Import { path, .. }) => Some(path.as_str()),
             _ => None,
         })
         .collect();

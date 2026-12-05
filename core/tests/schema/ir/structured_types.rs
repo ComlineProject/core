@@ -9,14 +9,15 @@ use comline_core::schema::ir::frozen::types::{
     CompareOp, Comparison, Condition, Literal, LogicalOp, Operand, PrimitiveType as P, TypeRef,
 };
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::validation::validate;
 
 fn first_field_type(units: &[FrozenUnit]) -> &TypeRef {
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Struct { fields, .. } => match &fields[0] {
-                FrozenUnit::Field { ty, .. } => Some(ty),
+            FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+                FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty),
                 _ => None,
             },
             _ => None,
@@ -36,11 +37,11 @@ fn messages(code: &str) -> Vec<String> {
 #[test]
 fn floats_keep_their_width_and_validate() {
     let units = IncrementalInterpreter::from_source("struct S {\n    x: f32\n    y: f64\n}\n");
-    let FrozenUnit::Struct { fields, .. } = &units[0] else { panic!() };
+    let FrozenUnit::Struct(unit_items::Struct { fields, .. }) = &units[0] else { panic!() };
     let types: Vec<&TypeRef> = fields
         .iter()
         .map(|f| match f {
-            FrozenUnit::Field { ty, .. } => ty,
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => ty,
             _ => panic!(),
         })
         .collect();
@@ -83,8 +84,8 @@ fn a_reference_default_is_kept_not_dropped() {
         "const MAX: u32 = 9\nstruct S {\n    n: u32 = MAX\n}\n",
     );
     let default = units.iter().find_map(|u| match u {
-        FrozenUnit::Struct { fields, .. } => match &fields[0] {
-            FrozenUnit::Field { default, .. } => Some(default.clone()),
+        FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+            FrozenUnit::Field(unit_items::Field { default, .. }) => Some(default.clone()),
             _ => None,
         },
         _ => None,
@@ -257,9 +258,9 @@ fn an_assert_condition_freezes_as_a_tree() {
         "validator Range for u32 {\n    min: u32 = 0\n    validate {\n        \
          assert(value >= params.min and value < 100, f\"{value.name} is out of range\")\n    }\n}\n",
     );
-    let FrozenUnit::Validator { expression_block, .. } = &units[0] else { panic!() };
+    let FrozenUnit::Validator(unit_items::Validator { expression_block, .. }) = &units[0] else { panic!() };
     let FrozenUnit::ExpressionBlock { asserts } = &**expression_block else { panic!() };
-    let FrozenUnit::Assert { expr, condition, .. } = &asserts[0] else { panic!() };
+    let FrozenUnit::Assert(unit_items::Assert { expr, condition, .. }) = &asserts[0] else { panic!() };
     let path = |p: &str| Operand::Path(p.split('.').map(str::to_string).collect());
     assert_eq!(
         *expr,

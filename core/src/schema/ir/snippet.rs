@@ -13,6 +13,7 @@
 
 use crate::schema::ir::diff::{BreakingChange, Modification, NewFeature};
 use crate::schema::ir::frozen::unit::{ConfigValue, DeprecatedValue, FrozenUnit};
+use crate::schema::ir::frozen::unit_items;
 
 /// An entry's old and new lines; either is `None` where that side has none
 /// (an addition has no old line, a removal no new one).
@@ -122,13 +123,13 @@ fn find<'a>(schemas: Schemas<'a>, name: &str) -> Option<(&'a [FrozenUnit], &'a F
 
 fn declared_name(unit: &FrozenUnit) -> Option<&str> {
     match unit {
-        FrozenUnit::Struct { name, .. }
-        | FrozenUnit::Enum { name, .. }
-        | FrozenUnit::Protocol { name, .. }
-        | FrozenUnit::Constant { name, .. }
-        | FrozenUnit::TypeAlias { name, .. }
-        | FrozenUnit::Validator { name, .. } => Some(name),
-        FrozenUnit::Error { name, imported_from: None, .. } => Some(name),
+        FrozenUnit::Struct(unit_items::Struct { name, .. })
+        | FrozenUnit::Enum(unit_items::Enum { name, .. })
+        | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
+        | FrozenUnit::Constant(unit_items::Constant { name, .. })
+        | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. })
+        | FrozenUnit::Validator(unit_items::Validator { name, .. }) => Some(name),
+        FrozenUnit::Error(unit_items::Error { name, imported_from: None, .. }) => Some(name),
         _ => None,
     }
 }
@@ -146,20 +147,20 @@ fn target_line(schemas: Schemas, target: &str) -> Option<String> {
 fn member(schemas: Schemas, parent: &str, name: &str) -> Option<String> {
     let (schema, unit) = find(schemas, parent)?;
     let members = match unit {
-        FrozenUnit::Struct { fields, .. } | FrozenUnit::Error { fields, .. } => fields,
-        FrozenUnit::Validator { properties, .. } => properties,
-        FrozenUnit::Protocol { functions, .. } => functions,
+        FrozenUnit::Struct(unit_items::Struct { fields, .. }) | FrozenUnit::Error(unit_items::Error { fields, .. }) => fields,
+        FrozenUnit::Validator(unit_items::Validator { properties, .. }) => properties,
+        FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => functions,
         _ => return None,
     };
     members.iter().find_map(|m| match m {
-        FrozenUnit::Field { name: n, .. } if n == name => Some(field(m)),
-        FrozenUnit::Function { name: n, .. } if n == name => Some(function(schema, m)),
+        FrozenUnit::Field(unit_items::Field { name: n, .. }) if n == name => Some(field(m)),
+        FrozenUnit::Function(unit_items::Function { name: n, .. }) if n == name => Some(function(schema, m)),
         _ => None,
     })
 }
 
 fn variant_line(schemas: Schemas, enum_name: &str, variant: &str) -> Option<String> {
-    let (_, FrozenUnit::Enum { variants, .. }) = find(schemas, enum_name)? else { return None };
+    let (_, FrozenUnit::Enum(unit_items::Enum { variants, .. })) = find(schemas, enum_name)? else { return None };
     variants
         .iter()
         .any(|v| matches!(v, FrozenUnit::EnumVariant(n, _) if n == variant))
@@ -173,7 +174,7 @@ fn annotation(schemas: Schemas, target: &str, key: &str) -> Option<String> {
         let calls: Vec<String> = parameters
             .iter()
             .filter_map(|p| match p {
-                FrozenUnit::ValidatorRef { name, args, .. } => Some(call(name, args)),
+                FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, .. }) => Some(call(name, args)),
                 _ => None,
             })
             .collect();
@@ -206,21 +207,21 @@ fn parameters<'a>(schemas: Schemas<'a>, target: &str) -> Option<&'a [FrozenUnit]
     let (_, unit) = find(schemas, parent)?;
     let Some(member) = member else {
         return match unit {
-            FrozenUnit::Struct { parameters, .. }
-            | FrozenUnit::Protocol { parameters, .. }
-            | FrozenUnit::Error { parameters, .. }
-            | FrozenUnit::TypeAlias { parameters, .. } => Some(parameters),
+            FrozenUnit::Struct(unit_items::Struct { parameters, .. })
+            | FrozenUnit::Protocol(unit_items::Protocol { parameters, .. })
+            | FrozenUnit::Error(unit_items::Error { parameters, .. })
+            | FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. }) => Some(parameters),
             _ => None,
         };
     };
     let members = match unit {
-        FrozenUnit::Struct { fields, .. } | FrozenUnit::Error { fields, .. } => fields,
-        FrozenUnit::Validator { properties, .. } => properties,
-        FrozenUnit::Protocol { functions, .. } => functions,
+        FrozenUnit::Struct(unit_items::Struct { fields, .. }) | FrozenUnit::Error(unit_items::Error { fields, .. }) => fields,
+        FrozenUnit::Validator(unit_items::Validator { properties, .. }) => properties,
+        FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => functions,
         _ => return None,
     };
     members.iter().find_map(|m| match m {
-        FrozenUnit::Field { name, parameters, .. } | FrozenUnit::Function { name, parameters, .. }
+        FrozenUnit::Field(unit_items::Field { name, parameters, .. }) | FrozenUnit::Function(unit_items::Function { name, parameters, .. })
             if name == member =>
         {
             Some(parameters.as_slice())
@@ -255,7 +256,7 @@ fn call(name: &str, args: &[FrozenUnit]) -> String {
 
 /// A field: `optional nickname: Handle = "x"`.
 fn field(unit: &FrozenUnit) -> String {
-    let FrozenUnit::Field { optional, name, ty, default, .. } = unit else { return String::new() };
+    let FrozenUnit::Field(unit_items::Field { optional, name, ty, default, .. }) = unit else { return String::new() };
     let mut out = String::new();
     if *optional {
         out.push_str("optional ");
@@ -269,7 +270,7 @@ fn field(unit: &FrozenUnit) -> String {
 
 /// A function: `function send(text: string) -> Message ! Rejected, TooLong;`.
 fn function(schema: &[FrozenUnit], unit: &FrozenUnit) -> String {
-    let FrozenUnit::Function { name, arguments, _return, throws, .. } = unit else { return String::new() };
+    let FrozenUnit::Function(unit_items::Function { name, arguments, _return, throws, .. }) = unit else { return String::new() };
     let args: Vec<String> = arguments.iter().map(|a| format!("{}: {}", a.name, a.ty)).collect();
     let mut out = format!("function {name}({})", args.join(", "));
     if let Some(ret) = _return {
@@ -282,7 +283,7 @@ fn function(schema: &[FrozenUnit], unit: &FrozenUnit) -> String {
                 schema
                     .iter()
                     .find_map(|u| match u {
-                        FrozenUnit::Error { ordinal: o, name, .. } if o == ordinal => Some(name.clone()),
+                        FrozenUnit::Error(unit_items::Error { ordinal: o, name, .. }) if o == ordinal => Some(name.clone()),
                         _ => None,
                     })
                     .unwrap_or_else(|| format!("#{ordinal}"))
@@ -296,7 +297,7 @@ fn function(schema: &[FrozenUnit], unit: &FrozenUnit) -> String {
 
 fn fields(units: &[FrozenUnit]) -> String {
     let fields: Vec<String> =
-        units.iter().filter(|u| matches!(u, FrozenUnit::Field { .. })).map(field).collect();
+        units.iter().filter(|u| matches!(u, FrozenUnit::Field(_))).map(field).collect();
     fields.join(", ")
 }
 
@@ -304,8 +305,8 @@ fn fields(units: &[FrozenUnit]) -> String {
 fn declaration(schemas: Schemas, name: &str) -> Option<String> {
     let (_, unit) = find(schemas, name)?;
     Some(match unit {
-        FrozenUnit::Struct { name, fields: fs, .. } => format!("struct {name} {{ {} }}", fields(fs)),
-        FrozenUnit::Enum { name, variants, .. } => {
+        FrozenUnit::Struct(unit_items::Struct { name, fields: fs, .. }) => format!("struct {name} {{ {} }}", fields(fs)),
+        FrozenUnit::Enum(unit_items::Enum { name, variants, .. }) => {
             let variants: Vec<&str> = variants
                 .iter()
                 .filter_map(|v| match v {
@@ -315,11 +316,11 @@ fn declaration(schemas: Schemas, name: &str) -> Option<String> {
                 .collect();
             format!("enum {name} {{ {} }}", variants.join(", "))
         }
-        FrozenUnit::Protocol { name, functions, .. } => {
-            let count = functions.iter().filter(|f| matches!(f, FrozenUnit::Function { .. })).count();
+        FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) => {
+            let count = functions.iter().filter(|f| matches!(f, FrozenUnit::Function(_))).count();
             format!("protocol {name} {{ /* {count} function{} */ }}", if count == 1 { "" } else { "s" })
         }
-        FrozenUnit::Error { name, message, fields: fs, .. } => {
+        FrozenUnit::Error(unit_items::Error { name, message, fields: fs, .. }) => {
             let message = if message.contains('{') { format!("f{message:?}") } else { format!("{message:?}") };
             let fs = fields(fs);
             if fs.is_empty() {
@@ -328,12 +329,12 @@ fn declaration(schemas: Schemas, name: &str) -> Option<String> {
                 format!("error {name} {{ message = {message}, {fs} }}")
             }
         }
-        FrozenUnit::Constant { name, ty, value, .. } => match value {
+        FrozenUnit::Constant(unit_items::Constant { name, ty, value, .. }) => match value {
             Some(value) => format!("const {name}: {ty} = {value}"),
             None => format!("const {name}: {ty}"),
         },
-        FrozenUnit::TypeAlias { name, target, .. } => format!("type {name} = {target}"),
-        FrozenUnit::Validator { name, targets, properties, .. } => {
+        FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => format!("type {name} = {target}"),
+        FrozenUnit::Validator(unit_items::Validator { name, targets, properties, .. }) => {
             let targets: Vec<String> = targets.iter().map(|t| t.to_string()).collect();
             let params = fields(properties);
             if params.is_empty() {

@@ -19,6 +19,7 @@ use crate::schema::ir::compiler::settings::severity::resolve_diagnostic_override
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::compiler::bounds::Foreign;
 use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::unverified::chain::{Chains, PackageRef, Tails};
 use crate::schema::ir::unverified::Acknowledgement;
 use crate::schema::ir::validation;
@@ -833,7 +834,7 @@ fn too_many_chains(
 
     let mut errors = vec![];
     for unit in units {
-        let FrozenUnit::Protocol { name, span, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name, span, .. }) = unit else {
             continue;
         };
         let Some(chains) = protocol_chains.get(name) else {
@@ -866,7 +867,7 @@ fn unseen_chains(
 
     let mut errors = vec![];
     for unit in units {
-        let FrozenUnit::Protocol { name, span, .. } = unit else { continue };
+        let FrozenUnit::Protocol(unit_items::Protocol { name, span, .. }) = unit else { continue };
         let Some(chains) = protocol_chains.get(name) else { continue };
         let unseen: Vec<&Chain> = chains
             .chains
@@ -1001,7 +1002,7 @@ fn setting_chains(
     use crate::schema::ir::unverified;
 
     let mut found = HashMap::new();
-    if !units.iter().any(|unit| matches!(unit, FrozenUnit::Protocol { .. })) {
+    if !units.iter().any(|unit| matches!(unit, FrozenUnit::Protocol(_))) {
         return found;
     }
     let encodings = unverified::Encodings::of(project_context);
@@ -1023,7 +1024,7 @@ fn setting_chains(
 
     let mut inherits = inherits.iter();
     for unit in units {
-        let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
         let inherited = inherits.next().copied().unwrap_or_default();
         let mut chains = Chains::default();
         for chain in unverified::chains(parameters, &encodings, inherited, &declared_in) {
@@ -1197,13 +1198,13 @@ mod unseen_tests {
     use crate::schema::ir::unverified::chain::{Chain, ChainCause, PackageLink};
 
     fn protocol(name: &str) -> FrozenUnit {
-        FrozenUnit::Protocol {
+        FrozenUnit::Protocol(unit_items::Protocol {
             docstring: String::new(),
             parameters: vec![],
             name: name.to_string(),
             functions: vec![],
             span: (0, 6),
-        }
+        })
     }
 
     fn chain(cause: ChainCause) -> Chain {

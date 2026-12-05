@@ -56,6 +56,7 @@ pub mod pin;
 
 use crate::encodings::{official, EncodingKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::annotations::{self, DEFAULT_FORMAT, DEFAULT_FRAMING, FORMAT_JSON, HANDSHAKE_NONE, IMPLICIT_FRAMING, IMPLICIT_HANDSHAKE};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use comline_catalog::fact;
@@ -727,7 +728,7 @@ pub fn inherits(units: &[FrozenUnit]) -> Vec<Inherits> {
     units
         .iter()
         .filter_map(|unit| match unit {
-            FrozenUnit::Protocol { parameters, .. } => Some(Inherits {
+            FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(Inherits {
                 handshake: !writes(parameters, "handshake"),
                 framing: !writes(parameters, "framing"),
             }),
@@ -793,7 +794,7 @@ pub fn package_caused(parameters: &[FrozenUnit], encodings: &Encodings, inherits
 pub fn package_covered_by(units: &[FrozenUnit]) -> Vec<Guarantee> {
     let mut covered = vec![];
     for unit in units {
-        if let FrozenUnit::Protocol { parameters, .. } = unit {
+        if let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = unit {
             covered.extend(Guarantee::ALL.into_iter().filter(|g| package_reason_for(parameters, *g).is_some()));
         }
     }
@@ -825,7 +826,7 @@ pub fn freeze_with(
 ) {
     let mut inherits = inherits.iter();
     for unit in units {
-        let FrozenUnit::Protocol { name, parameters, .. } = unit else {
+        let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else {
             continue;
         };
         let inherited = inherits.next().copied().unwrap_or_default();
@@ -874,7 +875,7 @@ pub fn protocols(units: &[FrozenUnit]) -> Vec<(&str, &[Guarantee], Option<String
     units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Protocol { name, parameters, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) => {
                 let set = frozen_set(parameters);
                 (!set.is_empty()).then(|| (name.as_str(), set, reason_text(parameters, set)))
             }

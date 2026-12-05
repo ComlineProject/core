@@ -12,6 +12,7 @@
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::settings::effective::{
     effective_declaration_settings, effective_declaration_settings_spans,
     effective_schema_settings, effective_schema_settings_spans, schema_settings,
@@ -42,7 +43,7 @@ pub fn check_settings_enforcement(
 
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, parameters, fields, span, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, parameters, fields, span, .. }) => {
                 check_declaration(
                     &schema_effective, &schema_effective_spans, &schema, DeclPath::Struct, parameters,
                     &format!("struct '{name}'"), Some(*span), &mut errors,
@@ -51,7 +52,7 @@ pub fn check_settings_enforcement(
                     check_field(&schema_effective, &schema_effective_spans, &schema, DeclPath::StructField, field, &mut errors);
                 }
             }
-            FrozenUnit::Error { name, parameters, fields, span, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, parameters, fields, span, .. }) => {
                 check_declaration(
                     &schema_effective, &schema_effective_spans, &schema, DeclPath::Error, parameters,
                     &format!("error '{name}'"), *span, &mut errors,
@@ -60,13 +61,13 @@ pub fn check_settings_enforcement(
                     check_field(&schema_effective, &schema_effective_spans, &schema, DeclPath::ErrorField, field, &mut errors);
                 }
             }
-            FrozenUnit::Protocol { name, parameters, functions, span, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, functions, span, .. }) => {
                 check_declaration(
                     &schema_effective, &schema_effective_spans, &schema, DeclPath::Protocol, parameters,
                     &format!("protocol '{name}'"), Some(*span), &mut errors,
                 );
                 for function in functions {
-                    if let FrozenUnit::Function { name: fname, parameters: fp, arguments, span: fs, .. } = function {
+                    if let FrozenUnit::Function(unit_items::Function { name: fname, parameters: fp, arguments, span: fs, .. }) = function {
                         check_declaration(
                             &schema_effective, &schema_effective_spans, &schema, DeclPath::ProtocolFunction, fp,
                             &format!("protocol '{name}', function '{fname}'"), Some(*fs), &mut errors,
@@ -87,7 +88,7 @@ pub fn check_settings_enforcement(
             // A type alias carries no other governed annotation here (its
             // validators are checked where they're used), but a marker on one
             // is held to the gate a struct's annotations are under.
-            FrozenUnit::TypeAlias { name, parameters, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, span, .. }) => {
                 check_unverified_gate(
                     &schema_effective, &schema_effective_spans, &schema, DeclPath::Struct, parameters,
                     &format!("type alias '{name}'"), Some(*span), &mut errors,
@@ -152,7 +153,7 @@ fn check_field(
     field: &FrozenUnit,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if let FrozenUnit::Field { name, parameters, span, .. } = field {
+    if let FrozenUnit::Field(unit_items::Field { name, parameters, span, .. }) = field {
         check_declaration(
             schema_effective, schema_effective_spans, schema, decl, parameters,
             &format!("field '{name}'"), Some(*span), errors,
@@ -210,7 +211,7 @@ fn check_declaration(
                     decl_label, span, errors,
                 );
             }
-            FrozenUnit::ValidatorRef { name, .. } => {
+            FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, .. }) => {
                 check_governed(
                     keys::validators_allowed(), &effective, &effective_spans, decl, name,
                     decl_label, span, errors,
@@ -352,42 +353,42 @@ mod tests {
     }
 
     fn validator_ref(name: &str) -> FrozenUnit {
-        FrozenUnit::ValidatorRef { name: name.to_string(), args: vec![], span: (0, 0), arg_spans: vec![] }
+        FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name: name.to_string(), args: vec![], span: (0, 0), arg_spans: vec![] })
     }
 
     fn a_struct(name: &str, parameters: Vec<FrozenUnit>, fields: Vec<FrozenUnit>) -> FrozenUnit {
-        FrozenUnit::Struct {
+        FrozenUnit::Struct(unit_items::Struct {
             docstring: None, parameters, name: name.to_string(), fields, span: (0, 1),
-        }
+        })
     }
 
     fn a_field(name: &str, parameters: Vec<FrozenUnit>) -> FrozenUnit {
-        FrozenUnit::Field {
+        FrozenUnit::Field(unit_items::Field {
             docstring: None, parameters, optional: false, name: name.to_string(),
             ty: TypeRef::Primitive(PrimitiveType::String), default: None, span: (0, 1),
-        }
+        })
     }
 
     fn an_error(name: &str, parameters: Vec<FrozenUnit>, fields: Vec<FrozenUnit>) -> FrozenUnit {
-        FrozenUnit::Error {
+        FrozenUnit::Error(unit_items::Error {
             docstring: None, parameters, ordinal: 0, imported_from: None,
             name: name.to_string(), message: "msg".to_string(), fields, span: Some((0, 1)),
             message_span: None,
             uninterpolated: vec![],
-        }
+        })
     }
 
     fn a_protocol(name: &str, parameters: Vec<FrozenUnit>, functions: Vec<FrozenUnit>) -> FrozenUnit {
-        FrozenUnit::Protocol {
+        FrozenUnit::Protocol(unit_items::Protocol {
             docstring: String::new(), parameters, name: name.to_string(), functions, span: (0, 1),
-        }
+        })
     }
 
     fn a_function(name: &str, parameters: Vec<FrozenUnit>) -> FrozenUnit {
-        FrozenUnit::Function {
+        FrozenUnit::Function(unit_items::Function {
             docstring: String::new(), parameters, name: name.to_string(),
             arguments: vec![], _return: None, throws: vec![], span: (0, 1),
-        }
+        })
     }
 
     // --- resolution chain: plain annotations ---
@@ -573,17 +574,17 @@ mod tests {
     #[test]
     fn a_re_exported_error_violation_stays_spanless() {
         let package = package_with(&["error", "annotations", "x", "allowed"], b(false));
-        let FrozenUnit::Error { docstring, parameters, ordinal, name, message, fields, .. } =
+        let FrozenUnit::Error(unit_items::Error { docstring, parameters, ordinal, name, message, fields, .. }) =
             an_error("E", vec![property("x")], vec![])
         else {
             unreachable!("an_error builds an Error")
         };
-        let units = vec![FrozenUnit::Error {
+        let units = vec![FrozenUnit::Error(unit_items::Error {
             docstring, parameters, ordinal, name, message, fields,
             imported_from: Some("other".to_string()), span: None,
             message_span: None,
             uninterpolated: vec![],
-        }];
+        })];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span, None);
@@ -674,10 +675,10 @@ settings {
     fn resolved_settings_preset_is_not_an_error() {
         let package = SettingsDict::new();
         let units = vec![
-            FrozenUnit::Settings {
+            FrozenUnit::Settings(unit_items::Settings {
                 docstring: None, name: Some("Strict".to_string()),
                 values: SettingsDict::new(), spans: SettingsSpans::new(),
-            },
+            }),
             a_struct("S", vec![
                 FrozenUnit::Property { name: "settings".to_string(), value: ConfigValue::Name("Strict".to_string()) },
             ], vec![]),

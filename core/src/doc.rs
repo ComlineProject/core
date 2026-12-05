@@ -51,6 +51,7 @@ use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::package::config::ir::context::{Origin, ProjectContext};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::module_docs::module_docs;
 use crate::schema::ir::diff::{
     analyze_package_changes_with, reached_by, within_reach, BreakingChange, Modification,
@@ -925,17 +926,17 @@ impl Index {
 
 fn declared_name(unit: &FrozenUnit) -> Option<String> {
     match unit {
-        FrozenUnit::Struct { name, .. }
-        | FrozenUnit::Enum { name, .. }
-        | FrozenUnit::Protocol { name, .. }
-        | FrozenUnit::Validator { name, .. }
-        | FrozenUnit::Constant { name, .. }
-        | FrozenUnit::TypeAlias { name, .. } => Some(name.clone()),
-        FrozenUnit::Error {
+        FrozenUnit::Struct(unit_items::Struct { name, .. })
+        | FrozenUnit::Enum(unit_items::Enum { name, .. })
+        | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
+        | FrozenUnit::Validator(unit_items::Validator { name, .. })
+        | FrozenUnit::Constant(unit_items::Constant { name, .. })
+        | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => Some(name.clone()),
+        FrozenUnit::Error(unit_items::Error {
             name,
             imported_from: None,
             ..
-        } => Some(name.clone()),
+        }) => Some(name.clone()),
         _ => None,
     }
 }
@@ -1020,7 +1021,7 @@ impl Scope<'_> {
             return Some(found);
         }
         self.units.iter().find_map(|unit| {
-            let FrozenUnit::Import(path, alias, _) = unit else {
+            let FrozenUnit::Import(unit_items::Import { path, alias, .. }) = unit else {
                 return None;
             };
             if let Some(glob) = path.strip_suffix("::*") {
@@ -1059,7 +1060,7 @@ impl Scope<'_> {
     }
 
     fn field(&self, unit: &FrozenUnit) -> Option<Field> {
-        let FrozenUnit::Field {
+        let FrozenUnit::Field(unit_items::Field {
             docstring,
             parameters,
             optional,
@@ -1067,7 +1068,7 @@ impl Scope<'_> {
             ty,
             default,
             ..
-        } = unit
+        }) = unit
         else {
             return None;
         };
@@ -1088,12 +1089,12 @@ impl Scope<'_> {
     /// The error at `ordinal` in this schema's error space.
     fn thrown(&self, ordinal: u16) -> Type {
         let error = self.units.iter().find_map(|u| match u {
-            FrozenUnit::Error {
+            FrozenUnit::Error(unit_items::Error {
                 ordinal: o,
                 name,
                 imported_from,
                 ..
-            } if *o == ordinal => Some((name, imported_from)),
+            }) if *o == ordinal => Some((name, imported_from)),
             _ => None,
         });
         match error {
@@ -1114,25 +1115,25 @@ impl Scope<'_> {
 
     fn unit(&self, unit: &FrozenUnit) -> Option<Unit> {
         Some(match unit {
-            FrozenUnit::Struct {
+            FrozenUnit::Struct(unit_items::Struct {
                 docstring,
                 parameters,
                 name,
                 fields,
                 ..
-            } => Unit::Struct {
+            }) => Unit::Struct {
                 name: name.clone(),
                 docs: doc(docstring),
                 annotations: annotations(parameters),
                 fields: self.fields(fields),
                 sizes: self.sizes(&TypeRef::Named(name.clone())),
             },
-            FrozenUnit::Enum {
+            FrozenUnit::Enum(unit_items::Enum {
                 docstring,
                 name,
                 variants,
                 ..
-            } => Unit::Enum {
+            }) => Unit::Enum {
                 name: name.clone(),
                 docs: doc(docstring),
                 variants: variants
@@ -1144,20 +1145,20 @@ impl Scope<'_> {
                     .collect(),
                 sizes: self.sizes(&TypeRef::Named(name.clone())),
             },
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 docstring,
                 parameters,
                 name,
                 functions,
                 ..
-            } => Unit::Protocol {
+            }) => Unit::Protocol {
                 name: name.clone(),
                 docs: doc(&Some(docstring.clone())),
                 annotations: annotations(parameters),
                 functions: functions
                     .iter()
                     .filter_map(|f| {
-                        let FrozenUnit::Function {
+                        let FrozenUnit::Function(unit_items::Function {
                             docstring,
                             parameters,
                             name,
@@ -1165,7 +1166,7 @@ impl Scope<'_> {
                             _return,
                             throws,
                             ..
-                        } = f
+                        }) = f
                         else {
                             return None;
                         };
@@ -1189,7 +1190,7 @@ impl Scope<'_> {
                     .collect(),
                 wire: None,
             },
-            FrozenUnit::Error {
+            FrozenUnit::Error(unit_items::Error {
                 docstring,
                 parameters,
                 ordinal,
@@ -1198,7 +1199,7 @@ impl Scope<'_> {
                 message,
                 fields,
                 ..
-            } => Unit::Error {
+            }) => Unit::Error {
                 name: name.clone(),
                 docs: doc(docstring),
                 annotations: annotations(parameters),
@@ -1206,14 +1207,14 @@ impl Scope<'_> {
                 message: message.clone(),
                 fields: self.fields(fields),
             },
-            FrozenUnit::Validator {
+            FrozenUnit::Validator(unit_items::Validator {
                 docstring,
                 properties,
                 name,
                 targets,
                 expression_block,
                 ..
-            } => Unit::Validator {
+            }) => Unit::Validator {
                 name: name.clone(),
                 docs: doc(docstring),
                 annotations: annotations(properties),
@@ -1223,9 +1224,9 @@ impl Scope<'_> {
                     FrozenUnit::ExpressionBlock { asserts } => asserts
                         .iter()
                         .filter_map(|a| match a {
-                            FrozenUnit::Assert {
+                            FrozenUnit::Assert(unit_items::Assert {
                                 condition, message, ..
-                            } => Some(Assert {
+                            }) => Some(Assert {
                                 condition: condition.clone(),
                                 message: message.clone(),
                             }),
@@ -1235,37 +1236,37 @@ impl Scope<'_> {
                     _ => vec![],
                 },
             },
-            FrozenUnit::Constant {
+            FrozenUnit::Constant(unit_items::Constant {
                 docstring,
                 name,
                 ty,
                 value,
                 ..
-            } => Unit::Constant {
+            }) => Unit::Constant {
                 name: name.clone(),
                 docs: doc(docstring),
                 ty: self.ty(ty),
                 value: value.as_ref().map(ToString::to_string),
             },
-            FrozenUnit::TypeAlias {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias {
                 docstring,
                 parameters,
                 name,
                 target,
                 ..
-            } => Unit::TypeAlias {
+            }) => Unit::TypeAlias {
                 name: name.clone(),
                 docs: doc(docstring),
                 annotations: annotations(parameters),
                 target: self.ty(target),
                 sizes: self.sizes(&TypeRef::Named(name.clone())),
             },
-            FrozenUnit::Settings {
+            FrozenUnit::Settings(unit_items::Settings {
                 docstring,
                 name,
                 values,
                 ..
-            } => {
+            }) => {
                 let mut entries = vec![];
                 flatten("", values, &mut entries);
                 Unit::Settings {
@@ -1317,7 +1318,7 @@ fn annotations(parameters: &[FrozenUnit]) -> Vec<Annotation> {
                     DeprecatedValue::Malformed(m) => Some(m.clone()),
                 },
             }),
-            FrozenUnit::ValidatorRef { name, args, .. } => {
+            FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, .. }) => {
                 let args: Vec<String> = args
                     .iter()
                     .filter_map(|a| match a {
