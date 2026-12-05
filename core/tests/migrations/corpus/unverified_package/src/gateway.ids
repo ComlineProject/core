@@ -1,0 +1,24 @@
+struct Reading {
+    sensor: u32
+    value: f64
+}
+
+// No marker: the package's `unverified` covers what its `handshake = "none"`
+// gives up.
+protocol Telemetry {
+    function report(reading: Reading);
+    function ping();
+}
+
+// A marker of its own beside the package's: it covers bounded size, and the
+// package covers the handshake.
+protocol Uploads {
+    function put(@unverified(bounded_size = "firmware images") image: string);
+}
+
+// Its own handshake, which the package doesn't cover: it says why itself.
+@handshake = "none"
+@unverified = { schema_agreement = "the audit log is append only", encoding_agreement = "the audit log is append only" }
+protocol Audit {
+    function record(entry: char[max 128]);
+}

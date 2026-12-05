@@ -1,0 +1,14 @@
+# @unverified below the protocol (core#222, core#265): on an argument, a
+# function, a field, a struct, a type alias and an error, in the call form and
+# in the keyed form, reached from a protocol of another schema of the package
+# and from a second protocol. The scope each acknowledgement was made at is
+# frozen on the protocol (`unverified_scopes`), and an argument freezes its
+# own marker. The breaking change takes a function away.
+from migrations/corpus/unverified_inner
+id . f7a37a1b8ae9f3133c5dbe3db06e3eb6
+build
+release
+overlay shrunk
+build
+build
+release

@@ -1,0 +1,10 @@
+congregation unverified_inner
+specification_version = 1
+
+settings = { annotations = { unverified = { allowed = true } } }
+
+code_generation = {
+    languages = {
+        rust#1.85.0 = {}
+    }
+}

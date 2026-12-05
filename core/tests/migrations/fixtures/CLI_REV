@@ -5,7 +5,7 @@
 # installs `comline` at it with `cargo install --locked` and records it,
 # the core it links and the lockfile's digest in the format's PRODUCED_BY.
 #
-# Format 3's line is the CLI at core 5306ef0 (core master), which has the
-# core#321 fix; it still moves, in the format 4 pull request (#318), to the
-# CLI that pins the closing core.
-3 34b2c10251a8446452a9fe4754199cadd79f3bdd
+# Format 3's line is the CLI at core 76c34d8, format 3's closing core (core
+# master when the format 4 work was frozen for it, #318): the CLI whose
+# lockfile pins that core, and the one that wrote format 3's committed stores.
+3 901cac34a392d4d9b01950552d35c2b8b8026e66

@@ -1,0 +1,14 @@
+# Named connection sets (core#301): `@connection` on each protocol, one of them
+# in two sets, and a `connections` table in config.idp with a set that states
+# its own wire and handshake and one that leaves both to the package. Neither
+# is frozen in format 3 (membership enters the IR with core#302), so the store
+# is what the same package without them writes. The breaking change moves a
+# protocol to another set and takes a function away.
+from migrations/corpus/connection
+id . 194379b8926b69979044fadf48582729
+build
+release
+overlay regrouped
+build
+build
+release
