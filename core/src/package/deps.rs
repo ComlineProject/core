@@ -686,6 +686,7 @@ mod tests {
     use super::*;
     use crate::package::config::dependency::{Acceptance, ChainPin};
     use crate::schema::ir::frozen::unit::Guarantee;
+    use crate::schema::ir::frozen::unit_items;
 
     /// End to end: a consumer package whose schema `use`s a type from a
     /// `Path` dependency compiles, and the cross-package reference resolves
@@ -1079,7 +1080,7 @@ mod tests {
         let params = merged
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Protocol { parameters, .. } => Some(parameters.clone()),
+                FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(parameters.clone()),
                 _ => None,
             })
             .unwrap();
@@ -1151,7 +1152,7 @@ mod tests {
         let params = merged
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Protocol { parameters, .. } => Some(parameters.clone()),
+                FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(parameters.clone()),
                 _ => None,
             })
             .unwrap();

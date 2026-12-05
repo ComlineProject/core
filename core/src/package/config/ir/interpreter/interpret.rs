@@ -139,6 +139,7 @@ fn find_named_settings_block(
     name: &str,
 ) -> Result<Option<SettingsDict>, String> {
     use crate::schema::ir::frozen::unit::FrozenUnit as SchemaFrozenUnit;
+    use crate::schema::ir::frozen::unit_items;
 
     let mut found: Option<(SettingsDict, String)> = None;
     for schema in &dep_context.schema_contexts {
@@ -146,7 +147,7 @@ fn find_named_settings_block(
         let frozen_ref = schema_ref.frozen_schema.borrow();
         let Some(units) = frozen_ref.as_ref() else { continue };
         for unit in units {
-            let SchemaFrozenUnit::Settings { name: Some(n), values, .. } = unit else { continue };
+            let SchemaFrozenUnit::Settings(unit_items::Settings { name: Some(n), values, .. }) = unit else { continue };
             if n != name {
                 continue;
             }
