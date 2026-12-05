@@ -1,0 +1,13 @@
+{
+  "format": 3,
+  "pins": {
+    "chain": {
+      "p0": "blake3:10c442801126ca0dae0c3fa369f4fac3e9ae75b871b0fbfb7ad070684d7425aa",
+      "p1": "blake3:aea195f5141db84a4fda011d9b4db1f9533d1f80c4ff4ed0e5da439934f368a9"
+    },
+    "dependencies": {
+      "acme": "blake3:e8ffba46c5b58161ef992273e81c2ea7f0b0914615062fc00b0edac052777bb2",
+      "base": "blake3:9e461ae5795eb13957ab1ae12ff2c0440889ceb9935e52fc4789e622cfb42690"
+    }
+  }
+}
