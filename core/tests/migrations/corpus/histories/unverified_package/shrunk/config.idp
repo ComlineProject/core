@@ -1,0 +1,19 @@
+congregation unverified_package
+id = "2ac6f6df4819eb8ec42ebabcd1028c0b"
+specification_version = 1
+
+settings = { annotations = { unverified = { allowed = true } } }
+
+handshake = "none"
+wire = { format = "json@1" framing = "datagram@3" }
+
+unverified = {
+    schema_agreement = "the gateway pins schemas by contract, and a review checks them each release"
+    encoding_agreement = "the gateway pins the encodings with its schemas"
+}
+
+code_generation = {
+    languages = {
+        rust#1.85.0 = {}
+    }
+}
