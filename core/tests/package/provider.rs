@@ -3,6 +3,7 @@
 
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use comline_core::schema::ir::frozen::unit_items;
 
 const ALLOW_FRAMING: &str = "settings = { annotations = { framing = { allowed = true } } }\n";
 
@@ -34,7 +35,7 @@ fn a_client_provided_protocol_over_datagram2_is_frozen_with_its_side() {
     let parameters = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { parameters, .. } => Some(parameters),
+            FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(parameters),
             _ => None,
         })
         .unwrap();
@@ -103,7 +104,7 @@ fn a_framing_can_be_a_dictionary_naming_it() {
     let parameters = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { parameters, .. } => Some(parameters),
+            FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(parameters),
             _ => None,
         })
         .unwrap();

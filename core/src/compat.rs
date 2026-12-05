@@ -62,6 +62,7 @@ use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::diff::ConfigChange;
 use crate::package::config::ir::frozen::cas::blob::StoredConfigs;
+use crate::schema::ir::frozen::unit_items;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::diff::{
     analyze_package_changes_with, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
@@ -632,7 +633,7 @@ fn only_protocol(schemas: &Schemas, namespace: &str, name: &str) -> Schemas {
             units
                 .iter()
                 .filter(|u| match u {
-                    FrozenUnit::Protocol { name: n, .. } => here == namespace && n == name,
+                    FrozenUnit::Protocol(unit_items::Protocol { name: n, .. }) => here == namespace && n == name,
                     _ => true,
                 })
                 .cloned()
@@ -737,11 +738,11 @@ impl Loaded {
         let mut found = vec![];
         for units in &self.own {
             for unit in units {
-                if let FrozenUnit::Protocol { name, functions, parameters, .. } = unit {
+                if let FrozenUnit::Protocol(unit_items::Protocol { name, functions, parameters, .. }) = unit {
                     let functions = functions
                         .iter()
                         .filter_map(|f| match f {
-                            FrozenUnit::Function { name, parameters, .. } => {
+                            FrozenUnit::Function(unit_items::Function { name, parameters, .. }) => {
                                 Some((name.as_str(), parameters.as_slice()))
                             }
                             _ => None,
@@ -881,7 +882,7 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
     for units in &loaded.own {
         let namespace = schema_namespace(units).unwrap_or("");
         for unit in units {
-            let FrozenUnit::Protocol { name, parameters, .. } = unit else { continue };
+            let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
             let path = protocol_path(namespace, name);
             let h = history.protocols.iter().find(|p| p.path == path);
             // As this version recorded them, where it did.
@@ -1034,7 +1035,7 @@ impl<'a> Index<'a> {
             for units in schemas {
                 let ns = schema_namespace(units).unwrap_or("");
                 for unit in units {
-                    if let FrozenUnit::Error { ordinal, .. } = unit {
+                    if let FrozenUnit::Error(unit_items::Error { ordinal, .. }) = unit {
                         errors.insert((ns.to_string(), *ordinal), unit);
                     }
                 }
@@ -1161,7 +1162,7 @@ impl<'a, 'i> Builder<'a, 'i> {
             // A declaration's own names are written in its own schema, which
             // is where an alias's target is read too.
             TypeRef::Named(name) => match self.index.find(name, from) {
-                Some(Found { unit: FrozenUnit::TypeAlias { target, .. }, schema }) => {
+                Some(Found { unit: FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. }), schema }) => {
                     self.ty(target, schema, depth + 1)
                 }
                 Some(Found { unit, schema }) => Ty::Declared(self.declare(unit, schema, depth)),
@@ -1180,19 +1181,19 @@ impl<'a, 'i> Builder<'a, 'i> {
         self.seen.insert(key, i);
         self.declared.push(None);
         let declared = match unit {
-            FrozenUnit::Struct { fields, parameters, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { fields, parameters, .. }) => {
                 let fields = self.fields(fields, from, depth);
                 match max_depth(parameters) {
                     Some(max) => Declared::DepthLimited(fields, max),
                     None => Declared::Struct(fields),
                 }
             }
-            FrozenUnit::Error { fields, ordinal, name, .. } => Declared::Error {
+            FrozenUnit::Error(unit_items::Error { fields, ordinal, name, .. }) => Declared::Error {
                 ordinal: *ordinal,
                 name: name.clone(),
                 fields: self.fields(fields, from, depth),
             },
-            FrozenUnit::Enum { variants, .. } => {
+            FrozenUnit::Enum(unit_items::Enum { variants, .. }) => {
                 let mut names: Vec<String> = variants
                     .iter()
                     .filter_map(|v| match v {
@@ -1217,14 +1218,14 @@ impl<'a, 'i> Builder<'a, 'i> {
         let mut fields: Vec<&'a FrozenUnit> = fields.iter().collect();
         if !self.fields_ordered {
             fields.sort_by_key(|f| match f {
-                FrozenUnit::Field { name, .. } => name.as_str(),
+                FrozenUnit::Field(unit_items::Field { name, .. }) => name.as_str(),
                 _ => "",
             });
         }
         fields
             .into_iter()
             .filter_map(|f| match f {
-                FrozenUnit::Field { name, ty, optional, .. } => Some(Field {
+                FrozenUnit::Field(unit_items::Field { name, ty, optional, .. }) => Some(Field {
                     name: name.clone(),
                     ty: self.ty(ty, from, depth + 1),
                     optional: *optional,
@@ -1285,7 +1286,7 @@ fn shape_hash_with(
     calls_ordered: bool,
     by_id: bool,
 ) -> String {
-    let FrozenUnit::Protocol { functions, .. } = protocol else { return String::new() };
+    let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = protocol else { return String::new() };
     let states = |p: Option<&crate::encodings::Profile>, fact: &str, values: &[&str]| {
         p.and_then(|p| p.facts.get(fact)).is_some_and(|f| values.contains(&f.value.as_str()))
     };
@@ -1300,13 +1301,13 @@ fn shape_hash_with(
     let mut functions: Vec<&FrozenUnit> = functions.iter().collect();
     if !calls_ordered {
         functions.sort_by_key(|f| match f {
-            FrozenUnit::Function { name, .. } => name.as_str(),
+            FrozenUnit::Function(unit_items::Function { name, .. }) => name.as_str(),
             _ => "",
         });
     }
     let mut shaped = vec![];
     for function in functions {
-        let FrozenUnit::Function { name, arguments, _return, throws, parameters, .. } = function else {
+        let FrozenUnit::Function(unit_items::Function { name, arguments, _return, throws, parameters, .. }) = function else {
             continue;
         };
         let arguments =
@@ -1389,8 +1390,8 @@ mod tests {
     fn hash(code: &str, history: &ProtocolHistory, by_id: Option<bool>) -> String {
         let loaded = loaded(code);
         let index = Index::of(&loaded);
-        let protocol = loaded.own[0].iter().find(|u| matches!(u, FrozenUnit::Protocol { .. })).unwrap();
-        let FrozenUnit::Protocol { parameters, .. } = protocol else { unreachable!() };
+        let protocol = loaded.own[0].iter().find(|u| matches!(u, FrozenUnit::Protocol(_))).unwrap();
+        let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = protocol else { unreachable!() };
         let encodings = encodings_in_play(parameters, &StoredConfigs { own_stored: true, ..Default::default() });
         match by_id {
             None => shape_hash(protocol, "pkg::api", &index, &encodings, history),

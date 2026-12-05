@@ -1,6 +1,7 @@
 // Comprehensive IR generation tests
 
 use comline_core::schema::idl::grammar;
+use comline_core::schema::ir::frozen::unit_items;
 
 #[cfg(test)]
 mod ir_generation_tests {
@@ -28,7 +29,7 @@ struct User {
 
         // Validate it's a Struct with correct structure
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 assert_eq!(name, "User", "Struct name should be 'User'");
                 assert_eq!(fields.len(), 2, "Should have 2 fields");
             }
@@ -53,7 +54,7 @@ enum Status {
         assert_eq!(ir_units.len(), 1);
 
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum { name, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Enum(unit_items::Enum { name, .. }) => {
                 assert_eq!(name, "Status");
                 // Note: We'd check variants here, but currently just validating name
             }
@@ -79,7 +80,7 @@ settings Project {
         assert_eq!(ir_units.len(), 1);
 
         match &ir_units[0] {
-            FrozenUnit::Settings { docstring, name, values, .. } => {
+            FrozenUnit::Settings(unit_items::Settings { docstring, name, values, .. }) => {
                 use comline_core::settings::value::SettingsValue;
 
                 assert_eq!(name.as_deref(), Some("Project"));
@@ -110,7 +111,7 @@ struct Message {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
 
-        let FrozenUnit::Struct { parameters, fields, .. } = &ir_units[0] else {
+        let FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. }) = &ir_units[0] else {
             panic!("expected Struct, got {:?}", ir_units[0]);
         };
 
@@ -124,7 +125,7 @@ struct Message {
         ));
 
         // field-level @min=3
-        let FrozenUnit::Field { parameters: field_params, .. } = &fields[0] else {
+        let FrozenUnit::Field(unit_items::Field { parameters: field_params, .. }) = &fields[0] else {
             panic!("expected Field, got {:?}", fields[0]);
         };
         assert!(matches!(
@@ -135,10 +136,10 @@ struct Message {
 
         // field-level @validators=[Call(kwargs)] — one ValidatorRef per call,
         // name + kwargs kept structured.
-        let FrozenUnit::Field { parameters: rcpt_params, .. } = &fields[1] else {
+        let FrozenUnit::Field(unit_items::Field { parameters: rcpt_params, .. }) = &fields[1] else {
             panic!("expected Field, got {:?}", fields[1]);
         };
-        let FrozenUnit::ValidatorRef { name, args, .. } = &rcpt_params[0] else {
+        let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, .. }) = &rcpt_params[0] else {
             panic!("expected ValidatorRef, got {:?}", rcpt_params[0]);
         };
         assert_eq!(name, "StringBounds");
@@ -175,7 +176,7 @@ struct Message {
         );
 
         let value_of = |units: &[FrozenUnit]| -> ConfigValue {
-            let FrozenUnit::Protocol { parameters, .. } = &units[0] else {
+            let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = &units[0] else {
                 panic!("expected Protocol, got {:?}", units[0]);
             };
             match &parameters[0] {
@@ -206,10 +207,10 @@ protocol P {
 }
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
-        let FrozenUnit::Protocol { functions, .. } = &ir_units[0] else {
+        let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = &ir_units[0] else {
             panic!("expected Protocol, got {:?}", ir_units[0]);
         };
-        let FrozenUnit::Function { parameters, .. } = &functions[0] else {
+        let FrozenUnit::Function(unit_items::Function { parameters, .. }) = &functions[0] else {
             panic!("expected Function, got {:?}", functions[0]);
         };
 
@@ -248,7 +249,7 @@ validator StringBounds for string {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
 
-        let FrozenUnit::Validator { docstring, name, properties, expression_block, .. } = &ir_units[0]
+        let FrozenUnit::Validator(unit_items::Validator { docstring, name, properties, expression_block, .. }) = &ir_units[0]
         else {
             panic!("expected Validator, got {:?}", ir_units[0]);
         };
@@ -257,7 +258,7 @@ validator StringBounds for string {
         assert_eq!(properties.len(), 2);
         assert!(matches!(
             &properties[0],
-            FrozenUnit::Field { name, .. } if name == "min_chars"
+            FrozenUnit::Field(unit_items::Field { name, .. }) if name == "min_chars"
         ));
 
         // the validate block is captured as structured asserts
@@ -266,7 +267,7 @@ validator StringBounds for string {
         };
         assert_eq!(asserts.len(), 2);
 
-        let FrozenUnit::Assert { condition, message, references, .. } = &asserts[0] else {
+        let FrozenUnit::Assert(unit_items::Assert { condition, message, references, .. }) = &asserts[0] else {
             panic!("expected Assert, got {:?}", asserts[0]);
         };
         assert_eq!(condition, "value.length >= params.min_chars");
@@ -276,7 +277,7 @@ validator StringBounds for string {
         );
         assert_eq!(references, &["value.length", "params.min_chars"]);
 
-        let FrozenUnit::Assert { condition, references, .. } = &asserts[1] else {
+        let FrozenUnit::Assert(unit_items::Assert { condition, references, .. }) = &asserts[1] else {
             panic!("expected Assert, got {:?}", asserts[1]);
         };
         assert_eq!(
@@ -306,11 +307,11 @@ protocol UserService {
 
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol {
                 name,
                 functions,
                 ..
-            } => {
+            }) => {
                 assert_eq!(name, "UserService");
                 assert_eq!(functions.len(), 3);
             }
@@ -335,7 +336,7 @@ const MIN_VALUE: s8 = -128
 
         // Just verify types
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant { name, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Constant(unit_items::Constant { name, .. }) => {
                 assert_eq!(name, "MAX_USERS");
             }
             _ => panic!("Expected Constant unit"),
@@ -351,7 +352,7 @@ const MIN_VALUE: s8 = -128
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Import(path, _, _) => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Import(unit_items::Import { path, .. }) => {
                 assert_eq!(path, "std");
             }
             _ => panic!("Expected Import unit"),
@@ -373,7 +374,7 @@ struct Container {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 assert_eq!(name, "Container");
                 assert_eq!(fields.len(), 3);
             }
@@ -431,7 +432,7 @@ protocol Service {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 assert_eq!(functions.len(), 2);
             }
             _ => panic!("Expected Protocol"),
@@ -455,7 +456,7 @@ protocol EventService {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 assert_eq!(functions.len(), 2);
             }
             _ => panic!("Expected Protocol"),
@@ -476,24 +477,24 @@ protocol TxService {
 "#;
         let ir_units = IncrementalInterpreter::from_source(code);
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol { functions, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 match &functions[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         name,
                         _return,
                         ..
-                    } => {
+                    }) => {
                         assert_eq!(name, "commit");
                         assert_eq!(_return, &Some(TypeRef::Unit));
                     }
                     _ => panic!("Expected Function"),
                 }
                 match &functions[1] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Function(unit_items::Function {
                         name,
                         _return,
                         ..
-                    } => {
+                    }) => {
                         assert_eq!(name, "log");
                         assert_eq!(_return, &None);
                     }
@@ -512,7 +513,7 @@ protocol TxService {
         assert_eq!(ir_units.len(), 1);
 
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { span, fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { span, fields, .. }) => {
                 // The struct's span should cover the whole declaration.
                 assert_eq!(&code[span.0..span.1], "struct User {\n    id: u64\n    name: string\n}");
 
@@ -520,7 +521,7 @@ protocol TxService {
                 let field_spans: Vec<(usize, usize)> = fields
                     .iter()
                     .map(|f| match f {
-                        comline_core::schema::ir::frozen::unit::FrozenUnit::Field { span, .. } => *span,
+                        comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field { span, .. }) => *span,
                         _ => panic!("Expected Field"),
                     })
                     .collect();
@@ -548,10 +549,10 @@ struct Response {
         assert_eq!(ir_units.len(), 1);
 
         match &ir_units[0] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { fields, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { fields, .. }) => {
                 assert_eq!(fields.len(), 1);
                 match &fields[0] {
-                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field { ty, .. } => {
+                    comline_core::schema::ir::frozen::unit::FrozenUnit::Field(unit_items::Field { ty, .. }) => {
                         match ty {
                             comline_core::schema::ir::frozen::types::TypeRef::Union(members) => {
                                 assert_eq!(members.len(), 2);
@@ -590,7 +591,7 @@ struct Company {
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 3);
         match &ir_units[2] {
-            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct { name, .. } => {
+            comline_core::schema::ir::frozen::unit::FrozenUnit::Struct(unit_items::Struct { name, .. }) => {
                 assert_eq!(name, "Company");
             }
             _ => panic!("Expected Struct"),
@@ -616,7 +617,7 @@ struct Company {
         ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::TypeAlias { name: n, target, .. } if n == name => Some(target),
+                FrozenUnit::TypeAlias(unit_items::TypeAlias { name: n, target, .. }) if n == name => Some(target),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no TypeAlias named {name:?} in {ir_units:?}"))
@@ -629,8 +630,8 @@ struct Company {
         ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Struct { fields, .. } => match &fields[0] {
-                    FrozenUnit::Field { ty, .. } => Some(ty),
+                FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+                    FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty),
                     _ => None,
                 },
                 _ => None,
@@ -714,7 +715,7 @@ struct Company {
         let constant = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Constant { ty, .. } => Some(ty),
+                FrozenUnit::Constant(unit_items::Constant { ty, .. }) => Some(ty),
                 _ => None,
             })
             .expect("a Constant unit");
@@ -739,12 +740,12 @@ struct Company {
         let protocol = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Protocol { functions, .. } => Some(functions),
+                FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => Some(functions),
                 _ => None,
             })
             .expect("a Protocol unit");
         match &protocol[0] {
-            FrozenUnit::Function { arguments, _return, .. } => {
+            FrozenUnit::Function(unit_items::Function { arguments, _return, .. }) => {
                 assert_eq!(arguments[0].ty, TypeRef::Named("UserId".to_string()));
                 assert_eq!(_return, &Some(TypeRef::Named("UserId".to_string())));
             }
@@ -764,12 +765,12 @@ struct Company {
         let validator = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Validator { properties, .. } => Some(properties),
+                FrozenUnit::Validator(unit_items::Validator { properties, .. }) => Some(properties),
                 _ => None,
             })
             .expect("a Validator unit");
         match &validator[0] {
-            FrozenUnit::Field { ty, .. } => {
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => {
                 assert_eq!(ty, &TypeRef::Named("Count".to_string()));
             }
             other => panic!("Expected Field, got {:?}", other),
@@ -789,12 +790,12 @@ struct Company {
         let error = ir_units
             .iter()
             .find_map(|u| match u {
-                FrozenUnit::Error { fields, .. } => Some(fields),
+                FrozenUnit::Error(unit_items::Error { fields, .. }) => Some(fields),
                 _ => None,
             })
             .expect("an Error unit");
         match &error[0] {
-            FrozenUnit::Field { ty, .. } => {
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => {
                 assert_eq!(ty, &TypeRef::Named("UserId".to_string()));
             }
             other => panic!("Expected Field, got {:?}", other),

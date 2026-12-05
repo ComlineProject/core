@@ -7,6 +7,7 @@
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::compiler::bounds::{self, Foreign};
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified;
 
 const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
@@ -38,11 +39,11 @@ fn protocol_set(units: &[FrozenUnit], name: &str) -> Vec<Guarantee> {
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 name: n,
                 parameters,
                 ..
-            } if n == name => Some(unverified::frozen_set(parameters).to_vec()),
+            }) if n == name => Some(unverified::frozen_set(parameters).to_vec()),
             _ => None,
         })
         .unwrap()
@@ -102,7 +103,7 @@ fn a_marked_struct_no_protocol_reaches_is_walked_from_itself() {
     let units = build("@unverified(bounded_size = \"trees\")\nstruct Node {\n    children: Node[max 4]\n    data: string\n}\n").unwrap();
     assert!(units
         .iter()
-        .any(|u| matches!(u, FrozenUnit::Struct { name, .. } if name == "Node")));
+        .any(|u| matches!(u, FrozenUnit::Struct(unit_items::Struct { name, .. }) if name == "Node")));
 }
 
 #[test]

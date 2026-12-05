@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::frozen::types::TypeRef;
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::FrozenUnit;
 use super::validator::ImportLookup;
 
@@ -58,9 +59,9 @@ impl<'a> Local<'a> {
         let declared = units
             .iter()
             .filter_map(|unit| match unit {
-                FrozenUnit::Struct { name, .. }
-                | FrozenUnit::Enum { name, .. }
-                | FrozenUnit::TypeAlias { name, .. } => Some((name.as_str(), unit)),
+                FrozenUnit::Struct(unit_items::Struct { name, .. })
+                | FrozenUnit::Enum(unit_items::Enum { name, .. })
+                | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => Some((name.as_str(), unit)),
                 _ => None,
             })
             .collect();
@@ -81,11 +82,11 @@ impl<'a> Local<'a> {
         self.answers.insert(name.to_string(), None);
         let unit: Option<&'a FrozenUnit> = self.declared.get(name).copied();
         let carries = match unit {
-            Some(FrozenUnit::Struct { fields, .. }) => fields.iter().any(|field| match field {
-                FrozenUnit::Field { optional, ty, .. } => *optional || self.carries(ty),
+            Some(FrozenUnit::Struct(unit_items::Struct { fields, .. })) => fields.iter().any(|field| match field {
+                FrozenUnit::Field(unit_items::Field { optional, ty, .. }) => *optional || self.carries(ty),
                 _ => false,
             }),
-            Some(FrozenUnit::TypeAlias { target, .. }) => self.carries(target),
+            Some(FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. })) => self.carries(target),
             // An enum: an index or a name.
             Some(_) => true,
             // Not declared here: what the declaring schema says, and
@@ -112,24 +113,24 @@ pub(super) fn check_dataless_arrays(
     };
     for unit in units {
         match unit {
-            FrozenUnit::Struct { name, fields, .. } => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
                 for field in fields {
-                    if let FrozenUnit::Field { name: field, ty, span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: field, ty, span, .. }) = field {
                         check(ty, format!("Struct '{name}', field '{field}'"), Some(*span));
                     }
                 }
             }
             // A re-export slot is checked where it is declared.
-            FrozenUnit::Error { name, fields, imported_from: None, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, fields, imported_from: None, .. }) => {
                 for field in fields {
-                    if let FrozenUnit::Field { name: field, ty, span, .. } = field {
+                    if let FrozenUnit::Field(unit_items::Field { name: field, ty, span, .. }) = field {
                         check(ty, format!("Error '{name}', field '{field}'"), Some(*span));
                     }
                 }
             }
-            FrozenUnit::Protocol { name, functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) => {
                 for function in functions {
-                    let FrozenUnit::Function { name: function, arguments, _return, span, .. } =
+                    let FrozenUnit::Function(unit_items::Function { name: function, arguments, _return, span, .. }) =
                         function
                     else {
                         continue;
@@ -153,7 +154,7 @@ pub(super) fn check_dataless_arrays(
                     }
                 }
             }
-            FrozenUnit::TypeAlias { name, target, span, .. } => {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, span, .. }) => {
                 check(target, format!("Type alias '{name}'"), Some(*span));
             }
             _ => {}

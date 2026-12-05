@@ -4,6 +4,7 @@
 // is neither the package's change nor a version bump.
 
 use comline_core::package::build::cas::objects::{EntryMode, Tree};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::package::build::cas::ObjectStore;
 use comline_core::package::build::VersionBump;
 use tempfile::TempDir;
@@ -30,13 +31,13 @@ fn std_is_compared_by_reach_like_a_dependency() {
     use comline_core::package::build::cas::build::compare;
     use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
-    let unit = |name: &str| FrozenUnit::Struct {
+    let unit = |name: &str| FrozenUnit::Struct(unit_items::Struct {
         docstring: None,
         parameters: vec![],
         name: name.to_string(),
         fields: vec![],
         span: (0, 0),
-    };
+    });
     let own = vec![FrozenUnit::Namespace("api".into()), unit("Holder")];
     let std_before = vec![FrozenUnit::Namespace("std::extra".into()), unit("Existing")];
     let std_after = vec![FrozenUnit::Namespace("std::extra".into()), unit("Existing"), unit("Added")];

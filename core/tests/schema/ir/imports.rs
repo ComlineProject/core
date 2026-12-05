@@ -8,6 +8,7 @@ use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::utils::codemap::CodeMap;
 
 use std::cell::RefCell;
@@ -60,7 +61,7 @@ fn test_whole_schema_use_resolves_across_files() {
     assert!(
         frozen
             .iter()
-            .any(|unit| matches!(unit, FrozenUnit::Import(path, _, _) if path == "types")),
+            .any(|unit| matches!(unit, FrozenUnit::Import(unit_items::Import { path, .. }) if path == "types")),
         "Expected a resolved import of 'types', got {:?}",
         frozen
     );
@@ -82,7 +83,7 @@ fn test_symbol_use_resolves_to_declaring_schema() {
     assert!(
         frozen
             .iter()
-            .any(|unit| matches!(unit, FrozenUnit::Import(path, _, _) if path == "types::User")),
+            .any(|unit| matches!(unit, FrozenUnit::Import(unit_items::Import { path, .. }) if path == "types::User")),
         "Expected a resolved import of 'types::User', got {:?}",
         frozen
     );
@@ -109,7 +110,7 @@ fn test_multi_item_use_resolves_each_symbol() {
         assert!(
             frozen
                 .iter()
-                .any(|unit| matches!(unit, FrozenUnit::Import(path, _, _) if path == expected)),
+                .any(|unit| matches!(unit, FrozenUnit::Import(unit_items::Import { path, .. }) if path == expected)),
             "Expected a resolved import of '{}', got {:?}",
             expected,
             frozen
@@ -133,7 +134,7 @@ fn test_glob_use_resolves_namespace() {
     assert!(
         frozen
             .iter()
-            .any(|unit| matches!(unit, FrozenUnit::Import(path, _, _) if path == "types::*")),
+            .any(|unit| matches!(unit, FrozenUnit::Import(unit_items::Import { path, .. }) if path == "types::*")),
         "Expected a resolved glob import of 'types::*', got {:?}",
         frozen
     );
@@ -234,7 +235,7 @@ fn test_relative_glob_and_multi_imports_resolve() {
         frozen_units_for(&project, namespace)
             .into_iter()
             .filter_map(|unit| match unit {
-                FrozenUnit::Import(path, _, _) => Some(path),
+                FrozenUnit::Import(unit_items::Import { path, .. }) => Some(path),
                 _ => None,
             })
             .collect()
@@ -272,7 +273,7 @@ fn test_bare_prefix_glob_and_multi_imports_resolve() {
         frozen_units_for(&project, namespace)
             .into_iter()
             .filter_map(|unit| match unit {
-                FrozenUnit::Import(path, _, _) => Some(path),
+                FrozenUnit::Import(unit_items::Import { path, .. }) => Some(path),
                 _ => None,
             })
             .collect()
@@ -516,7 +517,7 @@ fn test_use_as_binds_the_alias() {
     assert!(
         frozen.iter().any(|unit| matches!(
             unit,
-            FrozenUnit::Import(path, alias, _)
+            FrozenUnit::Import(unit_items::Import { path, alias, .. })
                 if path == "types::User" && alias.as_deref() == Some("Account")
         )),
         "import should carry the alias, got {:?}",
@@ -546,7 +547,7 @@ fn error_slots(frozen: &[FrozenUnit]) -> Vec<(u16, String, Option<String>)> {
     frozen
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Error { name, ordinal, imported_from, .. } => {
+            FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from, .. }) => {
                 Some((*ordinal, name.clone(), imported_from.clone()))
             }
             _ => None,
@@ -558,12 +559,12 @@ fn only_function_throws(frozen: &[FrozenUnit]) -> Vec<u16> {
     frozen
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { functions, .. } => Some(functions),
+            FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => Some(functions),
             _ => None,
         })
         .and_then(|fns| {
             fns.iter().find_map(|f| match f {
-                FrozenUnit::Function { throws, .. } => Some(throws.clone()),
+                FrozenUnit::Function(unit_items::Function { throws, .. }) => Some(throws.clone()),
                 _ => None,
             })
         })
@@ -598,7 +599,7 @@ fn test_thrown_foreign_error_gets_a_reexport_slot() {
     let reexport = frozen
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Error { name, fields, message, .. } if name == "NotFound" => {
+            FrozenUnit::Error(unit_items::Error { name, fields, message, .. }) if name == "NotFound" => {
                 Some((fields.len(), message.clone()))
             }
             _ => None,
@@ -651,8 +652,8 @@ fn response_field_kind_value(
     frozen
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Struct { name, fields, .. } if name == "Response" => match &fields[0] {
-                FrozenUnit::Field { ty, .. } => Some(ty),
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) if name == "Response" => match &fields[0] {
+                FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty),
                 _ => None,
             },
             _ => None,
@@ -821,8 +822,8 @@ fn an_imported_constant_sizes_an_array() {
     interpret_context(&project).expect("an imported size should build");
     let frozen = frozen_units_for(&project, "api");
     let ty = frozen.iter().find_map(|u| match u {
-        FrozenUnit::Struct { fields, .. } => match &fields[0] {
-            FrozenUnit::Field { ty, .. } => Some(ty.to_string()),
+        FrozenUnit::Struct(unit_items::Struct { fields, .. }) => match &fields[0] {
+            FrozenUnit::Field(unit_items::Field { ty, .. }) => Some(ty.to_string()),
             _ => None,
         },
         _ => None,

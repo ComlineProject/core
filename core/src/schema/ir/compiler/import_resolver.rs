@@ -15,6 +15,7 @@ use crate::schema::ir::context::SchemaContext;
 use crate::utils::text::closest;
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::validation::constants::{fits, literal_value, primitive_bound, ResolvedConstant};
 use crate::schema::ir::frozen::unit::FrozenUnit;
 use crate::schema::ir::compiler::interpreter::incremental::freeze_validator_properties_sized;
@@ -531,7 +532,7 @@ pub fn declared_validator_properties(
             freeze_validator_properties_sized(v, &|n| size_constant(declarations, None, n))
                 .into_iter()
                 .map(|mut field| {
-                    if let FrozenUnit::Field { ty, .. } = &mut field {
+                    if let FrozenUnit::Field(unit_items::Field { ty, .. }) = &mut field {
                         *ty = resolve_local_aliases(declarations, ty);
                     }
                     field

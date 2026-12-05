@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use super::symbols::{SymbolTable, SymbolType};
 use super::validator::ImportLookup;
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::FrozenUnit;
 
 /// How many references in a row are followed before giving up: further than
@@ -125,7 +126,7 @@ impl<'a> Constants<'a> {
         let local = units
             .iter()
             .filter_map(|unit| match unit {
-                FrozenUnit::Constant { name, ty, value, .. } => {
+                FrozenUnit::Constant(unit_items::Constant { name, ty, value, .. }) => {
                     Some((name.as_str(), (ty, value.as_ref())))
                 }
                 _ => None,

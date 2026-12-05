@@ -8,6 +8,7 @@ use comline_catalog::Scope;
 use comline_core::diagnostics::Severity;
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified;
 
 const ALLOW: &str = "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n        }\n    }\n}\n";
@@ -74,9 +75,9 @@ fn params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUnit] {
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 name, parameters, ..
-            } if name == protocol => Some(parameters.as_slice()),
+            }) if name == protocol => Some(parameters.as_slice()),
             _ => None,
         })
         .unwrap()

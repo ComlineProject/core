@@ -42,6 +42,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::schema::ir::frozen::unit::{schema_namespace, FrozenUnit};
+use crate::schema::ir::frozen::unit_items;
 
 /// One `use` of a schema, as the IR freezes it: the path it resolved to and
 /// the alias it was given.
@@ -55,7 +56,7 @@ impl<'a> Import<'a> {
     /// The import `unit` is, if it is one.
     pub fn of(unit: &'a FrozenUnit) -> Option<Self> {
         match unit {
-            FrozenUnit::Import(path, alias, _) => Some(Import {
+            FrozenUnit::Import(unit_items::Import { path, alias, .. }) => Some(Import {
                 path,
                 alias: alias.as_deref(),
             }),
@@ -90,17 +91,17 @@ impl<'a> Import<'a> {
 /// declaration, a re-export slot of another schema's error not being one.
 pub fn declared_name(unit: &FrozenUnit) -> Option<&str> {
     match unit {
-        FrozenUnit::Struct { name, .. }
-        | FrozenUnit::Enum { name, .. }
-        | FrozenUnit::Protocol { name, .. }
-        | FrozenUnit::Constant { name, .. }
-        | FrozenUnit::Validator { name, .. }
-        | FrozenUnit::TypeAlias { name, .. }
-        | FrozenUnit::Error {
+        FrozenUnit::Struct(unit_items::Struct { name, .. })
+        | FrozenUnit::Enum(unit_items::Enum { name, .. })
+        | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
+        | FrozenUnit::Constant(unit_items::Constant { name, .. })
+        | FrozenUnit::Validator(unit_items::Validator { name, .. })
+        | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. })
+        | FrozenUnit::Error(unit_items::Error {
             name,
             imported_from: None,
             ..
-        } => Some(name),
+        }) => Some(name),
         _ => None,
     }
 }
@@ -109,10 +110,10 @@ pub fn declared_name(unit: &FrozenUnit) -> Option<&str> {
 fn is_type(unit: &FrozenUnit) -> bool {
     matches!(
         unit,
-        FrozenUnit::Struct { .. }
-            | FrozenUnit::Enum { .. }
-            | FrozenUnit::TypeAlias { .. }
-            | FrozenUnit::Error { .. }
+        FrozenUnit::Struct(_)
+            | FrozenUnit::Enum(_)
+            | FrozenUnit::TypeAlias(_)
+            | FrozenUnit::Error(_)
     )
 }
 
@@ -309,17 +310,17 @@ mod tests {
     use super::*;
 
     fn unit(name: &str) -> FrozenUnit {
-        FrozenUnit::Struct {
+        FrozenUnit::Struct(unit_items::Struct {
             docstring: None,
             parameters: vec![],
             name: name.to_string(),
             fields: vec![],
             span: (0, 0),
-        }
+        })
     }
 
     fn import(path: &str, alias: Option<&str>) -> FrozenUnit {
-        FrozenUnit::Import(path.to_string(), alias.map(str::to_string), (0, 0))
+        FrozenUnit::Import(unit_items::Import { path: path.to_string(), alias: alias.map(str::to_string), span: (0, 0) })
     }
 
     fn schema(namespace: &str, mut units: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
@@ -437,13 +438,13 @@ mod tests {
 
     #[test]
     fn what_is_no_type_is_said_so() {
-        let constant = FrozenUnit::Constant {
+        let constant = FrozenUnit::Constant(unit_items::Constant {
             docstring: None,
             name: "LIMIT".to_string(),
             ty: crate::schema::ir::frozen::types::TypeRef::Unit,
             value: None,
             span: (0, 0),
-        };
+        });
         let schemas = vec![
             schema("limits", vec![constant]),
             schema(

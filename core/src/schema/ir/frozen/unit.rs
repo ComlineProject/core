@@ -3,7 +3,7 @@
 // Crate Uses
 #[cfg(feature = "compiler")]
 use crate::schema::ir::context::SchemaContext;
-use crate::schema::ir::frozen::types::{Condition, Literal, TypeRef};
+use crate::schema::ir::frozen::types::TypeRef;
 
 // External Uses
 use serde_derive::{Serialize, Deserialize};
@@ -11,6 +11,9 @@ use serde_derive::{Serialize, Deserialize};
 
 #[cfg(feature = "compiler")]
 pub type FrozenContextWhole = (SchemaContext, Vec<FrozenUnit>);
+
+/// A byte range `(start, end)` in a schema's source.
+pub type Span = (usize, usize);
 
 
 // TODO: A lot of string instances could be &'a str, boxes could also get ditched, etc
@@ -33,66 +36,44 @@ pub enum FrozenUnit {
     // TODO: Are Tags really necessary anymore since we hash Frozen Units by blob, trees and commits?
     //       Tag here means the same tag concept that CapNProto has
     // Tag(String),
+
     Namespace(String),
+
     Name(String),
+    
     // Span is included in the hash/CAS identity deliberately: two schemas
     // that only differ in formatting/position should not be considered
     // content-identical.
     //
-    // `(resolved path, optional local alias, span)`. The alias is the `X` in
-    // `use ns::Name as X`; `None` for a plain `use` (the bare name it binds is
-    // then the path's trailing segment).
-    Import(String, Option<String>, (usize, usize)),
-    Constant {
-        docstring: Option<String>,
-        name: String,
-        ty: TypeRef,
-        /// `None` only for a value that isn't a literal at all (an
-        /// f-string), which validation rejects.
-        value: Option<Literal>,
-        span: (usize, usize),
-    },
+    // The alias is the `X` in `use ns::Name as X`; `None` for a plain `use`
+    // (the bare name it binds is then the path's trailing segment).
+    Import(super::unit_items::Import),
+    
+    Constant(super::unit_items::Constant),
+    
     /// One `@key` / `@key = value` annotation. `value` keeps the shape the
     /// author wrote (see [`ConfigValue`]); it used to be a flat
     /// `Option<String>` of already-rendered text, which could not tell
     /// `@framing = "datagram"` from `@framing = datagram`.
     Property {
         name: String,
-        value: ConfigValue
+        value: ConfigValue,
     },
+    
     /// A validator's `validate { ... }` block: the parsed asserts.
     ExpressionBlock {
-        asserts: Vec<FrozenUnit>
+        asserts: Vec<FrozenUnit>,
     },
+    
     /// One `assert(condition, message)` from a `validate` block.
-    Assert {
-        /// Canonical condition text, e.g. `value.length >= params.min_chars`.
-        condition: String,
-        /// The message template: `{path}` placeholders, `{{` / `}}` literal
-        /// braces.
-        message: String,
-        /// Every `root.seg...` member path used in the condition (`value.*`,
-        /// `params.*`, ...), for reference checking. Literals are not listed.
-        references: Vec<String>,
-        /// The condition as a tree, for a generator to emit the check from.
-        expr: Condition,
-        /// Where the message was written.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        message_span: Option<(usize, usize)>,
-        /// Paths a plain (non-f) message wrote like placeholders, which it
-        /// prints as written. Recorded for `validate` to warn about.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        uninterpolated: Vec<String>,
-    },
+    Assert(super::unit_items::Assert),
+    
     //
-    Enum {
-        docstring: Option<String>,
-        name: String,
-        variants: Vec<FrozenUnit>,
-        span: (usize, usize),
-    },
+    Enum(super::unit_items::Enum),
+
     /// A variant's name and where it was written.
-    EnumVariant(String, (usize, usize)),
+    EnumVariant(String, Span),
+    
     /// `name: None` = an unnamed block, applying implicitly to the whole
     /// schema file; `Some(name)` = a reusable preset, opted into
     /// per-declaration via `@settings = name`. `values` is the dotted-key
@@ -101,123 +82,25 @@ pub enum FrozenUnit {
     /// actually written - diagnostics-only, not part of `values`' own
     /// shape, so enforcement errors about a malformed leaf can point at its
     /// real origin instead of wherever it happened to be used.
-    Settings {
-        docstring: Option<String>,
-        name: Option<String>,
-        values: crate::settings::SettingsDict,
-        spans: crate::settings::SettingsSpans,
-    },
-    Struct {
-        docstring: Option<String>,
-        parameters: Vec<FrozenUnit>,
-        name: String,
-        fields: Vec<FrozenUnit>,
-        span: (usize, usize),
-    },
-    Protocol {
-        docstring: String,
-        parameters: Vec<FrozenUnit>,
-        name: String,
-        functions: Vec<FrozenUnit>,
-        span: (usize, usize),
-    },
-    Function {
-        docstring: String,
-        // `@key = value` function annotations (per-call settings: `@timeout_ms`,
-        // `@idempotent`, ...) as `Property { name, expression }`, same shape as
-        // `Protocol` / `Struct` carry. Open namespace - a consumer acts on the
-        // keys it knows and ignores the rest.
-        parameters: Vec<FrozenUnit>,
-        name: String,
-        // direction: Box<FrozenUnit>,
-        arguments: Vec<FrozenArgument>,
-        _return: Option<TypeRef>,
-        // The schema-global ordinal of each `error` this function can throw -
-        // resolved at freeze from the `! Name` reference to the matching
-        // `FrozenUnit::Error`'s `ordinal` (local or a re-exported import; see
-        // `Error::ordinal`). An unresolvable name still gets a stable slot.
-        throws: Vec<u16>,
-        span: (usize, usize),
-    },
-    Error {
-        docstring: Option<String>,
-        parameters: Vec<FrozenUnit>,
-        /// Schema-global error ordinal - this error's slot in the schema's
-        /// error space. Locally-declared errors take `0..N` in declaration
-        /// order; an imported error named by a `throws` gets the next slot as
-        /// a re-export. This is the `u16` that travels in the response
-        /// envelope. Append-only: an `error` is retired in place, its ordinal
-        /// never reordered or reused.
-        ordinal: u16,
-        /// `Some(ns)` when this unit is a re-export slot for an `error`
-        /// declared in another schema (`ns` = that schema's namespace, or
-        /// `<unresolved: Name>` if it could not be located); `None` for a
-        /// local `error` declaration.
-        imported_from: Option<String>,
-        name: String,
-        /// The message template: `{path}` placeholders, `{{` / `}}` literal
-        /// braces.
-        message: String,
-        fields: Vec<FrozenUnit>,
-        /// Where this `error` was written, when it was written *here*.
-        ///
-        /// `None` for a re-export slot (`imported_from: Some(_)`): that
-        /// declaration lives in another schema, so its span indexes another
-        /// file's source and underlining it would highlight an arbitrary
-        /// byte range of the wrong document. Also `None` for the
-        /// `<unresolved: Name>` placeholder a `throws` synthesises, which
-        /// was never written anywhere.
-        #[serde(default)]
-        span: Option<(usize, usize)>,
-        /// Where the message was written; `None` where `span` is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        message_span: Option<(usize, usize)>,
-        /// Paths a plain (non-f) message wrote like placeholders, which it
-        /// prints as written. Recorded for `validate` to warn about.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        uninterpolated: Vec<String>,
-    },
-    Validator {
-        docstring: Option<String>,
-        properties: Vec<FrozenUnit>,
-        name: String,
-        /// The types after `for`. Empty only for a validator written
-        /// without `for`, which validation rejects.
-        targets: Vec<TypeRef>,
-        expression_block: Box<FrozenUnit>,
-        /// Always present - a `validator` is only ever frozen from a local
-        /// declaration, never re-exported the way an `error` is.
-        #[serde(default)]
-        span: (usize, usize),
-        /// Where its `validate { ... }` block was written, if it has one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        validate_span: Option<(usize, usize)>,
-    },
+    Settings(super::unit_items::Settings),
+    
+    Struct(super::unit_items::Struct),
+    
+    Protocol(super::unit_items::Protocol),
+    
+    Function(super::unit_items::Function),
+    
+    Error(super::unit_items::Error),
+
+    Validator(super::unit_items::Validator),
+
     /// A validator applied to a field via `@validators = [Name(k = v, ...)]`.
-    /// One per call in the list; `args` holds a `Property { name, expression }`
+    /// One per call in the list; `args` holds a `Property { name, value }`
     /// per keyword argument.
-    ValidatorRef {
-        name: String,
-        args: Vec<FrozenUnit>,
-        /// The validator's name where it's called, for diagnostics; `(0, 0)`
-        /// when unknown.
-        #[serde(default)]
-        span: (usize, usize),
-        /// Each argument's name where it's written, by index into `args`;
-        /// empty when unknown.
-        #[serde(default)]
-        arg_spans: Vec<(usize, usize)>,
-    },
-    Field {
-        docstring: Option<String>,
-        parameters: Vec<FrozenUnit>,
-        optional: bool,
-        name: String,
-        ty: TypeRef,
-        /// `= value`, when one was written.
-        default: Option<Literal>,
-        span: (usize, usize),
-    },
+    ValidatorRef(super::unit_items::ValidatorRef),
+
+    Field(super::unit_items::Field),
+    
     /// A `type NAME = TARGET` declaration - transparent like Rust's own
     /// `type` (not a newtype): `target` is frozen exactly as written (by
     /// name, one level - an alias-of-alias's own target stays a `Named`
@@ -228,17 +111,8 @@ pub enum FrozenUnit {
     /// alias declaration itself (`pub type NAME = ...;`,
     /// `export type NAME = ...;`) - to pick it up correctly; no other
     /// codegen path changes.
-    TypeAlias {
-        docstring: Option<String>,
-        /// The alias's annotations (`@validators`, `@deprecated`), frozen
-        /// as a field's are. Its validators are stored here once, not
-        /// copied onto each use; a generator resolves them per use.
-        #[serde(default)]
-        parameters: Vec<FrozenUnit>,
-        name: String,
-        target: TypeRef,
-        span: (usize, usize),
-    },
+    TypeAlias(super::unit_items::TypeAlias),
+
     /// `@deprecated`, frozen with its *semantics* rather than its syntax -
     /// is-deprecated plus an optional message, which is what
     /// `deprecation_of`'s consumers want. [`ConfigValue`] now carries
@@ -246,6 +120,7 @@ pub enum FrozenUnit {
     /// longer the only typed one; it stays because the semantic view is a
     /// different thing from the syntactic one.
     Deprecated(DeprecatedValue),
+
     /// The guarantees a protocol marked `@unverified` gives up, worked out
     /// by core when it was built (see [`crate::schema::ir::unverified`]).
     /// Sits in the protocol's `parameters` beside the `@unverified` reason.
@@ -254,25 +129,29 @@ pub enum FrozenUnit {
     Unverified(Vec<Guarantee>),
 }
 
+use super::unit_items;
+
 impl FrozenUnit {
     /// Every type this unit holds, and the units under it: a field's, a
     /// function's arguments and return, an alias's target, a validator's
     /// targets and properties, a constant's.
     pub fn for_each_type<'a>(&'a self, f: &mut dyn FnMut(&'a TypeRef)) {
         match self {
-            FrozenUnit::Constant { ty, .. } | FrozenUnit::Field { ty, .. } => f(ty),
-            FrozenUnit::TypeAlias { target, .. } => f(target),
-            FrozenUnit::Struct { fields, .. } | FrozenUnit::Error { fields, .. } => {
+            FrozenUnit::Constant(unit_items::Constant { ty, .. })
+            | FrozenUnit::Field(unit_items::Field { ty, .. }) => f(ty),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. }) => f(target),
+            FrozenUnit::Struct(unit_items::Struct { fields, .. })
+            | FrozenUnit::Error(unit_items::Error { fields, .. }) => {
                 for field in fields {
                     field.for_each_type(f);
                 }
             }
-            FrozenUnit::Protocol { functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 for function in functions {
                     function.for_each_type(f);
                 }
             }
-            FrozenUnit::Function { arguments, _return, .. } => {
+            FrozenUnit::Function(unit_items::Function { arguments, _return, .. }) => {
                 for argument in arguments {
                     f(&argument.ty);
                 }
@@ -280,7 +159,7 @@ impl FrozenUnit {
                     f(ty);
                 }
             }
-            FrozenUnit::Validator { properties, targets, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { properties, targets, .. }) => {
                 for property in properties {
                     property.for_each_type(f);
                 }
@@ -295,19 +174,21 @@ impl FrozenUnit {
     /// [`for_each_type`](Self::for_each_type), to change them.
     pub fn for_each_type_mut(&mut self, f: &mut dyn FnMut(&mut TypeRef)) {
         match self {
-            FrozenUnit::Constant { ty, .. } | FrozenUnit::Field { ty, .. } => f(ty),
-            FrozenUnit::TypeAlias { target, .. } => f(target),
-            FrozenUnit::Struct { fields, .. } | FrozenUnit::Error { fields, .. } => {
+            FrozenUnit::Constant(unit_items::Constant { ty, .. })
+            | FrozenUnit::Field(unit_items::Field { ty, .. }) => f(ty),
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. }) => f(target),
+            FrozenUnit::Struct(unit_items::Struct { fields, .. })
+            | FrozenUnit::Error(unit_items::Error { fields, .. }) => {
                 for field in fields {
                     field.for_each_type_mut(f);
                 }
             }
-            FrozenUnit::Protocol { functions, .. } => {
+            FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => {
                 for function in functions {
                     function.for_each_type_mut(f);
                 }
             }
-            FrozenUnit::Function { arguments, _return, .. } => {
+            FrozenUnit::Function(unit_items::Function { arguments, _return, .. }) => {
                 for argument in arguments {
                     f(&mut argument.ty);
                 }
@@ -315,7 +196,7 @@ impl FrozenUnit {
                     f(ty);
                 }
             }
-            FrozenUnit::Validator { properties, targets, .. } => {
+            FrozenUnit::Validator(unit_items::Validator { properties, targets, .. }) => {
                 for property in properties {
                     property.for_each_type_mut(f);
                 }

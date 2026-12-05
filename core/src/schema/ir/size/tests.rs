@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::schema::ir::frozen::types::{PrimitiveType as P, TypeRef};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
 fn packed() -> &'static Sizes {
@@ -43,7 +44,7 @@ fn list(element: TypeRef, max: u64) -> TypeRef {
 }
 
 fn field(name: &str, ty: TypeRef, optional: bool) -> FrozenUnit {
-    FrozenUnit::Field {
+    FrozenUnit::Field(unit_items::Field {
         docstring: None,
         parameters: vec![],
         optional,
@@ -51,7 +52,7 @@ fn field(name: &str, ty: TypeRef, optional: bool) -> FrozenUnit {
         ty,
         default: None,
         span: (0, 0),
-    }
+    })
 }
 
 fn depth(limit: i64) -> Vec<FrozenUnit> {
@@ -59,32 +60,32 @@ fn depth(limit: i64) -> Vec<FrozenUnit> {
 }
 
 fn structure(name: &str, fields: Vec<FrozenUnit>, max_depth: Option<i64>) -> FrozenUnit {
-    FrozenUnit::Struct {
+    FrozenUnit::Struct(unit_items::Struct {
         docstring: None,
         parameters: max_depth.map(depth).unwrap_or_default(),
         name: name.to_string(),
         fields,
         span: (0, 0),
-    }
+    })
 }
 
 fn unit_enum(name: &str, variants: &[&str]) -> FrozenUnit {
-    FrozenUnit::Enum {
+    FrozenUnit::Enum(unit_items::Enum {
         docstring: None,
         name: name.to_string(),
         variants: variants.iter().map(|v| FrozenUnit::EnumVariant(v.to_string(), (0, 0))).collect(),
         span: (0, 0),
-    }
+    })
 }
 
 fn alias(name: &str, target: TypeRef) -> FrozenUnit {
-    FrozenUnit::TypeAlias {
+    FrozenUnit::TypeAlias(unit_items::TypeAlias {
         docstring: None,
         parameters: vec![],
         name: name.to_string(),
         target,
         span: (0, 0),
-    }
+    })
 }
 
 fn schema(namespace: &str, mut units: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
@@ -258,8 +259,8 @@ fn an_alias_is_what_it_names_across_schemas() {
     let api = schema(
         "api",
         vec![
-            FrozenUnit::Import("types::Name".to_string(), Some("Label".to_string()), (0, 0)),
-            FrozenUnit::Import("types::Card".to_string(), None, (0, 0)),
+            FrozenUnit::Import(unit_items::Import { path: "types::Name".to_string(), alias: Some("Label".to_string()), span: (0, 0) }),
+            FrozenUnit::Import(unit_items::Import { path: "types::Card".to_string(), alias: None, span: (0, 0) }),
             structure("Order", vec![field("label", named("Label"), false), field("card", named("Card"), false)], None),
         ],
     );
@@ -279,12 +280,12 @@ fn what_cant_be_sized_is_none() {
         assert_eq!(alone(&TypeRef::Union(vec![prim(P::U8), prim(P::String)]), rules), None, "a union");
         assert_eq!(alone(&named("Missing"), rules), None, "a name that doesn't resolve");
         // An enum with fields holds values: its variants aren't names alone.
-        let holding = FrozenUnit::Enum {
+        let holding = FrozenUnit::Enum(unit_items::Enum {
             docstring: None,
             name: "Shape".to_string(),
             variants: vec![FrozenUnit::EnumVariant("Dot".to_string(), (0, 0)), field("Circle", prim(P::F32), false)],
             span: (0, 0),
-        };
+        });
         assert_eq!(in_schema(vec![holding], &named("Shape"), rules), None, "an enum with fields");
         assert_eq!(in_schema(vec![unit_enum("Never", &[])], &named("Never"), rules), None, "an enum with no variant");
         // A struct holding one has none either.

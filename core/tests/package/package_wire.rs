@@ -7,6 +7,7 @@ use comline_core::schema::idl::parse::parse_schema;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::package_wire::apply_package_wire;
 
 /// A package with `config_lines`, and `schemas` as `(namespace, source)`.
@@ -57,7 +58,7 @@ fn both(config_lines: &str, schemas: &[(&str, &str)]) -> Vec<(Vec<FrozenUnit>, V
 /// A protocol's frozen `key` parameter.
 fn property(units: &[FrozenUnit], protocol: &str, key: &str) -> Option<ConfigValue> {
     units.iter().find_map(|u| match u {
-        FrozenUnit::Protocol { name, parameters, .. } if name == protocol => parameters.iter().find_map(|p| match p {
+        FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == protocol => parameters.iter().find_map(|p| match p {
             FrozenUnit::Property { name, value } if name == key => Some(value.clone()),
             _ => None,
         }),

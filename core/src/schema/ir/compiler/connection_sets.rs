@@ -38,6 +38,7 @@ use crate::schema::idl::annotations::{self, FramingValue, HandshakeValue, CONNEC
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
 use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
 use crate::schema::ir::unverified::{framing_fact, Encodings};
 
@@ -246,9 +247,9 @@ pub fn with_gate_units(
 ) -> Vec<FrozenUnit> {
     let mut gated = units.to_vec();
     for unit in &mut gated {
-        if let FrozenUnit::Protocol {
+        if let FrozenUnit::Protocol(unit_items::Protocol {
             name, parameters, ..
-        } = unit
+        }) = unit
         {
             if protocols
                 .iter()

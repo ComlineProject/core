@@ -7,6 +7,7 @@ use comline_catalog::Scope;
 use comline_core::inspect;
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenArgument, FrozenUnit, Guarantee};
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::unverified::{self, Acknowledgement};
 
 const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
@@ -49,9 +50,9 @@ fn params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUnit] {
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 name, parameters, ..
-            } if name == protocol => Some(parameters.as_slice()),
+            }) if name == protocol => Some(parameters.as_slice()),
             _ => None,
         })
         .unwrap()
@@ -124,8 +125,8 @@ fn the_argument_keeps_its_marker_frozen_beside_it() {
     let arguments = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { functions, .. } => match &functions[0] {
-                FrozenUnit::Function { arguments, .. } => Some(arguments.clone()),
+            FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => match &functions[0] {
+                FrozenUnit::Function(unit_items::Function { arguments, .. }) => Some(arguments.clone()),
                 _ => None,
             },
             _ => None,

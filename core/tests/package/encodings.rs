@@ -7,6 +7,7 @@ use std::path::Path;
 use comline_core::encodings::{EncodingKind, EncodingMapping};
 use comline_core::package::build::{compile_package, PackageSources};
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use comline_core::schema::ir::frozen::unit_items;
 
 const FRAMING_PROFILE: &str = r#"{
   "name": "com.acme.lines@1",
@@ -314,7 +315,7 @@ fn compile_protocol(
     let set = units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { name, parameters, .. } if name == "P" => {
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "P" => {
                 Some(unverified::frozen_set(parameters).to_vec())
             }
             _ => None,
@@ -334,7 +335,7 @@ fn frozen_reasons_of(config: &str, schema: &str, files: &[(&str, &str)]) -> Vec<
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol { name, parameters, .. } if name == "P" => Some(unverified::frozen_reasons(parameters)),
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "P" => Some(unverified::frozen_reasons(parameters)),
             _ => None,
         })
         .unwrap()
