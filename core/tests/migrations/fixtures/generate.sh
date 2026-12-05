@@ -21,6 +21,15 @@
 #                                  # test (core/tests/migrations/
 #                                  # differential), which runs it itself
 #
+# A format's directory also holds golden-pins.json: the pin `comline deps pin`
+# writes for each path dependency of the histories' sources (the packages they
+# declare, in the package that depends on it), by the same CLI. --check and
+# --self-check cover it with the stores.
+#
+# After an `overlay` a config.idp it replaced has to carry its package's `id`:
+# a build of one without writes a random id, and the store would not be the
+# same twice. The script fails on an overlay whose config.idp has none.
+#
 # Nothing in core builds a store except this script, and only its CI job
 # (.github/workflows/migration-fixtures.yml) runs it. It installs `comline`
 # at the revision CLI_REV records for the format, with that revision's
@@ -144,10 +153,15 @@ add_id() {
   local config="$1" id="$2"
   [[ "$id" =~ ^[0-9a-f]{32}$ ]] || die "an id is 32 lowercase hex digits, not '$id'"
   [[ -f "$config" ]] || die "no $config to give an id"
-  ! grep -q '^[[:space:]]*id[[:space:]]*=' "$config" || die "$config has an id already"
+  ! has_id "$config" || die "$config has an id already"
   awk -v id="$id" '{ print } !done && /^congregation[ \t]/ { print "id = \"" id "\""; done = 1 }
     END { if (!done) exit 1 }' "$config" > "$config.new" || die "$config has no congregation line"
   mv "$config.new" "$config"
+}
+
+# Whether a config.idp carries an `id`.
+has_id() {
+  grep -q '^[[:space:]]*id[[:space:]]*=' "$1"
 }
 
 # A path a history names stays inside the working tree.
@@ -199,6 +213,12 @@ run_history() {
         inside "$arg"
         [[ -d "$dir/$arg" ]] || die "history $name: overlay $arg: no such directory"
         cp -R "$dir/$arg/." "$work/"
+        # A config the overlay replaces keeps its package's id: a build of a
+        # config without one writes a random one, and the store is no longer
+        # a function of the history.
+        while IFS= read -r config; do
+          has_id "$config" || die "history $name: overlay $arg: ${config#"$dir/"} has no \`id =\` line, so the next build would write a random package id: add the package's id to it"
+        done < <(find "$dir/$arg" -name config.idp -type f | sort)
         ;;
       remove) inside "$arg"; rm -rf "${work:?}/$arg" ;;
       build) comline build ;;
@@ -218,6 +238,123 @@ run_history() {
   done
 }
 
+# The path dependencies a config.idp declares, one `<name> <TAB> <path> <TAB>
+# <hash>` line each (the hash is empty until the dependency is pinned): the
+# entries of its `dependencies` block, which are the ones at its first level.
+dependencies_of() {
+  awk '
+    /^dependencies[ \t]*=[ \t]*\{/ { inside = 1; depth = 0; name = "" }
+    inside {
+      line = $0
+      if (depth == 1 && match(line, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*=/)) {
+        name = line
+        sub(/^[ \t]*/, "", name)
+        sub(/[ \t]*=.*/, "", name)
+        order[++count] = name
+      }
+      if (name != "" && depth >= 1) {
+        if (match(line, /path[ \t]*=[ \t]*"[^"]*"/)) {
+          found = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", found); sub(/"$/, "", found)
+          path[name] = found
+        }
+        if (match(line, /hash[ \t]*=[ \t]*"[^"]*"/)) {
+          found = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", found); sub(/"$/, "", found)
+          hash[name] = found
+        }
+      }
+      opened = gsub(/\{/, "{", line); closed = gsub(/\}/, "}", line)
+      depth += opened - closed
+      if (depth <= 0) inside = 0
+    }
+    END { for (i = 1; i <= count; i++) if (path[order[i]] != "") printf "%s\t%s\t%s\n", order[i], path[order[i]], hash[order[i]] }
+  ' "$1"
+}
+
+# A history's working tree as it starts: the source it is `from`, with the ids
+# its `id` lines give, and nothing a build or an overlay did.
+start_tree() {
+  local dir="$1" work="$2" verb arg rest
+  rm -rf "$work"
+  mkdir -p "$work"
+  while read -r verb arg rest || [[ -n "$verb" ]]; do
+    case "$verb" in
+      '' | '#'*) continue ;;
+      from)
+        inside "$arg"
+        [[ -d "$tests/$arg" ]] || die "history $(basename "$dir"): from $arg: no such directory under core/tests"
+        cp -R "$tests/$arg/." "$work/"
+        ;;
+      id) inside "$arg"; add_id "$work/$arg/config.idp" "$rest" ;;
+      package) ;;
+      *) break ;;
+    esac
+  done < "$dir/history"
+}
+
+# `comline deps pin <dep>` in the package that depends on it, on a fresh copy
+# of the history's source, and the hash it writes into that config.idp.
+pin_of() {
+  local bin="$1" dir="$2" scratch="$3" dependant="$4" dep="$5"
+  local name work log hash
+  name="$(basename "$dir")"
+  work="$scratch/pins/$name/work"
+  log="$scratch/pins/$name/$dependant-$dep.log"
+  mkdir -p "$scratch/home"
+  start_tree "$dir" "$work"
+  if ! env -u USERNAME -u LOGNAME USER=comline-fixtures HOME="$scratch/home" LC_ALL=C TZ=UTC NO_COLOR=1 \
+    SOURCE_DATE_EPOCH="$epoch_start" "$bin" --plain --path "$work/$dependant" deps pin "$dep" > "$log" 2>&1; then
+    echo "history $name: comline deps pin $dep (in $dependant) failed:" >&2
+    cat "$log" >&2
+    exit 1
+  fi
+  hash="$(dependencies_of "$work/$dependant/config.idp" | awk -F'\t' -v dep="$dep" '$1 == dep { print $3 }')"
+  [[ "$hash" =~ ^blake3:[0-9a-f]{64}$ ]] || die "history $name: deps pin $dep (in $dependant) wrote no pin to its config.idp (got '$hash')"
+  echo "$hash"
+}
+
+# golden-pins.json: the pin of every path dependency of a history's source, as
+# the CLI of the format writes it (`comline deps pin`, run in the package that
+# depends on it): what a pin made then is, for the pin check of the formats
+# after it. The dependencies are the ones the sources declare.
+write_pins() {
+  local format="$1" out="$2" scratch="$3"; shift 3
+  local bin dir name config dependant dep path hash pin lines="$scratch/pins.tsv"
+  bin="$(cli_binary "$format")"
+  : > "$lines"
+  for dir in "$@"; do
+    name="$(basename "$dir")"
+    start_tree "$dir" "$scratch/pins/$name/discover"
+    while IFS= read -r config; do
+      dependant="${config#"$scratch/pins/$name/discover/"}"
+      dependant="${dependant%config.idp}"
+      dependant="${dependant%/}"
+      dependant="${dependant:-.}"
+      while IFS=$'\t' read -r dep path hash; do
+        pin="$(pin_of "$bin" "$dir" "$scratch" "$dependant" "$dep")"
+        printf '%s\t%s\t%s\n' "$name" "$dep" "$pin" >> "$lines"
+      done < <(dependencies_of "$config")
+    done < <(find "$scratch/pins/$name/discover" -name config.idp -type f | sort)
+  done
+  LC_ALL=C sort -t$'\t' -k1,1 -k2,2 "$lines" | awk -F'\t' -v format="$format" '
+    {
+      if (!($1 in seen)) { seen[$1] = 1; groups[++total] = $1 }
+      items[$1, ++count[$1]] = $2 "\t" $3
+    }
+    END {
+      printf "{\n  \"format\": %s,\n  \"pins\": {", format
+      for (i = 1; i <= total; i++) {
+        group = groups[i]
+        printf "%s\n    \"%s\": {", (i > 1 ? "," : ""), group
+        for (j = 1; j <= count[group]; j++) {
+          split(items[group, j], pair, "\t")
+          printf "%s\n      \"%s\": \"%s\"", (j > 1 ? "," : ""), pair[1], pair[2]
+        }
+        printf "\n    }"
+      }
+      printf "%s}\n}\n", (total > 0 ? "\n  " : "")
+    }' > "$out/golden-pins.json"
+}
+
 # Generate every history (or the ones named) for a format into `$out`.
 generate_into() {
   local format="$1" out="$2" scratch="$3"; shift 3
@@ -227,6 +364,7 @@ generate_into() {
   for dir in "$@"; do
     run_history "$bin" "$dir" "$out" "$scratch"
   done
+  write_pins "$format" "$out" "$scratch" "$@"
 }
 
 all_histories() {
@@ -344,7 +482,8 @@ case "$mode" in
       for name in $(sed 's|^\./||' "$scratch/fresh.txt"); do
         same "$dest/$name" "$scratch/f$format/$name" || die "format $format: the store of $name differs from a regeneration"
       done
-      echo "format $format: ${#histories_of[@]} stores are what CLI $rev writes"
+      same "$dest/golden-pins.json" "$scratch/f$format/golden-pins.json" || die "format $format: golden-pins.json differs from a regeneration"
+      echo "format $format: ${#histories_of[@]} stores and golden-pins.json are what CLI $rev writes"
     done
     ;;
 esac
