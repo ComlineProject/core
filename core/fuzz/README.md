@@ -83,10 +83,9 @@ fixtures, the examples) into `corpus/<target>/`, and `seeds/store_migrate/` into
 each distinct blob (under 1000 bytes) of the stores the CLI builds from the fixture histories
 (`tests/migrations/fixtures/generate.sh`, the only thing that builds a store), the role's index and
 then the blob. They are extracted from those stores and nothing here builds one: `store_seeds` only
-reads stores. Today `generate.sh` writes them into a scratch copy of the tree (they are not
-committed yet); once the format 4 pull request commits `tests/migrations/stores/`, they are
-extracted from there. Format 3 is frozen, so they don't go stale; to regenerate them, or to add a
-format's:
+reads stores. The stores are committed (`core/tests/migrations/stores/format-N/`, written by
+`generate.sh`), and the seeds are extracted from there. Format 3 is frozen, so they don't go stale;
+to regenerate them, or to add a format's:
 
 ```sh
 bash core/tests/migrations/fixtures/generate.sh     # writes core/tests/migrations/stores/format-N/

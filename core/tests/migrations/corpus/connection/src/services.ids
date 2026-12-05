@@ -1,0 +1,21 @@
+struct Status {
+    code: u16
+    text: char[max 64]
+}
+
+@connection = admin
+protocol Ops {
+    function restart();
+    function status() -> Status;
+}
+
+@connection = [admin, public]
+protocol Health {
+    function ping();
+}
+
+@connection = public
+protocol Chat {
+    function send(text: char[max 256]);
+    function history(count: u8) -> Status;
+}

@@ -1,0 +1,21 @@
+// A struct's marker is a type marker: it covers the struct wherever the
+// package uses it, in this schema or another.
+@unverified(bounded_size = "legacy blob")
+struct Attachment {
+    data: string
+}
+
+@unverified = { bounded_size = "free text" }
+type Note = string
+
+struct Draft {
+    @unverified(bounded_size = "markdown body")
+    body: string
+    title: char[max 64]
+}
+
+@unverified(bounded_size = "diagnostic text")
+error TooLarge {
+    message = "too large"
+    detail: string
+}

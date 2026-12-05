@@ -1,0 +1,18 @@
+# The package's own `unverified` (core#241), beside `handshake = "none"`: it
+# covers an unmarked protocol (`Telemetry`), one whose marker covers only what
+# the package doesn't (`Uploads`), and is not what a protocol with its own
+# handshake (`Audit`) is covered by. Each covered protocol freezes the
+# package's reasons (`unverified_package`). The second build rewords both of
+# the package's reasons (a patch-level `Changed @unverified_package`) and takes
+# a function away (the breaking change). Its config is replaced by one that
+# carries the package's id, the same as the first build's: a build of a config
+# without an `id` writes a random one, so each overlay of a config keeps it
+# (as histories/test and histories/tour do).
+from migrations/corpus/unverified_package
+id . 2ac6f6df4819eb8ec42ebabcd1028c0b
+build
+release
+overlay shrunk
+build
+build
+release

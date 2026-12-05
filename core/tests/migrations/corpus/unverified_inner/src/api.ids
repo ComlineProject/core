@@ -1,0 +1,19 @@
+use package::models::Attachment
+use package::models::Draft
+use package::models::Note
+use package::models::TooLarge
+
+protocol Mail {
+    function send(@unverified(bounded_size = "legacy blob") raw: string, to: char[max 64]);
+
+    @unverified(bounded_size = "cover letters")
+    function compose(subject: string, body: string) -> string;
+
+    function attach(attachment: Attachment);
+    function note(text: Note);
+    function save(draft: Draft) -> () ! TooLarge;
+}
+
+protocol Archive {
+    function keep(text: Note, attachment: Attachment);
+}
