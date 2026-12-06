@@ -170,3 +170,10 @@ commit = "core#268, step 1.2"
 date = "2026-11-15"
 added = "root `produced_by` blob: the core and specification versions that wrote the version (reserved: nothing writes it)"
 absent = "unknown: not the reading core's, not defaulted"
+
+[[row]]
+id = "3.23"
+commit = "core#339"
+date = "2026-12-07"
+added = "`manifest`: the content hash under scheme v3, which leaves the schemas' spans out"
+absent = "a v2 hash, spans included. Nothing reads it back"

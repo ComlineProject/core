@@ -6,22 +6,25 @@ use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::schema::ir::frozen::unit::FrozenUnit;
 use crate::schema::ir::frozen::unit_items;
+use crate::schema::ir::frozen::identity;
 use eyre::Result;
 
 /// A canonical, cross-language-stable digest of one schema's frozen units:
 /// BLAKE3 over their CBOR encoding — the same serialization the CAS uses
-/// for blobs (see [`frozen_unit_to_blob`]) — folded to 64 bits for the
-/// connection handshake's `ir_hash`.
+/// for blobs (see [`frozen_unit_to_blob`]), with every span cleared
+/// ([`identity`](crate::schema::ir::frozen::identity)) — folded to 64 bits
+/// for the connection handshake's `ir_hash`.
 ///
 /// Deterministic for a given frozen IR: independent of the generator, the host,
-/// and whether the units were read from the working tree or a committed
-/// version. Two ends of a connection generated from the same schema — in any
+/// whether the units were read from the working tree or a committed
+/// version, and how the schema's source is laid out (line endings, blank
+/// lines, comments). Two ends of a connection generated from the same schema — in any
 /// target language — get the same value, so a generator embeds this verbatim
 /// rather than hashing its own (language-specific) rendering. A core version
 /// that changes the IR's own encoding changes this value too - the intended
 /// signal per `Handshake`'s own doc comment, not a regression.
 pub fn schema_ir_hash(units: &[FrozenUnit]) -> u64 {
-    let bytes = to_cbor(units)
+    let bytes = to_cbor(&identity::without_spans(units))
         .expect("FrozenUnit implements Serialize; in-memory encoding cannot fail");
     let digest = blake3::hash(&bytes);
     u64::from_le_bytes(
