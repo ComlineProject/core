@@ -180,7 +180,7 @@ absent = "a v2 hash, spans included. Nothing reads it back"
 
 [[row]]
 id = "3.24"
-commit = "3cd2496"
+commit = "core#340"
 date = "2026-12-06"
 added = "`Encoding.facts`: every fact the declared encoding's profile states"
 absent = "none: only `grammar`, `calls` and `directions` are known"
