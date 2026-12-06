@@ -398,6 +398,8 @@ pub enum ConfigUnit {
         calls: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         directions: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        facts: BTreeMap<String, String>,
     },
     Unverified(ConfigValue),
 }

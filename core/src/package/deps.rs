@@ -386,12 +386,21 @@ const PREVIOUS_SCHEME: &str = "comline-dep-content-v2";
 /// every platform, however the schemas are laid out and wherever the
 /// dependency sits.
 fn hash_frozen_content(context: &ProjectContext) -> Result<Hash> {
-    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared)
+    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared, Facts::Kept)
 }
 
-/// What a pin was made of under [`PREVIOUS_SCHEME`].
+/// What a pin was made of before declared encodings froze their profile's
+/// `facts` (format row 3.24): the same, with every `facts` empty, which is
+/// how such a unit was written. Kept to recognise such a pin (see
+/// [`mismatch_message`]), never to accept one.
+fn hash_frozen_content_before_facts(context: &ProjectContext) -> Result<Hash> {
+    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared, Facts::Cleared)
+}
+
+/// What a pin was made of under [`PREVIOUS_SCHEME`], which no core that
+/// froze `facts` hashed under: spans kept, every `facts` empty.
 fn hash_frozen_content_v2(context: &ProjectContext) -> Result<Hash> {
-    hash_content(context, PREVIOUS_SCHEME, Spans::Kept)
+    hash_content(context, PREVIOUS_SCHEME, Spans::Kept, Facts::Cleared)
 }
 
 /// Whether the schemas' spans reach a hash.
@@ -402,7 +411,17 @@ enum Spans {
     Kept,
 }
 
-fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans) -> Result<Hash> {
+/// Whether a declared encoding's `facts` reach a hash.
+#[derive(Clone, Copy)]
+enum Facts {
+    Kept,
+    /// Only to recognise pins made before they were frozen.
+    Cleared,
+}
+
+fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans, facts: Facts) -> Result<Hash> {
+    use crate::package::config::ir::frozen::FrozenUnit as Config;
+
     let mut input = Vec::new();
     input.extend_from_slice(scheme.as_bytes());
     input.push(0);
@@ -413,7 +432,16 @@ fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans) -> Result<
         .iter()
         .flatten()
         .filter(|unit| covered_by_pin(unit))
-        .map(to_cbor)
+        .map(|unit| match (facts, unit) {
+            (Facts::Cleared, Config::Encoding { .. }) => {
+                let mut unit = unit.clone();
+                if let Config::Encoding { facts, .. } = &mut unit {
+                    facts.clear();
+                }
+                to_cbor(&unit)
+            }
+            _ => to_cbor(unit),
+        })
         .collect::<Result<Vec<_>>>()?;
     config.sort();
     push_section(&mut input, "config", &config);
@@ -488,12 +516,15 @@ fn hash_frozen_content_v1(context: &ProjectContext) -> Result<Hash> {
     Ok(Hash::from_bytes(&schema_units_cbor(context, Spans::Kept)?))
 }
 
-/// What a hash mismatch says. A pin that equals [`PREVIOUS_SCHEME`]'s hash
-/// of what was resolved covers exactly what it would today: it is told so,
-/// and that re-pinning needs no review. A pin that equals the schemas-only hash of
-/// what was resolved was made by a comline before pins covered config
-/// (core#252): the schemas haven't changed, and the pin was never checking
-/// the rest. It's told so, and how to re-pin, rather than "tampered".
+/// What a hash mismatch says. An older comline's pin of what was resolved is
+/// told so, and how to re-pin, rather than "tampered":
+/// - made before declared encodings' `facts` were frozen (row 3.24): only
+///   those are new to it;
+/// - made under [`PREVIOUS_SCHEME`]: it changed with how the schemas are laid
+///   out, and the `facts` are new to it too;
+/// - the schemas-only hash, made before pins covered config (core#252): the
+///   schemas haven't changed, and the pin was never checking the rest.
+///
 /// A pin older than that and for a dependency that has changed since can't be
 /// told from any other wrong pin, and gets the plain mismatch.
 fn mismatch_message(
@@ -505,12 +536,22 @@ fn mismatch_message(
     let made_with = |hash: Result<Hash>| {
         hash.map(|old| declared == format!("blake3:{}", old.to_hex())).unwrap_or(false)
     };
-    if made_with(hash_frozen_content_v2(context)) {
+    if made_with(hash_frozen_content_before_facts(context)) {
+        format!(
+            "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
+             facts its declared encodings' profiles state, which the old ones left unchecked; \
+             its schemas and the rest of its config are the ones that were pinned. Review its \
+             declared encodings, then re-pin: in the `{name}` entry of your config.idp, set \
+             hash = \"{computed}\""
+        )
+    } else if made_with(hash_frozen_content_v2(context)) {
         format!(
             "dependency '{name}': this pin was made by an older comline, whose pins changed with \
-             how the dependency's schemas are laid out (line endings, blank lines, comments). \
-             Nothing it covers has changed. Re-pin: in the `{name}` entry of your config.idp, \
-             set hash = \"{computed}\""
+             how the dependency's schemas are laid out (line endings, blank lines, comments), and \
+             which left the facts its declared encodings' profiles state unchecked; its schemas \
+             and the rest of its config are the ones that were pinned. Review its declared \
+             encodings, then re-pin: in the `{name}` entry of your config.idp, set \
+             hash = \"{computed}\""
         )
     } else if made_with(hash_frozen_content_v1(context)) {
         format!(

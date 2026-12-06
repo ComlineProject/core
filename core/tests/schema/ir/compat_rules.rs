@@ -111,6 +111,7 @@ fn a_declared_framing_with_a_grammar_gets_that_grammars_format() {
             grammar: grammar.map(str::to_string),
             calls: None,
             directions: None,
+            facts: Default::default(),
         }]
     };
     let facts = |config: &[ConfigUnit]| {

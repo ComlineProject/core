@@ -600,6 +600,29 @@ mod framing_facts {
     const REVERSE: &str = "validation::reverse-calls-need-framing";
 
     #[test]
+    fn every_fact_the_profile_states_is_frozen() {
+        let profile = profile("by_name", "both");
+        let config = compile_one(DECLARES_LINES, &schema(LINES, ""), &[("profiles/lines.json", &profile)]).unwrap();
+        let facts = config
+            .iter()
+            .find_map(|unit| match unit {
+                ConfigUnit::Encoding { name, facts, .. } if name == "com.acme.lines@1" => Some(facts),
+                _ => None,
+            })
+            .expect("the declaration is frozen");
+
+        // `protocol` and `errors` too, which no field of their own carries.
+        let stated: Vec<(&str, &str)> = facts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(stated, [
+            ("calls", "by_name"),
+            ("directions", "both"),
+            ("errors", "by_ordinal"),
+            ("payload", "opaque"),
+            ("protocol", "named"),
+        ]);
+    }
+
+    #[test]
     fn calls_the_server_starts_go_by_directions() {
         let client = "@provider = Client\n";
         let both = profile("by_name", "both");

@@ -566,6 +566,7 @@ fn interpret_assignment_encodings(
             grammar: parsed.grammar(),
             calls: parsed.stated(fact::CALLS),
             directions: parsed.stated(fact::DIRECTIONS),
+            facts: parsed.facts.iter().map(|(fact, stated)| (fact.clone(), stated.value.clone())).collect(),
         });
     }
     Ok(units)
