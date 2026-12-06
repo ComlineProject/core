@@ -265,6 +265,8 @@ pub(crate) fn framing_fact(name: &str, fact: &str, encodings: &Encodings) -> Opt
         return profile.stated(fact);
     }
     match encodings.find(EncodingKind::Framing, name) {
+        Some(ConfigUnit::Encoding { facts, .. }) if !facts.is_empty() => facts.get(fact).cloned(),
+        // Frozen before `facts`: only these two were.
         Some(ConfigUnit::Encoding { calls, directions, .. }) => match fact {
             fact::CALLS => calls.clone(),
             fact::DIRECTIONS => directions.clone(),

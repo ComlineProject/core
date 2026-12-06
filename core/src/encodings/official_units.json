@@ -17,7 +17,16 @@
         }
       },
       "establishes": [],
-      "has_vectors": true
+      "has_vectors": true,
+      "facts": {
+        "enum_variants": "by_index",
+        "integer_width": "exact",
+        "missing_optional": "rejected",
+        "output": "bytes",
+        "struct_fields": "by_position",
+        "unknown_field": "rejected",
+        "unknown_variant": "rejected"
+      }
     }
   },
   {
@@ -39,7 +48,16 @@
       },
       "establishes": [],
       "has_vectors": true,
-      "grammar": "json"
+      "grammar": "json",
+      "facts": {
+        "enum_variants": "by_name",
+        "integer_width": "by_value",
+        "missing_optional": "absent",
+        "output": "json",
+        "struct_fields": "by_name",
+        "unknown_field": "ignored",
+        "unknown_variant": "rejected"
+      }
     }
   },
   {
@@ -55,7 +73,16 @@
         }
       },
       "establishes": [],
-      "has_vectors": true
+      "has_vectors": true,
+      "facts": {
+        "enum_variants": "by_name",
+        "integer_width": "by_value",
+        "missing_optional": "rejected",
+        "output": "bytes",
+        "struct_fields": "by_position",
+        "unknown_field": "rejected",
+        "unknown_variant": "rejected"
+      }
     }
   },
   {
@@ -79,7 +106,14 @@
       "has_vectors": true,
       "grammar": "json",
       "calls": "by_name",
-      "directions": "both"
+      "directions": "both",
+      "facts": {
+        "calls": "by_name",
+        "directions": "both",
+        "errors": "by_ordinal",
+        "payload": "json",
+        "protocol": "unnamed"
+      }
     }
   },
   {
@@ -102,7 +136,14 @@
       "establishes": [],
       "has_vectors": true,
       "calls": "by_index",
-      "directions": "one"
+      "directions": "one",
+      "facts": {
+        "calls": "by_index",
+        "directions": "one",
+        "errors": "by_ordinal",
+        "payload": "opaque",
+        "protocol": "unnamed"
+      }
     }
   },
   {
@@ -125,7 +166,14 @@
       "establishes": [],
       "has_vectors": true,
       "calls": "by_index",
-      "directions": "both"
+      "directions": "both",
+      "facts": {
+        "calls": "by_index",
+        "directions": "both",
+        "errors": "by_ordinal",
+        "payload": "opaque",
+        "protocol": "named"
+      }
     }
   },
   {
@@ -148,7 +196,14 @@
       "establishes": [],
       "has_vectors": true,
       "calls": "by_id",
-      "directions": "both"
+      "directions": "both",
+      "facts": {
+        "calls": "by_id",
+        "directions": "both",
+        "errors": "by_ordinal",
+        "payload": "opaque",
+        "protocol": "named"
+      }
     }
   },
   {
@@ -172,7 +227,12 @@
         "SchemaAgreement",
         "EncodingAgreement"
       ],
-      "has_vectors": true
+      "has_vectors": true,
+      "facts": {
+        "encoding_agreement": "true",
+        "schema_agreement": "true",
+        "schema_comparison": "whole_schema"
+      }
     }
   },
   {
@@ -196,7 +256,12 @@
         "SchemaAgreement",
         "EncodingAgreement"
       ],
-      "has_vectors": true
+      "has_vectors": true,
+      "facts": {
+        "encoding_agreement": "true",
+        "schema_agreement": "true",
+        "schema_comparison": "per_protocol"
+      }
     }
   }
 ]

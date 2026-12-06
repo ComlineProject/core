@@ -65,6 +65,12 @@ pub enum FrozenUnit {
     /// `calls` and `directions` are a framing's facts of those names, frozen for
     /// the same reason, and left out the same way.
     ///
+    /// `facts` is every fact the profile states, by name, as written
+    /// (`calls = by_name`, `protocol = named`): what a consumer asks of a
+    /// declared encoding the way it asks an official one's profile, whatever
+    /// the fact. Empty for a declaration frozen before it existed, which then
+    /// still has `grammar`, `calls` and `directions`.
+    ///
     /// The two facts the guarantee check (`schema::ir::unverified`) needs
     /// are frozen beside the hash, so a consumer reads them from the
     /// declaration without the profile file:
@@ -93,6 +99,8 @@ pub enum FrozenUnit {
         calls: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         directions: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        facts: BTreeMap<String, String>,
     },
     /// `unverified = ...`: why the package gives up what its own settings
     /// give up, once for every protocol that takes them: a reason, or a
