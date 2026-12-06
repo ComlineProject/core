@@ -358,7 +358,15 @@ fn resolved_version(package_path: &Path) -> String {
 /// input. A pin is a bare `blake3:<hex>`, so the scheme can't be read off
 /// one; the tag is what keeps two schemes from ever producing the same hash
 /// for the same content. Changing what is hashed, or how, means a new tag.
-const CONTENT_HASH_SCHEME: &str = "comline-dep-content-v2";
+///
+/// v3 clears the schemas' spans; v2 hashed them, so a pin changed with the
+/// schemas' line endings, blank lines and comments ([`PREVIOUS_SCHEME`]).
+const CONTENT_HASH_SCHEME: &str = "comline-dep-content-v3";
+
+/// The scheme before [`CONTENT_HASH_SCHEME`]: the same content, spans and
+/// all. Kept to recognise a pin made with it (see [`mismatch_message`]),
+/// never to accept one.
+const PREVIOUS_SCHEME: &str = "comline-dep-content-v2";
 
 /// The dependency's content hash: blake3 over [`CONTENT_HASH_SCHEME`] and two
 /// sections, each length-prefixed so the parts can't run into each other.
@@ -372,14 +380,33 @@ const CONTENT_HASH_SCHEME: &str = "comline-dep-content-v2";
 ///   and `has_vectors`), `unverified`, the default `handshake`, `settings`,
 ///   `id` and the edition. See [`covered_by_pin`] for what is left out.
 ///
-/// Both are the frozen form, not source text: no spans, paths or comments
+/// Both are the frozen form, not source text: no spans
+/// ([`identity`](crate::schema::ir::frozen::identity)), paths or comments
 /// reach the hash, and every map in it is ordered, so it is the same on
-/// every platform and wherever the dependency sits.
+/// every platform, however the schemas are laid out and wherever the
+/// dependency sits.
 fn hash_frozen_content(context: &ProjectContext) -> Result<Hash> {
+    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared)
+}
+
+/// What a pin was made of under [`PREVIOUS_SCHEME`].
+fn hash_frozen_content_v2(context: &ProjectContext) -> Result<Hash> {
+    hash_content(context, PREVIOUS_SCHEME, Spans::Kept)
+}
+
+/// Whether the schemas' spans reach a hash.
+#[derive(Clone, Copy)]
+enum Spans {
+    Cleared,
+    /// Only to recognise pins made before they were cleared.
+    Kept,
+}
+
+fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans) -> Result<Hash> {
     let mut input = Vec::new();
-    input.extend_from_slice(CONTENT_HASH_SCHEME.as_bytes());
+    input.extend_from_slice(scheme.as_bytes());
     input.push(0);
-    push_section(&mut input, "schemas", &[schema_units_cbor(context)?]);
+    push_section(&mut input, "schemas", &[schema_units_cbor(context, spans)?]);
 
     let mut config = context
         .config_frozen
@@ -439,13 +466,16 @@ fn push_section(input: &mut Vec<u8>, name: &str, parts: &[Vec<u8>]) {
 }
 
 /// Every schema context's frozen units, as CBOR.
-fn schema_units_cbor(context: &ProjectContext) -> Result<Vec<u8>> {
+fn schema_units_cbor(context: &ProjectContext, spans: Spans) -> Result<Vec<u8>> {
     let mut all_units = Vec::new();
     for schema_ctx in &context.schema_contexts {
         let schema_ref = schema_ctx.borrow();
         let frozen_ref = schema_ref.frozen_schema.borrow();
         if let Some(units) = frozen_ref.as_ref() {
-            all_units.push(units.clone());
+            all_units.push(match spans {
+                Spans::Cleared => crate::schema::ir::frozen::identity::without_spans(units),
+                Spans::Kept => units.clone(),
+            });
         }
     }
     to_cbor(&all_units)
@@ -455,10 +485,12 @@ fn schema_units_cbor(context: &ProjectContext) -> Result<Vec<u8>> {
 /// Kept to recognise such a pin (see [`mismatch_message`]), never to accept
 /// one.
 fn hash_frozen_content_v1(context: &ProjectContext) -> Result<Hash> {
-    Ok(Hash::from_bytes(&schema_units_cbor(context)?))
+    Ok(Hash::from_bytes(&schema_units_cbor(context, Spans::Kept)?))
 }
 
-/// What a hash mismatch says. A pin that equals the schemas-only hash of
+/// What a hash mismatch says. A pin that equals [`PREVIOUS_SCHEME`]'s hash
+/// of what was resolved covers exactly what it would today: it is told so,
+/// and that re-pinning needs no review. A pin that equals the schemas-only hash of
 /// what was resolved was made by a comline before pins covered config
 /// (core#252): the schemas haven't changed, and the pin was never checking
 /// the rest. It's told so, and how to re-pin, rather than "tampered".
@@ -470,10 +502,17 @@ fn mismatch_message(
     computed: &str,
     context: &ProjectContext,
 ) -> String {
-    let older = hash_frozen_content_v1(context)
-        .map(|old| declared == format!("blake3:{}", old.to_hex()))
-        .unwrap_or(false);
-    if older {
+    let made_with = |hash: Result<Hash>| {
+        hash.map(|old| declared == format!("blake3:{}", old.to_hex())).unwrap_or(false)
+    };
+    if made_with(hash_frozen_content_v2(context)) {
+        format!(
+            "dependency '{name}': this pin was made by an older comline, whose pins changed with \
+             how the dependency's schemas are laid out (line endings, blank lines, comments). \
+             Nothing it covers has changed. Re-pin: in the `{name}` entry of your config.idp, \
+             set hash = \"{computed}\""
+        )
+    } else if made_with(hash_frozen_content_v1(context)) {
         format!(
             "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
              dependency's config (its `wire`, declared encodings, `unverified` and `settings`), \

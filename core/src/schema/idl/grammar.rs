@@ -813,11 +813,17 @@ pub mod grammar {
     /// Both forms are captured as raw text (the `///` marker and one
     /// following space stripped); the `@name:` form isn't parsed out into
     /// structured data - see `Docstring` below for why.
+    ///
+    /// The pattern runs to the end of the line, so on a CRLF file it takes
+    /// the `\r` too; the transform drops it. A docstring is frozen into the
+    /// schema and hashed into a dependency's pin, so a checkout with CRLF
+    /// line endings has to read the same as one with LF. Only the `\r` goes:
+    /// other trailing whitespace stays, so no LF schema freezes differently.
     #[derive(Debug, Clone)]
     pub struct DocLine {
         #[rust_sitter::leaf(
             pattern = r"///[^\n]*",
-            transform = |s| s.trim_start_matches('/').trim_start().to_string()
+            transform = |s| s.trim_start_matches('/').trim_start().trim_end_matches('\r').to_string()
         )]
         pub text: String,
     }

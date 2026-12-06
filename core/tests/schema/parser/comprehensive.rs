@@ -173,6 +173,17 @@ struct AllTypes {
     }
 
     #[test]
+    fn a_docstring_reads_the_same_with_crlf_line_endings() {
+        let docstring = |code: &str| match &grammar::parse(code).unwrap().0[0].value {
+            grammar::Declaration::Struct(s) => s.docstring(),
+            other => panic!("not a struct: {other:?}"),
+        };
+        let code = "/// A user.\n/// Second line.  \nstruct User { id: u64 }\n";
+        assert_eq!(docstring(code).as_deref(), Some("A user.\nSecond line.  "));
+        assert_eq!(docstring(&code.replace('\n', "\r\n")), docstring(code));
+    }
+
+    #[test]
     fn test_docstring_on_const() {
         let code = "/// The max.\nconst MAX: u32 = 10";
         assert!(grammar::parse(code).is_ok());

@@ -1,7 +1,9 @@
 // `schema_ir_hash` — the canonical frozen-schema digest a generator embeds as
 // the connection handshake's `IR_HASH`. It must be deterministic for a given
-// frozen IR and move when the schema's meaning (or, like the CAS blob hash,
-// its formatting) changes.
+// frozen IR and move when the schema's meaning changes, docstrings included,
+// but not with how its source is laid out: unlike the CAS blob hash, it
+// leaves spans out (`schema::ir::frozen::identity`), so two ends generated
+// from a CRLF checkout and an LF one, or before and after a reformat, agree.
 
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
@@ -26,11 +28,6 @@ fn a_semantic_change_moves_the_hash() {
 
 #[test]
 fn an_aliased_source_hashes_identically_to_itself() {
-    // Don't compare against a differently-worded literal source here - a
-    // `FrozenUnit`'s `span` is part of its hash identity, and `UserId` vs
-    // `u64` differ in byte length, so such a comparison would spuriously
-    // fail despite correct erasure. Idempotence of the aliased form itself
-    // is the right thing to assert.
     let source = "type UserId = u64\nstruct X {\n    id: UserId\n}\n";
     let a = IncrementalInterpreter::from_source(source);
     let b = IncrementalInterpreter::from_source(source);
@@ -71,4 +68,32 @@ fn an_empty_schema_still_hashes() {
     let empty: Vec<comline_core::schema::ir::frozen::unit::FrozenUnit> = Vec::new();
     // Just needs to not panic and be stable.
     assert_eq!(schema_ir_hash(&empty), schema_ir_hash(&empty));
+}
+
+/// A schema using most of the language: imports, constants, aliases,
+/// validators, enums, settings, errors and protocols.
+const TOUR: &str = include_str!("../migrations/corpus/tour/src/tour.ids");
+
+#[test]
+fn how_the_source_is_laid_out_doesnt_move_the_hash() {
+    let original = schema_ir_hash(&IncrementalInterpreter::from_source(TOUR));
+    for (what, source) in [
+        ("CRLF line endings", TOUR.replace('\n', "\r\n")),
+        ("a comment and blank lines before it", format!("// The tour.\n\n\n{TOUR}")),
+        ("tabs for indentation", TOUR.replace("    ", "\t")),
+        ("wider spacing", TOUR.replace("struct User {", "struct   User   {")),
+        ("a trailing comment", TOUR.replace("    role: Role\n", "    role: Role // what they may do\n")),
+    ] {
+        assert_ne!(source, TOUR, "{what}: the source has to change");
+        let hash = schema_ir_hash(&IncrementalInterpreter::from_source(&source));
+        assert_eq!(hash, original, "{what}");
+    }
+}
+
+#[test]
+fn a_docstring_is_content() {
+    let before = schema_ir_hash(&IncrementalInterpreter::from_source(TOUR));
+    let reworded = TOUR.replace("/// The user's id.", "/// The id.");
+    assert_ne!(reworded, TOUR);
+    assert_ne!(schema_ir_hash(&IncrementalInterpreter::from_source(&reworded)), before);
 }

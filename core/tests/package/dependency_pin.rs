@@ -118,8 +118,13 @@ const OLD_PIN: &str = "blake3:728e1b2153908105259b94a8d35e91ddf4e589253c8f8c44a1
 /// every pin made before is wrong, so it's a new `CONTENT_HASH_SCHEME` and a
 /// breaking change, not a fix to this line. It moves legitimately only when
 /// the input does: spec 0.11 made `FRAMING` state `protocol`, which changes
-/// its frozen `Encoding` unit (was `blake3:634d212c…`).
-const GOLDEN_PIN: &str = "blake3:85584227b207edb2e099f073aef9ce7c76315d3319e6e99769e69c007f4fb4af";
+/// its frozen `Encoding` unit (was `blake3:634d212c…`). Scheme v3 left the
+/// schemas' spans out ([`V2_PIN`] before it).
+const GOLDEN_PIN: &str = "blake3:ac51f495e7382140ba08ebbe912fb1a940423e3e4bbe1050d0fd163ff6408996";
+
+/// The same dependency's pin under scheme v2, which hashed the schemas'
+/// spans: what [`GOLDEN_PIN`] was before v3.
+const V2_PIN: &str = "blake3:85584227b207edb2e099f073aef9ce7c76315d3319e6e99769e69c007f4fb4af";
 
 /// Pin the base dependency, change it with `change`, and it no longer
 /// verifies, and as a plain mismatch rather than an old pin.
@@ -293,6 +298,43 @@ fn a_pin_from_before_config_was_covered_says_so() {
     let err = resolve_pinned(tmp.path(), "acme", &wrong).unwrap_err();
     assert!(err.contains("hash mismatch"), "{err}");
     assert!(!err.contains("older comline"), "{err}");
+}
+
+#[test]
+fn a_pin_from_before_spans_were_left_out_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
+    let err = resolve_pinned(tmp.path(), "acme", V2_PIN).expect_err("a v2 pin can't verify");
+    assert!(err.contains("this pin was made by an older comline"), "{err}");
+    assert!(err.contains("Nothing it covers has changed"), "{err}");
+    assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
+    assert!(!err.contains("tampered"), "{err}");
+}
+
+#[test]
+fn how_a_schema_is_laid_out_doesnt_change_the_hash() {
+    let documented = "/// A thing.\n/// Two lines.\nstruct Thing {\n    /// Its id.\n    id: u64\n}\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("acme");
+    write(&dir, &Config::base(), HANDSHAKE, true);
+    std::fs::write(dir.join("src/api.ids"), documented).unwrap();
+    let pin = pin_of(tmp.path(), "acme");
+
+    for (what, source) in [
+        // A checkout with `core.autocrlf`; a `///` line runs to the end of
+        // its line, `\r` and all.
+        ("CRLF line endings", documented.replace('\n', "\r\n")),
+        ("a comment and a blank line", format!("// What acme exports.\n\n{documented}")),
+        ("tabs and wider spacing", documented.replace("    ", "\t").replace("struct Thing", "struct  Thing")),
+    ] {
+        std::fs::write(dir.join("src/api.ids"), source).unwrap();
+        resolve_pinned(tmp.path(), "acme", &pin).expect(what);
+    }
+
+    // A docstring is what the schema says, though.
+    std::fs::write(dir.join("src/api.ids"), documented.replace("Its id.", "The id.")).unwrap();
+    let err = resolve_pinned(tmp.path(), "acme", &pin).expect_err("a reworded docstring");
+    assert!(err.contains("hash mismatch"), "{err}");
 }
 
 #[test]

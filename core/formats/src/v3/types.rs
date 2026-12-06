@@ -15,6 +15,13 @@
 //!
 //! Where each type is stored, and what an absent field or entry means, is in
 //! `SCHEMA.md` beside this file.
+//!
+//! Spans, the `(usize, usize)` byte ranges in schema units (`span`,
+//! `message_span`, `arg_spans`, [`SettingsSpans`], an import's and an enum
+//! variant's), are stored so a diagnostic can point into the source, and
+//! they move with how the source is laid out. Since 3.23 neither a
+//! dependency's content hash (`manifest`) nor the handshake's `ir_hash`
+//! covers them.
 
 use std::collections::BTreeMap;
 

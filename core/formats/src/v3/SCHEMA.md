@@ -101,7 +101,7 @@ the rest; they only make a tree readable, and a reader doesn't depend on them.
 
 | Entry | Holds | Absent reads as |
 |---|---|---|
-| `manifest` | The content hash verified when the dependency was vendored, as text: its hex digits | |
+| `manifest` | The content hash verified when the dependency was vendored, as text: its hex digits. Under scheme `comline-dep-content-v3`, which leaves the schemas' spans out (3.23); before, v2, which hashed them | |
 | `config` | The dependency's own frozen config: CBOR of `[ConfigUnit]`, written even when empty | **unseen**: not empty, not defaulted (3.19) |
 | `dependency_configs` | The frozen configs of the dependency's own dependencies: CBOR of `[(name, [ConfigUnit])]`, in the order the compile saw them. Written only where it has any | **unseen** (3.19) |
 
@@ -238,8 +238,9 @@ Both records refuse a field this copy of the format doesn't have.
 
 ## Absence readings and the ledger
 
-Format 3 gained twenty-two additions without a bump. The rule that allowed it
-was that a new entry, a new field with a default, or a new variant needs none,
+Format 3 gained twenty-two additions and one change without a bump. The rule
+that allowed them was that a new entry, a new field with a default, or a new
+variant needs none,
 and it is the ledger that makes it checked: a store holds commits written by
 cores at different rows, so "format 3" doesn't say which of the rows below a
 version has, and each row says what the version before it reads as. **Without a
@@ -248,7 +249,9 @@ bump, the only changes allowed are**
 - a new entry in a root or dependency tree whose absence reads as unknown;
 - a new field with `#[serde(default)]` and `skip_serializing_if` for the
   default, so that content which doesn't use it keeps its bytes;
-- a new enum variant, if nothing existing needs it.
+- a new enum variant, if nothing existing needs it;
+- a new meaning for a value nothing reads back, like the `manifest`'s hash
+  (3.23): a version written before keeps the old one, and no reader can tell.
 
 Each is a row of [`ledger.toml`](ledger.toml), the lines in `types.rs`, and the
 text here, in one change, and a change to what a build writes for a package
@@ -280,3 +283,4 @@ Any other change is a bump.
 | 3.20 | 66feecb | 2026-11-12 | `FrozenArgument.parameters` (markers on arguments) | none |
 | 3.21 | core#268, step 1.2 | 2026-11-15 | root `unknown` blob: what a step could not know, with the original (reserved: nothing writes it) | none: the version has no unknowns. A reader refuses a version that has one |
 | 3.22 | core#268, step 1.2 | 2026-11-15 | root `produced_by` blob: the core and specification versions that wrote the version (reserved: nothing writes it) | unknown: not the reading core's, not defaulted |
+| 3.23 | core#339 | 2026-12-07 | `manifest`: the content hash under scheme v3, which leaves the schemas' spans out | a v2 hash, spans included. Nothing reads it back |
