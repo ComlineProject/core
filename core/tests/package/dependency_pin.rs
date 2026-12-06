@@ -119,12 +119,17 @@ const OLD_PIN: &str = "blake3:728e1b2153908105259b94a8d35e91ddf4e589253c8f8c44a1
 /// breaking change, not a fix to this line. It moves legitimately only when
 /// the input does: spec 0.11 made `FRAMING` state `protocol`, which changes
 /// its frozen `Encoding` unit (was `blake3:634d212c…`). Scheme v3 left the
-/// schemas' spans out ([`V2_PIN`] before it).
-const GOLDEN_PIN: &str = "blake3:ac51f495e7382140ba08ebbe912fb1a940423e3e4bbe1050d0fd163ff6408996";
+/// schemas' spans out ([`V2_PIN`] before it), and format row 3.24 froze every
+/// fact a declared encoding's profile states ([`BEFORE_FACTS_PIN`] before it).
+const GOLDEN_PIN: &str = "blake3:ac47639a5804be45e469d7465afdc3ab6dfeaf0f04e05b3b48b37d8f8024674c";
 
 /// The same dependency's pin under scheme v2, which hashed the schemas'
-/// spans: what [`GOLDEN_PIN`] was before v3.
+/// spans, and before `facts` were frozen.
 const V2_PIN: &str = "blake3:85584227b207edb2e099f073aef9ce7c76315d3319e6e99769e69c007f4fb4af";
+
+/// The same dependency's pin under scheme v3, before declared encodings froze
+/// their profile's `facts` (format row 3.24).
+const BEFORE_FACTS_PIN: &str = "blake3:ac51f495e7382140ba08ebbe912fb1a940423e3e4bbe1050d0fd163ff6408996";
 
 /// Pin the base dependency, change it with `change`, and it no longer
 /// verifies, and as a plain mismatch rather than an old pin.
@@ -306,7 +311,20 @@ fn a_pin_from_before_spans_were_left_out_says_so() {
     write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
     let err = resolve_pinned(tmp.path(), "acme", V2_PIN).expect_err("a v2 pin can't verify");
     assert!(err.contains("this pin was made by an older comline"), "{err}");
-    assert!(err.contains("Nothing it covers has changed"), "{err}");
+    assert!(err.contains("how the dependency's schemas are laid out"), "{err}");
+    assert!(err.contains("facts its declared encodings' profiles state"), "{err}");
+    assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
+    assert!(!err.contains("tampered"), "{err}");
+}
+
+#[test]
+fn a_pin_from_before_encoding_facts_were_covered_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
+    let err = resolve_pinned(tmp.path(), "acme", BEFORE_FACTS_PIN).expect_err("an old pin can't verify");
+    assert!(err.contains("this pin was made by an older comline"), "{err}");
+    assert!(err.contains("facts its declared encodings' profiles state"), "{err}");
+    assert!(!err.contains("laid out"), "only the facts are new to it: {err}");
     assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
     assert!(!err.contains("tampered"), "{err}");
 }

@@ -173,7 +173,7 @@ A `config` blob is a list of `ConfigUnit`, in the order the config was frozen:
 | `Settings(SettingsDict)` | |
 | `Handshake(String)`, `HandshakeParams(map)` | |
 | `Wire` | `format?`, `framing?` |
-| `Encoding` | `name`, `kind` (`format`, `framing` or `handshake`), `profile_hash`, `map: { name: { type, package?, version? } }`, `establishes: [Guarantee]` and `has_vectors` (*defaults*), `grammar?`, `calls?`, `directions?` (*defaults, skipped when absent*) |
+| `Encoding` | `name`, `kind` (`format`, `framing` or `handshake`), `profile_hash`, `map: { name: { type, package?, version? } }`, `establishes: [Guarantee]` and `has_vectors` (*defaults*), `grammar?`, `calls?`, `directions?` (*defaults, skipped when absent*), `facts: { name: value }` (*default, skipped when empty*) |
 | `Unverified(ConfigValue)` | |
 
 ### How deep a value nests
@@ -238,7 +238,7 @@ Both records refuse a field this copy of the format doesn't have.
 
 ## Absence readings and the ledger
 
-Format 3 gained twenty-two additions and one change without a bump. The rule
+Format 3 gained twenty-three additions and one change without a bump. The rule
 that allowed them was that a new entry, a new field with a default, or a new
 variant needs none,
 and it is the ledger that makes it checked: a store holds commits written by
@@ -284,3 +284,4 @@ Any other change is a bump.
 | 3.21 | core#268, step 1.2 | 2026-11-15 | root `unknown` blob: what a step could not know, with the original (reserved: nothing writes it) | none: the version has no unknowns. A reader refuses a version that has one |
 | 3.22 | core#268, step 1.2 | 2026-11-15 | root `produced_by` blob: the core and specification versions that wrote the version (reserved: nothing writes it) | unknown: not the reading core's, not defaulted |
 | 3.23 | core#339 | 2026-12-07 | `manifest`: the content hash under scheme v3, which leaves the schemas' spans out | a v2 hash, spans included. Nothing reads it back |
+| 3.24 | 3cd2496 | 2026-12-06 | `Encoding.facts`: every fact the declared encoding's profile states | none: only `grammar`, `calls` and `directions` are known |

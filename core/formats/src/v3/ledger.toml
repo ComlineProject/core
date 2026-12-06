@@ -177,3 +177,10 @@ commit = "core#339"
 date = "2026-12-07"
 added = "`manifest`: the content hash under scheme v3, which leaves the schemas' spans out"
 absent = "a v2 hash, spans included. Nothing reads it back"
+
+[[row]]
+id = "3.24"
+commit = "3cd2496"
+date = "2026-12-06"
+added = "`Encoding.facts`: every fact the declared encoding's profile states"
+absent = "none: only `grammar`, `calls` and `directions` are known"
