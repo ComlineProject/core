@@ -1,7 +1,7 @@
 //! The package's wire choices, frozen into each protocol's IR.
 //!
-//! A protocol that writes no `@framing` takes the package's `wire.framing`
-//! (else [`DEFAULT_FRAMING`](crate::schema::idl::annotations::DEFAULT_FRAMING)); one that writes no `@handshake` takes the
+//! A protocol that writes no `@envelope` takes the package's `wire.envelope`
+//! (else [`DEFAULT_ENVELOPE`](crate::schema::idl::annotations::DEFAULT_ENVELOPE)); one that writes no `@handshake` takes the
 //! package's `handshake` (else [`package_default_handshake`], one for the
 //! whole package). Both are frozen into the protocol's parameters, so the
 //! choice is part of each protocol's IR and hash and every consumer reads it
@@ -16,15 +16,15 @@ use std::collections::BTreeMap;
 
 use crate::package::config::ir::frozen::{self as config, FrozenUnit as ConfigUnit};
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::idl::annotations::{package_default_handshake, IMPLICIT_FRAMING, IMPLICIT_HANDSHAKE};
+use crate::schema::idl::annotations::{package_default_handshake, IMPLICIT_ENVELOPE, IMPLICIT_HANDSHAKE};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
-/// The framing and handshake a package gives its protocols that don't write
+/// The envelope and handshake a package gives its protocols that don't write
 /// their own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageWire {
-    /// The package's `wire.framing`, else [`DEFAULT_FRAMING`](crate::schema::idl::annotations::DEFAULT_FRAMING) (canonical).
-    pub framing: String,
+    /// The package's `wire.envelope`, else [`DEFAULT_ENVELOPE`](crate::schema::idl::annotations::DEFAULT_ENVELOPE) (canonical).
+    pub envelope: String,
     /// The package's `handshake`, else [`package_default_handshake`].
     pub handshake: String,
     /// The parameters written with the package's `handshake`. Empty for the
@@ -35,26 +35,26 @@ pub struct PackageWire {
 impl PackageWire {
     /// The package's wire, from its frozen config and the written
     /// parameters (annotations) of every protocol it compiles. The
-    /// protocols decide the default handshake: `comline@2` only where every
-    /// one is on `datagram@3` and names no other handshake.
+    /// protocols decide the default handshake: `comline.handshake@2` only where every
+    /// one is on `comline.call@3` and names no other handshake.
     pub fn of<'a>(
         config: &[ConfigUnit],
         protocols: impl IntoIterator<Item = &'a [FrozenUnit]>,
     ) -> Self {
-        let framing = config::wire_framing(config).to_string();
+        let envelope = config::wire_envelope(config).to_string();
         let handshake = match config::stated_handshake(config) {
             Some(handshake) => handshake.to_string(),
-            None => package_default_handshake(protocols, &framing).to_string(),
+            None => package_default_handshake(protocols, &envelope).to_string(),
         };
         PackageWire {
-            framing,
+            envelope,
             handshake,
             handshake_params: config::handshake_params(config),
         }
     }
 
     /// Freeze the handshake into every protocol of `units` that doesn't
-    /// name its own. `comline@1` without parameters is what an absent
+    /// name its own. `comline.handshake@1` without parameters is what an absent
     /// `@handshake` has always meant, so it's left implicit and the IR of a
     /// package that states it doesn't move. Parameters freeze in
     /// `@handshake`'s dictionary form, as if the protocol had written it;
@@ -76,28 +76,28 @@ impl PackageWire {
         freeze_property(units, "handshake", &value);
     }
 
-    /// Freeze the framing into every protocol of `units` that doesn't write
-    /// its own `@framing`. Only [`IMPLICIT_FRAMING`], what an absent
-    /// `@framing` has always meant, stays implicit: a package that states it
+    /// Freeze the envelope into every protocol of `units` that doesn't write
+    /// its own `@envelope`. Only [`IMPLICIT_ENVELOPE`], what an absent
+    /// `@envelope` has always meant, stays implicit: a package that states it
     /// keeps its IR, and one that takes today's default shows the change.
-    pub fn freeze_framing(&self, units: &mut [FrozenUnit]) {
-        if self.framing == IMPLICIT_FRAMING {
+    pub fn freeze_envelope(&self, units: &mut [FrozenUnit]) {
+        if self.envelope == IMPLICIT_ENVELOPE {
             return;
         }
-        freeze_property(units, "framing", &ConfigValue::Str(self.framing.clone()));
+        freeze_property(units, "envelope", &ConfigValue::Str(self.envelope.clone()));
     }
 
     /// [`freeze_handshake`](Self::freeze_handshake), then
-    /// [`freeze_framing`](Self::freeze_framing). The compiler freezes
+    /// [`freeze_envelope`](Self::freeze_envelope). The compiler freezes
     /// `@unverified` between the two; a caller that freezes it too does the
     /// same, for the same order of parameters.
     pub fn freeze(&self, units: &mut [FrozenUnit]) {
         self.freeze_handshake(units);
-        self.freeze_framing(units);
+        self.freeze_envelope(units);
     }
 }
 
-/// Freeze the package's framing and handshake into every protocol of
+/// Freeze the package's envelope and handshake into every protocol of
 /// `schemas` (all the package's own schemas, interpreted but not compiled)
 /// that doesn't write its own, exactly as the compiler does, given the
 /// package's frozen config.

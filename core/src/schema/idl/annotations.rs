@@ -17,7 +17,7 @@
 //!
 //! This is a static table, not a distributed registry `comline-rust`/
 //! `comline-typescript` contribute their own entries into. Deliberate:
-//! the language server and the playground editor need to show `@framing`
+//! the language server and the playground editor need to show `@envelope`
 //! help without linking any generator crate, and both a cross-crate
 //! dependency and a `linkme`/`inventory`-style compile-time registry would
 //! invert that — the latter also fights `wasm-opt`'s dead-code stripping
@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use crate::config_value::{DictKey, StrVariant, ValueType};
-use crate::encodings::{official, EncodingKind};
+use crate::wire::{official, WireKind};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
 /// Which declaration an `@key=value` annotation attaches to. The grammar
@@ -68,10 +68,10 @@ pub enum AnnotationAuthority {
     /// `ir::validation::validator`).
     Core,
     /// A target-language generator decides what it *means*; core checks
-    /// only that the value has the declared shape (`@framing`,
+    /// only that the value has the declared shape (`@envelope`,
     /// `@timeout_ms`). Core used to have no opinion at all here and froze
     /// the value as opaque text - so `@timeout_ms = "abc"` and
-    /// `@framing = "nonsense"` both compiled clean and were silently
+    /// `@envelope = "nonsense"` both compiled clean and were silently
     /// dropped by whichever generator tried to read them.
     Target,
     /// Decided and documented (see `design/core-target-contract.md`); no
@@ -79,103 +79,104 @@ pub enum AnnotationAuthority {
     Advisory,
 }
 
-// The official formats, framings and handshakes, and their aliases, are
-// declared by the embedded official encodings package
-// (`crate::encodings::official`), not listed here. The constants below name
+// The official formats, envelopes and handshakes, and their aliases, are
+// declared by the embedded official wire entries package
+// (`crate::wire::official`), not listed here. The constants below name
 // the ones core and the generators act on, by the specification's catalog
-// (`comline_catalog::encoding`). `datagram@1` and `jsonrpc@1` are frozen by
-// the spellings they had before names were versioned, the catalog's
-// `frozen_as`, which a test holds these to.
+// (`comline_catalog::wire`): its wire names, which is what a reader of the IR
+// sees. The IR stores some under the spellings they had before (the
+// catalog's `frozen_as`: `datagram@3`, `jsonrpc`), which
+// `crate::wire::frozen` puts in and takes out.
 
-/// The original datagram framing (`datagram@1`): a request names its call
+/// The original comline.call envelope (`comline.call@1`): a request names its call
 /// but not its protocol, so a transport carries one protocol, called one
 /// way.
-pub const FRAMING_DATAGRAM: &str = "datagram";
+pub const ENVELOPE_CALL1: &str = comline_catalog::wire::COMLINE_CALL_1;
 
-/// `datagram@2`: the datagram framing whose frames say whether they're a
+/// `comline.call@2`: the comline.call envelope whose frames say whether they're a
 /// request or a reply, and which protocol they belong to - what calls in
 /// both directions need.
-pub const FRAMING_DATAGRAM2: &str = comline_catalog::encoding::DATAGRAM_2;
+pub const ENVELOPE_CALL2: &str = comline_catalog::wire::COMLINE_CALL_2;
 
-/// `datagram@3`: `datagram@2`'s frames, with calls addressed by wire
+/// `comline.call@3`: `comline.call@2`'s frames, with calls addressed by wire
 /// number rather than position.
-pub const FRAMING_DATAGRAM3: &str = comline_catalog::encoding::DATAGRAM_3;
+pub const ENVELOPE_CALL3: &str = comline_catalog::wire::COMLINE_CALL_3;
 
-/// JSON-RPC's canonical name.
-pub const FRAMING_JSONRPC: &str = "jsonrpc";
+/// JSON-RPC 2.0, `jsonrpc@1`.
+pub const ENVELOPE_JSONRPC: &str = comline_catalog::wire::JSONRPC_1;
 
-/// The framing a protocol gets when neither it (`@framing`) nor its package
-/// (`wire.framing`) names one: a connection, so several protocols share a
+/// The envelope a protocol gets when neither it (`@envelope`) nor its package
+/// (`wire.envelope`) names one: a connection, so several protocols share a
 /// transport and calls go both ways, addressed by wire number.
-pub const DEFAULT_FRAMING: &str = FRAMING_DATAGRAM3;
+pub const DEFAULT_ENVELOPE: &str = ENVELOPE_CALL3;
 
-/// What a protocol's frozen IR means when it carries no `@framing`: core's
-/// default before `datagram@3`. A protocol that takes today's default has it
+/// What a protocol's frozen IR means when it carries no `@envelope`: core's
+/// default before `comline.call@3`. A protocol that takes today's default has it
 /// frozen in, so a version built before the flip reads as it was built, and
-/// a package that states `datagram@2` keeps the IR it had.
-pub const IMPLICIT_FRAMING: &str = FRAMING_DATAGRAM2;
+/// a package that states `comline.call@2` keeps the IR it had.
+pub const IMPLICIT_ENVELOPE: &str = ENVELOPE_CALL2;
 
-/// `packed@1`: fixed-width fields back to back, varint lengths, no tags.
-pub const FORMAT_PACKED: &str = comline_catalog::encoding::PACKED_1;
+/// `comline.packed@1`: fixed-width fields back to back, varint lengths, no tags.
+pub const FORMAT_PACKED: &str = comline_catalog::wire::COMLINE_PACKED_1;
 /// JSON, a struct as an object.
-pub const FORMAT_JSON: &str = comline_catalog::encoding::JSON_1;
+pub const FORMAT_JSON: &str = comline_catalog::wire::JSON_1;
 /// MessagePack, a struct as an array.
-pub const FORMAT_MSGPACK: &str = comline_catalog::encoding::MSGPACK_1;
+pub const FORMAT_MSGPACK: &str = comline_catalog::wire::MSGPACK_1;
 
 /// The format a package speaks when its `wire.format` doesn't say.
 pub const DEFAULT_FORMAT: &str = FORMAT_PACKED;
 
 /// The official names of `kind`, quoted and comma-separated, as the
 /// official package declares them.
-fn official_names(kind: EncodingKind) -> String {
+fn official_names(kind: WireKind) -> String {
     official::names(kind).iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
 }
 
 /// Check a written wire format name against the official ones, returning
 /// its canonical spelling.
 pub fn check_format(written: &str) -> Result<&'static str, String> {
-    official::resolve(EncodingKind::Format, written).ok_or_else(|| {
+    official::resolve(WireKind::Format, written).ok_or_else(|| {
         format!(
             "wire format `{written}` isn't known: expected one of {}, or a namespaced format \
-             this package or a dependency declares under `encodings`",
-            official_names(EncodingKind::Format)
+             this package or a dependency declares under `wire.declares`",
+            official_names(WireKind::Format)
         )
     })
 }
 
-/// Check a written framing name against the official ones, returning its
+/// Check a written envelope name against the official ones, returning its
 /// canonical spelling.
-pub fn check_framing(written: &str) -> Result<&'static str, String> {
-    official::resolve(EncodingKind::Framing, written).ok_or_else(|| {
+pub fn check_envelope(written: &str) -> Result<&'static str, String> {
+    official::resolve(WireKind::Envelope, written).ok_or_else(|| {
         format!(
-            "framing `{written}` isn't known: expected one of {}, or a namespaced framing this \
-             package or a dependency declares under `encodings`",
-            official_names(EncodingKind::Framing)
+            "envelope `{written}` isn't known: expected one of {}, or a namespaced envelope this \
+             package or a dependency declares under `wire.declares`",
+            official_names(WireKind::Envelope)
         )
     })
 }
 
-/// How a framing that names its calls does on a connection, `@framing`'s `method_names`:
+/// How an envelope that names its calls does on a connection, `@envelope`'s `method_names`:
 /// the function alone (`send`), or with its protocol (`chat.Chat/send`).
 pub const METHOD_NAMES: &[&str] = &["bare", "qualified"];
 const METHOD_NAME_STRINGS: &[StrVariant] = &[StrVariant::new("bare"), StrVariant::new("qualified")];
 
-/// `@framing`'s value: an official framing's name, or the dictionary form,
+/// `@envelope`'s value: an official envelope's name, or the dictionary form,
 /// of which the bare name is shorthand for `{ name = ... }`.
-fn framing_value() -> ValueType {
-    let framings = ValueType::StrEnum(official::variants(EncodingKind::Framing));
+fn envelope_value() -> ValueType {
+    let envelopes = ValueType::StrEnum(official::variants(WireKind::Envelope));
     let keys: &'static [DictKey] = Box::leak(Box::new([
-        DictKey { key: "name", value: framings, required: true },
+        DictKey { key: "name", value: envelopes, required: true },
         DictKey {
             key: "method_names",
             value: ValueType::AnyOf(&[ValueType::Keyword(METHOD_NAMES), ValueType::StrEnum(METHOD_NAME_STRINGS)]),
             required: false,
         },
     ]));
-    ValueType::AnyOf(Box::leak(Box::new([framings, ValueType::Dict(keys)])))
+    ValueType::AnyOf(Box::leak(Box::new([envelopes, ValueType::Dict(keys)])))
 }
 
-/// How a framing that names its calls names them (`@framing`'s `method_names`).
+/// How an envelope that names its calls names them (`@envelope`'s `method_names`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MethodNames {
     /// The function's name alone. The default.
@@ -186,7 +187,7 @@ pub enum MethodNames {
 }
 
 impl MethodNames {
-    /// What `@framing`'s value says: its `method_names`, else the default.
+    /// What `@envelope`'s value says: its `method_names`, else the default.
     /// `None` for a value that isn't one, which validation reports.
     pub fn of(value: &ConfigValue) -> Option<MethodNames> {
         match value.entry("method_names") {
@@ -200,57 +201,57 @@ impl MethodNames {
         }
     }
 
-    /// What a protocol's `@framing` says, of any framing: validation has
+    /// What a protocol's `@envelope` says, of any envelope: validation has
     /// already refused `method_names` on one that doesn't name its calls.
     pub fn of_protocol(parameters: &[FrozenUnit]) -> MethodNames {
         parameters
             .iter()
             .find_map(|p| match p {
-                FrozenUnit::Property { name, value } if name == "framing" => MethodNames::of(value),
+                FrozenUnit::Property { name, value } if name == "envelope" => MethodNames::of(value),
                 _ => None,
             })
             .unwrap_or_default()
     }
 }
 
-/// A protocol's framing, read from either form of `@framing`.
+/// A protocol's envelope, read from either form of `@envelope`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FramingValue {
-    /// The canonical name (`jsonrpc`, `datagram`, `datagram@2`).
+pub struct EnvelopeValue {
+    /// The canonical name (`jsonrpc`, `comline.call`, `comline.call@2`).
     pub name: &'static str,
-    /// Meaningful under a framing that names its calls only.
+    /// Meaningful under an envelope that names its calls only.
     pub method_names: MethodNames,
 }
 
-impl FramingValue {
-    /// A framing written by name: `"jsonrpc"`, or a package's
-    /// `wire.framing`. `None` for a name that isn't known.
-    pub fn named(written: &str) -> Option<FramingValue> {
-        Some(FramingValue { name: canonical_value("framing", written)?, method_names: MethodNames::Bare })
+impl EnvelopeValue {
+    /// An envelope written by name: `"jsonrpc"`, or a package's
+    /// `wire.envelope`. `None` for a name that isn't known.
+    pub fn named(written: &str) -> Option<EnvelopeValue> {
+        Some(EnvelopeValue { name: canonical_value("envelope", written)?, method_names: MethodNames::Bare })
     }
 
-    /// `@framing`'s value, `"name"` or `{ name = ..., method_names = ... }`.
-    /// **Every consumer reads `@framing` through this**, so the two forms
+    /// `@envelope`'s value, `"name"` or `{ name = ..., method_names = ... }`.
+    /// **Every consumer reads `@envelope` through this**, so the two forms
     /// can't be told apart anywhere they mean the same. `None` for a value
-    /// that isn't a valid framing, which validation reports.
-    pub fn of(value: &ConfigValue) -> Option<FramingValue> {
+    /// that isn't a valid envelope, which validation reports.
+    pub fn of(value: &ConfigValue) -> Option<EnvelopeValue> {
         match value {
-            ConfigValue::Str(name) => FramingValue::named(name),
+            ConfigValue::Str(name) => EnvelopeValue::named(name),
             ConfigValue::Dict(_) => {
                 let name = match value.entry("name")? {
                     ConfigValue::Str(name) => name,
                     _ => return None,
                 };
-                Some(FramingValue { method_names: MethodNames::of(value)?, ..FramingValue::named(name)? })
+                Some(EnvelopeValue { method_names: MethodNames::of(value)?, ..EnvelopeValue::named(name)? })
             }
             _ => None,
         }
     }
 
-    /// A protocol's own `@framing`, from its parameters.
-    pub fn of_protocol(parameters: &[FrozenUnit]) -> Option<FramingValue> {
+    /// A protocol's own `@envelope`, from its parameters.
+    pub fn of_protocol(parameters: &[FrozenUnit]) -> Option<EnvelopeValue> {
         parameters.iter().find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == "framing" => FramingValue::of(value),
+            FrozenUnit::Property { name, value } if name == "envelope" => EnvelopeValue::of(value),
             _ => None,
         })
     }
@@ -272,8 +273,8 @@ pub struct HandshakeParam {
     pub wire: bool,
 }
 
-/// `comline@2`'s parameters (runtime#15).
-pub const COMLINE2_PARAMS: &[HandshakeParam] = &[
+/// `comline.handshake@2`'s parameters (runtime#15).
+pub const HANDSHAKE2_PARAMS: &[HandshakeParam] = &[
     HandshakeParam {
         key: "scope",
         summary: "Whether a refusal reaches the protocol or the connection",
@@ -304,11 +305,11 @@ pub const COMLINE2_PARAMS: &[HandshakeParam] = &[
     },
 ];
 
-/// The parameters the handshake `name` takes. Only `comline@2` takes any: a
-/// third party's profile can't declare parameters, as it can't for a framing.
+/// The parameters the handshake `name` takes. Only `comline.handshake@2` takes any: a
+/// third party's profile can't declare parameters, as it can't for an envelope.
 pub fn handshake_params(name: &str) -> &'static [HandshakeParam] {
     match name {
-        "comline@2" => COMLINE2_PARAMS,
+        "comline.handshake@2" => HANDSHAKE2_PARAMS,
         _ => &[],
     }
 }
@@ -349,12 +350,12 @@ pub fn check_handshake_params<'a>(
 
 /// `@handshake`'s value: an official handshake's name, or the dictionary form,
 /// of which the bare name is shorthand for `{ name = ... }`. The dictionary's
-/// keys are `comline@2`'s; which handshake takes what is
+/// keys are `comline.handshake@2`'s; which handshake takes what is
 /// [`check_handshake_params`]'s.
 fn handshake_value() -> ValueType {
-    let handshakes = ValueType::StrEnum(official::variants(EncodingKind::Handshake));
+    let handshakes = ValueType::StrEnum(official::variants(WireKind::Handshake));
     let mut keys = vec![DictKey { key: "name", value: handshakes, required: true }];
-    for param in COMLINE2_PARAMS {
+    for param in HANDSHAKE2_PARAMS {
         let strings: Vec<StrVariant> = param.values.iter().map(|v| StrVariant::new(v)).collect();
         let alternatives = [ValueType::Keyword(param.values), ValueType::StrEnum(Box::leak(strings.into_boxed_slice()))];
         keys.push(DictKey { key: param.key, value: ValueType::AnyOf(Box::leak(Box::new(alternatives))), required: false });
@@ -466,37 +467,37 @@ impl HandshakeValue {
 pub const SIDES: &[&str] = &["Server", "Client", "Multiple"];
 
 /// The handshake a protocol runs when neither it nor its package names one,
-/// and the package's protocols are all on [`DEFAULT_FRAMING`]: `comline@2`
-/// needs a connection and the wire numbers `datagram@3` carries. Any other
+/// and the package's protocols are all on [`DEFAULT_ENVELOPE`]: `comline.handshake@2`
+/// needs a connection and the wire numbers `comline.call@3` carries. Any other
 /// package gets [`IMPLICIT_HANDSHAKE`] instead: see
 /// [`package_default_handshake`].
-pub const DEFAULT_HANDSHAKE: &str = comline_catalog::encoding::COMLINE_2;
+pub const DEFAULT_HANDSHAKE: &str = comline_catalog::wire::COMLINE_HANDSHAKE_2;
 
 /// What a protocol's frozen IR means when it carries no `@handshake`: core's
-/// default before `comline@2`, and still the default for a protocol on any
-/// framing but `datagram@3`, which may not run on a connection.
-pub const IMPLICIT_HANDSHAKE: &str = comline_catalog::encoding::COMLINE_1;
+/// default before `comline.handshake@2`, and still the default for a protocol on any
+/// envelope but `comline.call@3`, which may not run on a connection.
+pub const IMPLICIT_HANDSHAKE: &str = comline_catalog::wire::COMLINE_HANDSHAKE_1;
 
-/// The handshake a protocol on `framing` (canonical) gets when neither it
-/// nor its package names one: [`DEFAULT_HANDSHAKE`] on [`DEFAULT_FRAMING`],
-/// else [`IMPLICIT_HANDSHAKE`]. So writing the default framing out changes
-/// nothing, a package stating `datagram@2` keeps the handshake it had, and
-/// a lockstep framing never gets a handshake that needs a connection.
-pub fn default_handshake(framing: &str) -> &'static str {
-    if framing == DEFAULT_FRAMING { DEFAULT_HANDSHAKE } else { IMPLICIT_HANDSHAKE }
+/// The handshake a protocol on `envelope` (canonical) gets when neither it
+/// nor its package names one: [`DEFAULT_HANDSHAKE`] on [`DEFAULT_ENVELOPE`],
+/// else [`IMPLICIT_HANDSHAKE`]. So writing the default envelope out changes
+/// nothing, a package stating `comline.call@2` keeps the handshake it had, and
+/// a lockstep envelope never gets a handshake that needs a connection.
+pub fn default_handshake(envelope: &str) -> &'static str {
+    if envelope == DEFAULT_ENVELOPE { DEFAULT_HANDSHAKE } else { IMPLICIT_HANDSHAKE }
 }
 
 /// The handshake a package's protocols get when neither they nor the
 /// package name one, given each protocol's written annotations and the
-/// package's framing (its `wire.framing`, else [`DEFAULT_FRAMING`]).
-/// [`DEFAULT_HANDSHAKE`] only when every protocol is on `datagram@3` and
-/// names no other handshake: `comline@2` runs one handshake per connection,
+/// package's envelope (its `wire.envelope`, else [`DEFAULT_ENVELOPE`]).
+/// [`DEFAULT_HANDSHAKE`] only when every protocol is on `comline.call@3` and
+/// names no other handshake: `comline.handshake@2` runs one handshake per connection,
 /// so a package whose protocols can't share one keeps
 /// [`IMPLICIT_HANDSHAKE`] for all of them, as before the defaults moved, and
 /// is never refused for taking the defaults.
 pub fn package_default_handshake<'a>(
     protocols: impl IntoIterator<Item = &'a [FrozenUnit]>,
-    package_framing: &str,
+    package_envelope: &str,
 ) -> &'static str {
     let property = |parameters: &'a [FrozenUnit], key: &str| {
         parameters.iter().find_map(|p| match p {
@@ -505,12 +506,12 @@ pub fn package_default_handshake<'a>(
         })
     };
     let all = protocols.into_iter().all(|parameters| {
-        let framing = match property(parameters, "framing") {
-            Some(value) => FramingValue::of(value).map(|f| f.name),
-            None => canonical_value("framing", package_framing),
+        let envelope = match property(parameters, "envelope") {
+            Some(value) => EnvelopeValue::of(value).map(|f| f.name),
+            None => canonical_value("envelope", package_envelope),
         };
         let handshake = property(parameters, "handshake").map(HandshakeValue::of);
-        framing == Some(DEFAULT_FRAMING)
+        envelope == Some(DEFAULT_ENVELOPE)
             && handshake.is_none_or(|h| h == Some(HandshakeValue::named(DEFAULT_HANDSHAKE)))
     });
     if all { DEFAULT_HANDSHAKE } else { IMPLICIT_HANDSHAKE }
@@ -521,31 +522,33 @@ pub fn package_default_handshake<'a>(
 pub const CONNECTION: &str = "connection";
 
 /// The official "no handshake": nothing sent, nothing checked.
-pub const HANDSHAKE_NONE: &str = comline_catalog::encoding::NONE;
+pub const HANDSHAKE_NONE: &str = comline_catalog::wire::NONE;
 
 /// Check a written handshake name against the official ones, returning
 /// its canonical spelling. A namespaced name (`com.acme.hello@1`) is a
 /// declared one, which [`check_handshake_or_namespaced`] lets through.
 pub fn check_handshake(written: &str) -> Result<&'static str, String> {
-    official::resolve(EncodingKind::Handshake, written).ok_or_else(|| {
+    official::resolve(WireKind::Handshake, written).ok_or_else(|| {
         format!(
             "handshake `{written}` isn't known: expected {}, or a namespaced handshake this \
-             package or a dependency declares under `encodings`",
-            official_names(EncodingKind::Handshake)
+             package or a dependency declares under `wire.declares`",
+            official_names(WireKind::Handshake)
         )
     })
 }
 
 /// An official name's canonical spelling, or a namespaced name as written:
 /// whether a namespaced one is declared is checked once the package's
-/// dependencies are known (see [`crate::encodings::is_declared`]).
+/// dependencies are known (see [`crate::wire::is_declared`]).
 fn official_or_namespaced(
     official: Result<&'static str, String>,
     written: &str,
 ) -> Result<String, String> {
     match official {
         Ok(name) => Ok(name.to_string()),
-        Err(_) if crate::encodings::is_namespaced(written) => Ok(written.to_string()),
+        Err(_) if crate::wire::is_namespaced(written) && !crate::wire::is_official_namespace(written) => {
+            Ok(written.to_string())
+        }
         Err(message) => Err(message),
     }
 }
@@ -555,9 +558,9 @@ pub fn check_format_or_namespaced(written: &str) -> Result<String, String> {
     official_or_namespaced(check_format(written), written)
 }
 
-/// [`check_framing`], letting a namespaced name through.
-pub fn check_framing_or_namespaced(written: &str) -> Result<String, String> {
-    official_or_namespaced(check_framing(written), written)
+/// [`check_envelope`], letting a namespaced name through.
+pub fn check_envelope_or_namespaced(written: &str) -> Result<String, String> {
+    official_or_namespaced(check_envelope(written), written)
 }
 
 /// [`check_handshake`], letting a namespaced name through.
@@ -565,9 +568,9 @@ pub fn check_handshake_or_namespaced(written: &str) -> Result<String, String> {
     official_or_namespaced(check_handshake(written), written)
 }
 
-/// Whether `written` is a spelling of an official encoding of `kind`, one
+/// Whether `written` is a spelling of an official wire entry of `kind`, one
 /// the official package declares.
-pub fn is_official(kind: EncodingKind, written: &str) -> bool {
+pub fn is_official(kind: WireKind, written: &str) -> bool {
     official::resolve(kind, written).is_some()
 }
 
@@ -585,7 +588,7 @@ pub struct AnnotationInfo {
     /// can validate it, a generator can canonicalise it, and the editor
     /// can offer its real values - previously a prose string that only a
     /// human could read, which is why each consumer kept its own copy of
-    /// e.g. `@framing`'s accepted set.
+    /// e.g. `@envelope`'s accepted set.
     pub value: ValueType,
     /// Named consumers, as data rather than prose. Empty — not
     /// necessarily only for `authority: Advisory` — means nothing reads
@@ -593,8 +596,8 @@ pub struct AnnotationInfo {
     pub consumed_by: &'static [&'static str],
 }
 
-/// Every known annotation. Built once, on first use: `@framing`'s and
-/// `@handshake`'s accepted names come from the official encodings package.
+/// Every known annotation. Built once, on first use: `@envelope`'s and
+/// `@handshake`'s accepted names come from the official wire entries package.
 pub static KNOWN_ANNOTATIONS: LazyLock<Vec<AnnotationInfo>> = LazyLock::new(known_annotations);
 
 fn known_annotations() -> Vec<AnnotationInfo> {
@@ -654,18 +657,18 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         consumed_by: &[],
     },
     AnnotationInfo {
-        key: "framing",
+        key: "envelope",
         scopes: &[AnnotationScope::Leading],
         authority: AnnotationAuthority::Target,
-        description: "The wire framing the generated client/server use for this protocol: \
+        description: "The wire envelope the generated client/server use for this protocol: \
                        its name, or `{ name = \"jsonrpc\", method_names = qualified }` to set \
                        how JSON-RPC names calls (`bare`, the default: `send`; `qualified`: \
                        `chat.Chat/send`, which several protocols on one connection may need). \
                        No effect on a struct.",
-        default: "the package's `wire.framing`, else `datagram@3` — Comline's compact binary \
-                  framing on a connection, calls addressed by wire number (`datagram@2`: by \
-                  position, the default before; `datagram@1`: one protocol per transport)",
-        value: framing_value(),
+        default: "the package's `wire.envelope`, else `comline.call@3` — Comline's compact binary \
+                  envelope on a connection, calls addressed by wire number (`comline.call@2`: by \
+                  position, the default before; `comline.call@1`: one protocol per transport)",
+        value: envelope_value(),
         consumed_by: &["comline-rust's generator", "comline-typescript's generator"],
     },
     AnnotationInfo {
@@ -675,8 +678,8 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         description: "Which side implements this protocol: `Server` (the side that accepted the \
                        connection), `Client` (the side that dialled; the server calls it) or \
                        `Multiple` (both, so calls go either way). Calls to a `Client` or \
-                       `Multiple` protocol need a framing that tells requests from replies \
-                       (`@framing = \"datagram@3\"`, the default, or `\"jsonrpc\"`). No effect on a struct.",
+                       `Multiple` protocol need an envelope that tells requests from replies \
+                       (`@envelope = \"comline.call@3\"`, the default, or `\"jsonrpc\"`). No effect on a struct.",
         default: "Server",
         value: ValueType::Keyword(SIDES),
         consumed_by: &["core's validation pass", "comline-rust's generator", "comline-typescript's generator"],
@@ -695,14 +698,14 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         key: "handshake",
         scopes: &[AnnotationScope::Leading],
         authority: AnnotationAuthority::Target,
-        description: "What runs on a connection before the first call: `comline@1` checks that \
-                       both ends share the schema, format and framing; `comline@2` checks \
+        description: "What runs on a connection before the first call: `comline.handshake@1` checks that \
+                       both ends share the schema, format and envelope; `comline.handshake@2` checks \
                        compatibility by each protocol's line, and takes parameters: \
-                       `{ name = \"comline@2\", scope = package }` (`scope`, `newer_consumer`, \
+                       `{ name = \"comline.handshake@2\", scope = package }` (`scope`, `newer_consumer`, \
                        `same_version_differs`, `exchange`); `none` sends and checks nothing. \
                        Overrides the package's `handshake` in `config.idp`. No effect on a struct.",
-        default: "the package's `handshake`, else `comline@2` when all the package's protocols \
-                  are on `datagram@3`, and `comline@1` otherwise",
+        default: "the package's `handshake`, else `comline.handshake@2` when all the package's protocols \
+                  are on `comline.call@3`, and `comline.handshake@1` otherwise",
         value: handshake_value(),
         consumed_by: &["comline-rust's generator", "comline-typescript's generator"],
     },
@@ -719,10 +722,10 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        `<set>_connection` would collide with. All or nothing: once one protocol is in a set, \
                        every protocol that runs on a connection must be, and one that runs on \
                        none can't be. A set needs a handshake that compares protocol by protocol \
-                       and a framing whose protocol numbers don't depend on position, read from \
-                       the encodings' facts (today `comline@2` with `datagram@3`); its \
-                       encodings are the package's `wire` and `handshake`, or the set's own in \
-                       `config.idp`'s `connections`. A member's own `@framing` and `@handshake` \
+                       and an envelope whose protocol numbers don't depend on position, read from \
+                       the wire entries' facts (today `comline.handshake@2` with `comline.call@3`); its \
+                       wire_entries are the package's `wire` and `handshake`, or the set's own in \
+                       `config.idp`'s `connections`. A member's own `@envelope` and `@handshake` \
                        must agree with its set's. Forbidden with \
                        `annotations.connection.allowed = false`. Not part of the frozen schema \
                        (core#302). No effect on a struct.",
@@ -743,7 +746,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         authority: AnnotationAuthority::Core,
         description: "Gives up guarantees Comline otherwise gives this protocol's peers, with \
                        the reason why. Core works out which (a `none` handshake gives up schema \
-                       and encoding agreement), and every consumer has to accept them. Required \
+                       and wire agreement), and every consumer has to accept them. Required \
                        where something is given up; off by default \
                        (`annotations.unverified.allowed`). One reason for all of it, or a \
                        dictionary with a reason for each guarantee given up, by its id: \
@@ -795,14 +798,14 @@ pub fn describe_value(info: &AnnotationInfo) -> String {
 }
 
 /// Fold a written value onto the canonical spelling its annotation
-/// declares, e.g. `@framing = "json-rpc"` to `jsonrpc`. `None` for a key
+/// declares, e.g. `@envelope = "json-rpc"` to `jsonrpc`. `None` for a key
 /// with no closed value set, or a value that isn't an accepted spelling.
 ///
 /// **Every consumer that acts on a closed-set annotation should call
 /// this** rather than matching the spellings itself. Each generator used
-/// to keep its own copy of `@framing`'s aliases, and they had already
+/// to keep its own copy of `@envelope`'s aliases, and they had already
 /// drifted: the playground's omitted `json-rpc`, so a protocol the real
-/// generators emitted as JSON-RPC rendered as datagram there.
+/// generators emitted as JSON-RPC rendered as comline.call there.
 pub fn canonical_value(key: &str, written: &str) -> Option<&'static str> {
     let info = lookup(key)?;
     crate::config_value::canonicalize(&info.value, written)
@@ -836,10 +839,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_frozen_spellings_are_the_catalogs() {
-        use comline_catalog::{encoding, resolve};
-        assert_eq!(FRAMING_DATAGRAM, resolve(encoding::DATAGRAM_1).unwrap().frozen());
-        assert_eq!(FRAMING_JSONRPC, resolve(encoding::JSONRPC_1).unwrap().frozen());
+    fn the_names_are_the_catalogs_and_freeze_as_before() {
+        use crate::wire::frozen::freeze_name;
+        assert_eq!(freeze_name(ENVELOPE_CALL1), "datagram");
+        assert_eq!(freeze_name(ENVELOPE_JSONRPC), "jsonrpc");
+        assert_eq!(freeze_name(DEFAULT_ENVELOPE), "datagram@3");
+        assert_eq!(freeze_name(DEFAULT_HANDSHAKE), "comline@2");
+        assert_eq!(freeze_name(FORMAT_PACKED), "packed@1");
     }
 
     #[test]
@@ -862,7 +868,7 @@ mod tests {
         let mut argument: Vec<_> = for_scope(AnnotationScope::Argument).map(|a| a.key).collect();
         argument.sort();
         assert_eq!(argument, ["settings", "unverified"]);
-        // id, max_depth, framing, provider, consumer, handshake, connection,
+        // id, max_depth, envelope, provider, consumer, handshake, connection,
         // unverified, deprecated (all Leading), plus settings (Universal).
         assert_eq!(for_scope(AnnotationScope::Leading).count(), 10);
         // validators, deprecated, max_depth, plus settings (Universal).
@@ -872,58 +878,63 @@ mod tests {
     }
 
     #[test]
-    fn framing_accepts_every_spelling_its_consumers_relied_on() {
+    fn envelope_accepts_every_spelling_its_consumers_relied_on() {
         // The union of what the two generators and the playground each
         // matched on their own, before this became one table. The
         // playground's copy was missing `json-rpc` entirely.
         for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0"] {
-            assert_eq!(canonical_value("framing", spelling), Some("jsonrpc"), "{spelling}");
+            assert_eq!(canonical_value("envelope", spelling), Some("jsonrpc@1"), "{spelling}");
         }
-        for spelling in ["datagram", "datagram@1", "comline.datagram"] {
-            assert_eq!(canonical_value("framing", spelling), Some("datagram"), "{spelling}");
+        assert_eq!(canonical_value("envelope", "comline.call@1"), Some("comline.call@1"));
+        assert_eq!(canonical_value("envelope", "nonsense"), None);
+        // The names before 0.17 are refused like any unknown name (core#341).
+        for retired in ["datagram", "datagram@1", "comline.datagram", "datagram@3"] {
+            assert_eq!(canonical_value("envelope", retired), None, "{retired}");
         }
-        assert_eq!(canonical_value("framing", "nonsense"), None);
     }
 
     #[test]
-    fn a_framing_reads_the_same_in_either_form() {
+    fn an_envelope_reads_the_same_in_either_form() {
         let dict = |entries: &[(&str, ConfigValue)]| {
             ConfigValue::Dict(entries.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
         };
         let str = |s: &str| ConfigValue::Str(s.to_string());
-        let jsonrpc = FramingValue { name: "jsonrpc", method_names: MethodNames::Bare };
-        assert_eq!(FramingValue::of(&str("json-rpc")), Some(jsonrpc));
-        assert_eq!(FramingValue::of(&dict(&[("name", str("jsonrpc"))])), Some(jsonrpc));
-        let qualified = FramingValue { method_names: MethodNames::Qualified, ..jsonrpc };
+        let jsonrpc = EnvelopeValue { name: "jsonrpc@1", method_names: MethodNames::Bare };
+        assert_eq!(EnvelopeValue::of(&str("json-rpc")), Some(jsonrpc));
+        assert_eq!(EnvelopeValue::of(&dict(&[("name", str("jsonrpc"))])), Some(jsonrpc));
+        let qualified = EnvelopeValue { method_names: MethodNames::Qualified, ..jsonrpc };
         for written in [ConfigValue::Name("qualified".into()), str("qualified")] {
             assert_eq!(
-                FramingValue::of(&dict(&[("name", str("jsonrpc")), ("method_names", written)])),
+                EnvelopeValue::of(&dict(&[("name", str("jsonrpc")), ("method_names", written)])),
                 Some(qualified)
             );
         }
-        assert_eq!(FramingValue::of(&dict(&[("method_names", str("bare"))])), None, "no name");
-        assert_eq!(FramingValue::of(&dict(&[("name", str("jsonrpc")), ("method_names", str("loud"))])), None);
-        assert_eq!(FramingValue::of(&ConfigValue::Name("jsonrpc".into())), None, "unquoted");
+        assert_eq!(EnvelopeValue::of(&dict(&[("method_names", str("bare"))])), None, "no name");
+        assert_eq!(EnvelopeValue::of(&dict(&[("name", str("jsonrpc")), ("method_names", str("loud"))])), None);
+        assert_eq!(EnvelopeValue::of(&ConfigValue::Name("jsonrpc".into())), None, "unquoted");
     }
 
     #[test]
     fn wire_names_are_checked_and_canonical() {
-        assert_eq!(check_format("packed@1"), Ok("packed@1"));
+        assert_eq!(check_format("comline.packed@1"), Ok("comline.packed@1"));
         assert_eq!(check_format("msgpack@1"), Ok("msgpack@1"));
         let err = check_format("packed").unwrap_err();
-        assert!(err.contains("`packed@1`, `json@1`, `msgpack@1`"), "{err}");
-        assert_eq!(check_framing("datagram@1"), Ok("datagram"));
-        assert_eq!(check_framing("json-rpc"), Ok("jsonrpc"));
-        assert_eq!(check_framing("datagram@3"), Ok("datagram@3"));
-        assert!(check_framing("datagram@4").unwrap_err().contains("`datagram@2`, `datagram@3`"));
-        assert_eq!(DEFAULT_FRAMING, FRAMING_DATAGRAM3);
-        assert_eq!(IMPLICIT_FRAMING, FRAMING_DATAGRAM2);
+        assert!(err.contains("`comline.packed@1`, `json@1`, `msgpack@1`"), "{err}");
+        assert_eq!(check_envelope("comline.call@1"), Ok("comline.call@1"));
+        assert_eq!(check_envelope("json-rpc"), Ok("jsonrpc@1"));
+        assert!(check_envelope("datagram@3").is_err());
+        assert!(check_format("packed@1").is_err());
+        assert!(check_handshake("comline@2").is_err());
+        assert_eq!(check_envelope("comline.call@3"), Ok("comline.call@3"));
+        assert!(check_envelope("comline.call@4").unwrap_err().contains("`comline.call@2`, `comline.call@3`"));
+        assert_eq!(DEFAULT_ENVELOPE, ENVELOPE_CALL3);
+        assert_eq!(IMPLICIT_ENVELOPE, ENVELOPE_CALL2);
         assert_eq!(DEFAULT_FORMAT, FORMAT_PACKED);
     }
 
     #[test]
-    fn completion_offers_only_the_canonical_framings() {
-        assert_eq!(value_spellings("framing"), vec!["jsonrpc", "datagram", "datagram@2", "datagram@3"]);
+    fn completion_offers_only_the_canonical_envelopes() {
+        assert_eq!(value_spellings("envelope"), vec!["jsonrpc@1", "comline.call@1", "comline.call@2", "comline.call@3"]);
         // A key with no closed set has nothing to offer, rather than
         // the editor inventing something.
         assert!(value_spellings("timeout_ms").is_empty());
@@ -943,17 +954,17 @@ mod tests {
             assert!(!described.is_empty(), "{}", info.key);
         }
         // Spot-check that the generated prose actually reflects the type.
-        let framing = lookup("framing").unwrap();
-        assert!(describe_value(framing).contains("jsonrpc"));
+        let envelope = lookup("envelope").unwrap();
+        assert!(describe_value(envelope).contains("jsonrpc"));
         assert_eq!(describe_value(lookup("timeout_ms").unwrap()), "an integer");
     }
 
     #[test]
     fn handshake_names_are_checked_and_canonical() {
-        assert_eq!(check_handshake("comline@1"), Ok("comline@1"));
-        assert_eq!(check_handshake("comline@2"), Ok("comline@2"));
+        assert_eq!(check_handshake("comline.handshake@1"), Ok("comline.handshake@1"));
+        assert_eq!(check_handshake("comline.handshake@2"), Ok("comline.handshake@2"));
         assert_eq!(check_handshake("none"), Ok("none"));
-        assert_eq!(value_spellings("handshake"), vec!["comline@1", "comline@2", "none"]);
+        assert_eq!(value_spellings("handshake"), vec!["comline.handshake@1", "comline.handshake@2", "none"]);
 
         // A namespaced one isn't official; whether it's declared is checked
         // later, so the namespaced variant lets it through as written.
@@ -962,7 +973,7 @@ mod tests {
 
         for typo in ["comline", "comline@3", "None", "hello@1", "com.acme.hello"] {
             let err = check_handshake_or_namespaced(typo).unwrap_err();
-            assert!(err.contains("`comline@1`, `comline@2`, `none`"), "{typo}: {err}");
+            assert!(err.contains("`comline.handshake@1`, `comline.handshake@2`, `none`"), "{typo}: {err}");
         }
     }
 

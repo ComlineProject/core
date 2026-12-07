@@ -10,7 +10,7 @@ use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
 fn packed() -> &'static Sizes {
-    rules("packed@1").unwrap()
+    rules("comline.packed@1").unwrap()
 }
 
 fn msgpack() -> &'static Sizes {
@@ -228,7 +228,7 @@ fn an_optional_field_is_the_least_or_the_most_of_absent_and_present() {
             rules,
         )
     };
-    // `packed@1`: a tag byte, then the value.
+    // `comline.packed@1`: a tag byte, then the value.
     assert_eq!(s(packed()), between(1, 2));
     // `msgpack@1`: `nil`, or the value alone: 1 byte, or 1 to 2.
     assert_eq!(s(msgpack()), between(2, 3));
@@ -292,12 +292,12 @@ fn what_cant_be_sized_is_none() {
         let s = structure("S", vec![field("a", prim(P::U8), false), field("u", TypeRef::Union(vec![prim(P::U8)]), false)], None);
         assert_eq!(in_schema(vec![s], &named("S"), rules), None);
     }
-    // A format with no `sizes`: a framing, a custom format.
+    // A format with no `sizes`: an envelope, a custom format.
     assert!(super::rules("jsonrpc@1").is_none());
-    assert!(super::rules("datagram@3").is_none());
+    assert!(super::rules("comline.call@3").is_none());
     assert!(super::rules("com.acme.bits@1").is_none());
     assert!(super::rules("jsonrpc").is_none());
-    assert!(super::rules("packed@1").is_some());
+    assert!(super::rules("comline.packed@1").is_some());
 }
 
 /// A struct that contains itself.

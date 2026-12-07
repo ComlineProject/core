@@ -1,13 +1,13 @@
 //! What a frozen version provides for checking compatibility at connection
-//! time (`comline@2`, runtime#15): the package id, each protocol's line and
-//! wire-shape hash, each function's "since" version, and each encoding's
+//! time (`comline.handshake@2`, runtime#15): the package id, each protocol's line and
+//! wire-shape hash, each function's "since" version, and each wire entry's
 //! name and parameter hash.
 //!
 //! - **Line:** the release at which a protocol last had a breaking change,
 //!   by the diff's rules (`schema::ir::diff`): its own breaking changes and
 //!   those of the declarations it reaches (dependencies' included, by
 //!   reach). A break elsewhere in the package doesn't move it; a change to
-//!   the package's wire defaults (`wire.format`, `wire.framing`,
+//!   the package's wire defaults (`wire.format`, `wire.envelope`,
 //!   `handshake`'s name and wire parameters) moves every protocol's. A
 //!   handshake's policies are each end's own, so changing one moves no line,
 //!   even where giving up version honesty makes it major. Before 1.0 a
@@ -31,15 +31,15 @@
 //!   A number whose item is gone is retired and never reused. `@id = N`
 //!   writes one out; see [`number_scope`].
 //!
-//! - **Encodings:** a protocol's format, framing and handshake are read from
+//! - **WireEntries:** a protocol's format, envelope and handshake are read from
 //!   the declarations the package sees, its own and its dependencies' (what
-//!   `inspect` reads), so a framing a dependency declares decides the
-//!   default format, and a profile it declares is in the encoding's
+//!   `inspect` reads), so an envelope a dependency declares decides the
+//!   default format, and a profile it declares is in the wire entry's
 //!   parameters (`profile`). A version stores each dependency's frozen
 //!   config in its `dep_<name>` tree for that (core#251). One stored before
-//!   that doesn't have them: they are **unseen**, not empty, so an encoding
+//!   that doesn't have them: they are **unseen**, not empty, so a wire entry
 //!   it can't find is unknown (`profile = "unknown"`, see
-//!   [`EncodingFacts::is_unknown`]) and its format a guess, the rules read
+//!   [`WireEntryFacts::is_unknown`]) and its format a guess, the rules read
 //!   the strictest facts, and a comparison against it lists what it
 //!   couldn't see (`Comparison::unseen`) and is at least a patch.
 //!
@@ -71,7 +71,7 @@ use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, FrozenUnit};
 use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
-use crate::schema::ir::unverified::Encodings;
+use crate::schema::ir::unverified::WireEntries;
 
 // External Uses
 use comline_catalog::fact;
@@ -113,12 +113,13 @@ pub struct ProtocolHistory {
     /// Function numbers it has had and no function holds now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<Retired>,
-    /// The format, framing and handshake it used, resolved when this version
+    /// The format, envelope and handshake it used, resolved when this version
     /// was built, so a later change to core's defaults can't change what this
     /// version is read as. Empty in a history stored before they were
-    /// recorded: they're then resolved when read.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub encodings: Vec<EncodingFacts>,
+    /// recorded: they're then resolved when read. Stored as `encodings`,
+    /// each with its kind's and name's stored spellings ([`crate::wire::frozen`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "encodings", with = "stored_wire_facts")]
+    pub wire_entries: Vec<WireEntryFacts>,
 }
 
 /// A function and the release it first appeared in.
@@ -139,7 +140,7 @@ pub struct Retired {
     pub name: String,
 }
 
-/// Everything a version provides for `comline@2`.
+/// Everything a version provides for `comline.handshake@2`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageFacts {
     /// `id` in `config.idp`; `None` for a version built without one.
@@ -148,8 +149,8 @@ pub struct PackageFacts {
     pub version: String,
     /// The package's own protocols, in schema and declaration order.
     pub protocols: Vec<ProtocolFacts>,
-    /// Every encoding the protocols use, by kind then name.
-    pub encodings: Vec<EncodingFacts>,
+    /// Every wire entry the protocols use, by kind then name.
+    pub wire_entries: Vec<WireEntryFacts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,14 +168,40 @@ pub struct ProtocolFacts {
     pub functions: Vec<FunctionFacts>,
 }
 
+/// A history's [`WireEntryFacts`], as stored: their kind and name in the stored
+/// spellings (`framing`, `datagram@3`), thawed when read.
+mod stored_wire_facts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::WireEntryFacts;
+    use crate::wire::frozen::{freeze_kind, freeze_name, thaw_kind, thaw_name};
+
+    pub fn serialize<S: Serializer>(facts: &[WireEntryFacts], s: S) -> Result<S::Ok, S::Error> {
+        let stored: Vec<WireEntryFacts> = facts
+            .iter()
+            .map(|f| WireEntryFacts { kind: freeze_kind(&f.kind).to_string(), name: freeze_name(&f.name).to_string(), ..f.clone() })
+            .collect();
+        stored.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<WireEntryFacts>, D::Error> {
+        let mut facts = Vec::<WireEntryFacts>::deserialize(d)?;
+        for f in &mut facts {
+            f.kind = thaw_kind(&f.kind).to_string();
+            f.name = thaw_name(&f.name).to_string();
+        }
+        Ok(facts)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EncodingFacts {
-    /// `format`, `framing` or `handshake`.
+pub struct WireEntryFacts {
+    /// `format`, `envelope` or `handshake`.
     pub kind: String,
-    /// The canonical name (`packed@1`, `datagram@2`, `comline@1`).
+    /// The canonical name (`comline.packed@1`, `comline.call@2`, `comline.handshake@1`).
     pub name: String,
-    /// Its parameters as written (a framing's `{ name = ..., k = v }`
-    /// entries other than `name`), plus `profile`: a declared encoding's
+    /// Its parameters as written (an envelope's `{ name = ..., k = v }`
+    /// entries other than `name`), plus `profile`: a declared wire entry's
     /// profile hash. A handshake's are its wire parameters only, and only
     /// those not at their default: its policies are each end's own, so two
     /// ends differing in them still agree.
@@ -236,7 +263,7 @@ pub fn history_of_commit(store: &ObjectStore, hash: &Hash) -> Result<History> {
                 let Some(c) = computed.protocols.iter().find(|c| c.path == p.path) else { continue };
                 p.number = c.number;
                 p.retired = c.retired.clone();
-                p.encodings = c.encodings.clone();
+                p.wire_entries = c.wire_entries.clone();
                 for f in &mut p.functions {
                     if let Some(cf) = c.functions.iter().find(|cf| cf.name == f.name) {
                         f.number = cf.number;
@@ -286,10 +313,10 @@ pub fn history(
     let dependency_breaking: Vec<_> =
         comparison.dependency_changes.iter().flat_map(|d| &d.changes.breaking_changes).collect();
     // The package's handshake isn't compared here: core freezes it into
-    // every protocol it reaches (where it isn't `comline@1`, what an absent
+    // every protocol it reaches (where it isn't `comline.handshake@1`, what an absent
     // one means), so each protocol's own diff sees it, read as it was built.
     let package_wire_moved = comparison.config_changes.0.iter().any(|c| {
-        matches!(c, ConfigChange::WireFormatChanged { .. } | ConfigChange::WireFramingChanged { .. })
+        matches!(c, ConfigChange::WireFormatChanged { .. } | ConfigChange::WireEnvelopeChanged { .. })
     });
 
     let every: Vec<&[Vec<FrozenUnit>]> = old.all().chain(new.all()).collect();
@@ -315,10 +342,10 @@ pub fn history(
         .collect();
     let old_paths: BTreeSet<String> =
         old.protocols().into_iter().map(|d| protocol_path(d.namespace, d.name)).collect();
-    let (old_encodings, new_encodings) = (old.encodings(), new.encodings());
+    let (old_wire, new_wire) = (old.wire_entries(), new.wire_entries());
     let mut facts = WireFacts::of(
-        (&old.own, &old.configs.own, &old_encodings),
-        (&new.own, &new.configs.own, &new_encodings),
+        (&old.own, &old.configs.own, &old_wire),
+        (&new.own, &new.configs.own, &new_wire),
     );
     facts.numbers = number_map(before);
 
@@ -373,7 +400,7 @@ pub fn history(
             number: 0,
             functions,
             retired: vec![],
-            encodings: encodings_in_play(parameters, &new.configs),
+            wire_entries: wire_in_play(parameters, &new.configs),
         });
         earliers.push(earlier);
     }
@@ -397,7 +424,7 @@ fn first_history(new: &Loaded, target: &str) -> Result<History> {
                 .map(|(f, _)| FunctionFacts { name: f.to_string(), since: target.to_string(), number: 0 })
                 .collect(),
             retired: vec![],
-            encodings: encodings_in_play(parameters, &new.configs),
+            wire_entries: wire_in_play(parameters, &new.configs),
         })
         .collect();
     let earliers = vec![None; protocols.len()];
@@ -607,7 +634,7 @@ pub fn renamed(history: &History, from: &str, to: &str) -> History {
                     .map(|f| FunctionFacts { name: f.name.clone(), since: rename(&f.since), number: f.number })
                     .collect(),
                 retired: p.retired.clone(),
-                encodings: p.encodings.clone(),
+                wire_entries: p.wire_entries.clone(),
             })
             .collect(),
         retired: history.retired.clone(),
@@ -722,10 +749,10 @@ impl Loaded {
         Ok(Loaded { own, dependencies, configs })
     }
 
-    /// The encoding declarations the version sees: its own and its
+    /// The wire entry declarations the version sees: its own and its
     /// dependencies', complete where it stored them all.
-    fn encodings(&self) -> Encodings<'_> {
-        self.configs.encodings()
+    fn wire_entries(&self) -> WireEntries<'_> {
+        self.configs.wire_entries()
     }
 
     fn all(&self) -> impl Iterator<Item = &[Vec<FrozenUnit>]> {
@@ -866,7 +893,7 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
                     .map(|(f, _)| FunctionFacts { name: f.to_string(), since: version.to_string(), number: 0 })
                     .collect(),
                 retired: vec![],
-                encodings: encodings_in_play(parameters, &loaded.configs),
+                wire_entries: wire_in_play(parameters, &loaded.configs),
             })
             .collect(),
         retired: vec![],
@@ -878,7 +905,7 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
 fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
     let index = Index::of(loaded);
     let mut protocols = vec![];
-    let mut encodings: BTreeMap<(String, String, String), EncodingFacts> = BTreeMap::new();
+    let mut wire_entries: BTreeMap<(String, String, String), WireEntryFacts> = BTreeMap::new();
     for units in &loaded.own {
         let namespace = schema_namespace(units).unwrap_or("");
         for unit in units {
@@ -887,11 +914,15 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
             let h = history.protocols.iter().find(|p| p.path == path);
             // As this version recorded them, where it did.
             let in_play = match h {
-                Some(h) if !h.encodings.is_empty() => h.encodings.clone(),
-                _ => encodings_in_play(parameters, &loaded.configs),
+                Some(h) if !h.wire_entries.is_empty() => h.wire_entries.clone(),
+                _ => wire_in_play(parameters, &loaded.configs),
             };
+            // Ordered by their stored spellings, so the facts list them in
+            // the order they had before the rename (`crate::wire::frozen`).
             for e in &in_play {
-                encodings.insert((e.kind.clone(), e.name.clone(), e.param_hash.clone()), e.clone());
+                use crate::wire::frozen::{freeze_kind, freeze_name};
+                let key = (freeze_kind(&e.kind).to_string(), freeze_name(&e.name).to_string(), e.param_hash.clone());
+                wire_entries.insert(key, e.clone());
             }
             let Some(h) = h else { continue };
             protocols.push(ProtocolFacts {
@@ -909,53 +940,53 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
         id: crate::package::config::ir::frozen::package_id(&loaded.configs.own).map(str::to_string),
         version: version.to_string(),
         protocols,
-        encodings: encodings.into_values().collect(),
+        wire_entries: wire_entries.into_values().collect(),
     }
 }
 
-// ---------- encodings ----------
+// ---------- wire entries ----------
 
-/// The format, framing and handshake a protocol uses, resolved as
+/// The format, envelope and handshake a protocol uses, resolved as
 /// `comline_core::inspect` resolves them. A compiled protocol carries its
-/// framing and handshake unless they're the implicit ones
-/// ([`IMPLICIT_FRAMING`](crate::schema::idl::annotations::IMPLICIT_FRAMING),
-/// `comline@1`), so a version built before core's defaults moved reads as
+/// envelope and handshake unless they're the implicit ones
+/// ([`IMPLICIT_ENVELOPE`](crate::schema::idl::annotations::IMPLICIT_ENVELOPE),
+/// `comline.handshake@1`), so a version built before core's defaults moved reads as
 /// it was built.
-fn encodings_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<EncodingFacts> {
-    use crate::encodings::{official, EncodingKind};
-    use crate::schema::idl::annotations::{canonical_value, HandshakeValue, IMPLICIT_FRAMING};
+fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireEntryFacts> {
+    use crate::wire::{official, WireKind};
+    use crate::schema::idl::annotations::{canonical_value, HandshakeValue, IMPLICIT_ENVELOPE};
     use crate::schema::ir::unverified::default_format_known;
-    let encodings = configs.encodings();
-    let (wire_format, wire_framing) = crate::package::config::ir::frozen::wire(&configs.own);
+    let wire_entries = configs.wire_entries();
+    let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
     let property = |key: &str| {
         parameters.iter().find_map(|u| match u {
             FrozenUnit::Property { name, value } if name == key => Some(value),
             _ => None,
         })
     };
-    let (framing, framing_params) = match property("framing") {
+    let (envelope, envelope_params) = match property("envelope") {
         Some(value) => {
             let (name, params) = crate::inspect::split(value);
-            (canonical_value("framing", &name).map(str::to_string).unwrap_or(name), params)
+            (canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params)
         }
-        None => (wire_framing.unwrap_or(IMPLICIT_FRAMING).to_string(), BTreeMap::new()),
+        None => (wire_envelope.unwrap_or(IMPLICIT_ENVELOPE).to_string(), BTreeMap::new()),
     };
-    // Where the framing may be declared out of sight, the format it implies
+    // Where the envelope may be declared out of sight, the format it implies
     // isn't known either: core's default stands in for the name, and the
     // fact says it's a guess.
     let (format, format_guessed) = match wire_format {
         Some(f) => (f.to_string(), false),
-        None => match default_format_known(&framing, &encodings) {
+        None => match default_format_known(&envelope, &wire_entries) {
             Some(f) => (f.to_string(), false),
-            None => (crate::schema::ir::unverified::default_format(&framing, &encodings).to_string(), true),
+            None => (crate::schema::ir::unverified::default_format(&envelope, &wire_entries).to_string(), true),
         },
     };
     let handshake = HandshakeValue::of_protocol(parameters);
     let (handshake, handshake_params) = (handshake.name.clone(), handshake.wire_params());
     [
-        ("format", EncodingKind::Format, format, BTreeMap::new(), format_guessed),
-        ("framing", EncodingKind::Framing, framing, framing_params, false),
-        ("handshake", EncodingKind::Handshake, handshake, handshake_params, false),
+        ("format", WireKind::Format, format, BTreeMap::new(), format_guessed),
+        ("envelope", WireKind::Envelope, envelope, envelope_params, false),
+        ("handshake", WireKind::Handshake, handshake, handshake_params, false),
     ]
     .into_iter()
     .map(|(kind, which, name, mut params, guessed)| {
@@ -965,12 +996,12 @@ fn encodings_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<
         // be seen: its profile is unknown, and a hash made of that is no hash
         // of anything a peer could hold, so it can't read as the same.
         let official = official::resolve(which, &name).is_some();
-        match encodings.find(which, &name) {
-            Some(ConfigUnit::Encoding { profile_hash, .. }) if !official => {
+        match wire_entries.find(which, &name) {
+            Some(ConfigUnit::WireDeclaration { profile_hash, .. }) if !official => {
                 params.insert(PROFILE_PARAM.to_string(), profile_hash.clone());
             }
             Some(_) => {}
-            None if official || encodings.complete => {}
+            None if official || wire_entries.complete => {}
             None => {
                 params.insert(PROFILE_PARAM.to_string(), UNKNOWN.to_string());
             }
@@ -978,23 +1009,23 @@ fn encodings_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<
         if guessed {
             params.insert(PROFILE_PARAM.to_string(), UNKNOWN.to_string());
         }
-        encoding(kind, &name, params)
+        wire_facts(kind, &name, params)
     })
     .collect()
 }
 
-/// The parameter holding a declared encoding's profile hash.
+/// The parameter holding a declared wire entry's profile hash.
 pub const PROFILE_PARAM: &str = "profile";
 
 /// What [`PROFILE_PARAM`] holds where the profile couldn't be seen: the
-/// declaration of the encoding is in a config the version didn't store
+/// declaration of the wire entry is in a config the version didn't store
 /// (core#251). The parameter hash then covers that, so it is never one a
-/// profile makes; and no two of them are the same encoding for that reason
-/// alone, see [`EncodingFacts::is_unknown`].
+/// profile makes; and no two of them are the same wire entry for that reason
+/// alone, see [`WireEntryFacts::is_unknown`].
 pub const UNKNOWN: &str = "unknown";
 
-impl EncodingFacts {
-    /// Whether the encoding's profile couldn't be seen, so what it is isn't
+impl WireEntryFacts {
+    /// Whether the wire entry's profile couldn't be seen, so what it is isn't
     /// known: whatever is judged from it can't claim to be the same as, or
     /// compatible with, another's.
     pub fn is_unknown(&self) -> bool {
@@ -1002,11 +1033,13 @@ impl EncodingFacts {
     }
 }
 
-/// An encoding's facts: its parameter hash covers its kind, name and
-/// parameters.
-pub fn encoding(kind: &str, name: &str, params: BTreeMap<String, String>) -> EncodingFacts {
-    let bytes = to_cbor(&(kind, name, &params)).expect("CBOR of strings");
-    EncodingFacts {
+/// A wire entry's facts: its parameter hash covers its kind, name and
+/// parameters, in their stored spellings ([`crate::wire::frozen`]), so the
+/// hash of a name is the one recorded before the rename.
+pub fn wire_facts(kind: &str, name: &str, params: BTreeMap<String, String>) -> WireEntryFacts {
+    use crate::wire::frozen::{freeze_kind, freeze_name};
+    let bytes = to_cbor(&(freeze_kind(kind), freeze_name(name), &params)).expect("CBOR of strings");
+    WireEntryFacts {
         kind: kind.to_string(),
         name: name.to_string(),
         param_hash: blake3::hash(&bytes).to_hex().to_string(),
@@ -1106,7 +1139,7 @@ struct Field {
 
 #[derive(Serialize)]
 struct Function {
-    /// Its number, where the framing calls by number (`calls = by_id`).
+    /// Its number, where the envelope calls by number (`calls = by_id`).
     /// Left out otherwise, so a shape hashes as it did before numbers.
     #[serde(skip_serializing_if = "Option::is_none")]
     number: Option<u16>,
@@ -1120,10 +1153,14 @@ struct Function {
 
 #[derive(Serialize)]
 struct Shape<'a> {
-    /// The protocol's number, where the framing calls by number.
+    /// The protocol's number, where the envelope calls by number.
     #[serde(skip_serializing_if = "Option::is_none")]
     number: Option<u16>,
-    encodings: Vec<(&'a str, &'a str, &'a str)>,
+    /// Each wire entry's kind, name and parameter hash, in their stored
+    /// spellings under the name they had ([`crate::wire::frozen`]), so a
+    /// shape hashes as it did before the rename.
+    #[serde(rename = "encodings")]
+    wire_entries: Vec<(&'a str, &'a str, &'a str)>,
     functions: Vec<Function>,
     declared: Vec<Declared>,
 }
@@ -1237,13 +1274,13 @@ impl<'a, 'i> Builder<'a, 'i> {
 }
 
 /// blake3, hex, of a protocol's canonical wire shape: the CBOR of its
-/// encodings in play (each by its parameter hash), its functions (names,
+/// wire entries in play (each by its parameter hash), its functions (names,
 /// arguments, return, thrown errors, direction) and every declaration they
 /// reach, aliases resolved, each numbered in the order it's first reached.
 /// Order counts only where it travels: functions in declaration order
-/// where the framing calls them by index, fields and variants where the
+/// where the envelope calls them by index, fields and variants where the
 /// format goes by position; otherwise each is sorted by name. Numbers
-/// count only where the framing calls by number (`calls = by_id`): then
+/// count only where the envelope calls by number (`calls = by_id`): then
 /// the protocol's and each function's number is hashed, and the order
 /// isn't. Bounds
 /// travel: each maximum (`T[max N]`, `char[max N]`) and `@max_depth`,
@@ -1254,40 +1291,40 @@ fn shape_hash(
     protocol: &FrozenUnit,
     namespace: &str,
     index: &Index,
-    encodings: &[EncodingFacts],
+    wire_entries: &[WireEntryFacts],
     history: &ProtocolHistory,
 ) -> String {
-    use crate::encodings::{official, EncodingKind, Profile};
+    use crate::wire::{official, WireKind, Profile};
 
-    // Order is hashed only where it travels, by the encodings' profiles (as
-    // the diff reads them, `WireFacts`); an encoding without an official
+    // Order is hashed only where it travels, by the wire entries' profiles (as
+    // the diff reads them, `WireFacts`); a wire entry without an official
     // profile counts as the strictest, order-sensitive.
-    let profile = |kind: EncodingKind, key: &str| {
-        encodings.iter().find(|e| e.kind == key).and_then(|e| official::profile(kind, &e.name))
+    let profile = |kind: WireKind, key: &str| {
+        wire_entries.iter().find(|e| e.kind == key).and_then(|e| official::profile(kind, &e.name))
     };
     let states = |p: Option<&Profile>, fact: &str, values: &[&str]| {
         p.and_then(|p| p.facts.get(fact)).is_some_and(|f| values.contains(&f.value.as_str()))
     };
-    let (format, framing) = (profile(EncodingKind::Format, "format"), profile(EncodingKind::Framing, "framing"));
-    let calls_ordered = !states(framing, fact::CALLS, &["by_name", "by_id"]);
-    let by_id = states(framing, fact::CALLS, &["by_id"]);
-    shape_hash_with(protocol, namespace, index, encodings, history, format, calls_ordered, by_id)
+    let (format, envelope) = (profile(WireKind::Format, "format"), profile(WireKind::Envelope, "envelope"));
+    let calls_ordered = !states(envelope, fact::CALLS, &["by_name", "by_id"]);
+    let by_id = states(envelope, fact::CALLS, &["by_id"]);
+    shape_hash_with(protocol, namespace, index, wire_entries, history, format, calls_ordered, by_id)
 }
 
-/// [`shape_hash`], with what the encodings' profiles say decided.
+/// [`shape_hash`], with what the wire entries' profiles say decided.
 #[allow(clippy::too_many_arguments)]
 fn shape_hash_with(
     protocol: &FrozenUnit,
     namespace: &str,
     index: &Index,
-    encodings: &[EncodingFacts],
+    wire_entries: &[WireEntryFacts],
     history: &ProtocolHistory,
-    format: Option<&crate::encodings::Profile>,
+    format: Option<&crate::wire::Profile>,
     calls_ordered: bool,
     by_id: bool,
 ) -> String {
     let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = protocol else { return String::new() };
-    let states = |p: Option<&crate::encodings::Profile>, fact: &str, values: &[&str]| {
+    let states = |p: Option<&crate::wire::Profile>, fact: &str, values: &[&str]| {
         p.and_then(|p| p.facts.get(fact)).is_some_and(|f| values.contains(&f.value.as_str()))
     };
     let from = index.scope_of(namespace);
@@ -1336,7 +1373,13 @@ fn shape_hash_with(
     }
     let shape = Shape {
         number: by_id.then_some(history.number),
-        encodings: encodings.iter().map(|e| (e.kind.as_str(), e.name.as_str(), e.param_hash.as_str())).collect(),
+        wire_entries: wire_entries
+            .iter()
+            .map(|e| {
+                use crate::wire::frozen::{freeze_kind, freeze_name};
+                (freeze_kind(&e.kind), freeze_name(&e.name), e.param_hash.as_str())
+            })
+            .collect(),
         functions: shaped,
         declared: builder.declared.into_iter().map(|d| d.expect("declared")).collect(),
     };
@@ -1361,7 +1404,7 @@ fn render(value: &ConfigValue) -> String {
 #[cfg(all(test, feature = "compiler"))]
 mod tests {
     use super::*;
-    use crate::encodings::{official, EncodingKind};
+    use crate::wire::{official, WireKind};
     use crate::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
     use crate::schema::ir::compiler::Compile;
 
@@ -1381,23 +1424,23 @@ mod tests {
                 .map(|(name, number)| FunctionFacts { name: name.to_string(), since: "0.1.0".to_string(), number: *number })
                 .collect(),
             retired: vec![],
-            encodings: vec![],
+            wire_entries: vec![],
         }
     }
 
-    /// The shape hash, under the official encodings in play (`by_id: None`)
+    /// The shape hash, under the official wire entries in play (`by_id: None`)
     /// or with calls by number forced on or off.
     fn hash(code: &str, history: &ProtocolHistory, by_id: Option<bool>) -> String {
         let loaded = loaded(code);
         let index = Index::of(&loaded);
         let protocol = loaded.own[0].iter().find(|u| matches!(u, FrozenUnit::Protocol(_))).unwrap();
         let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = protocol else { unreachable!() };
-        let encodings = encodings_in_play(parameters, &StoredConfigs { own_stored: true, ..Default::default() });
+        let wire_entries = wire_in_play(parameters, &StoredConfigs { own_stored: true, ..Default::default() });
         match by_id {
-            None => shape_hash(protocol, "pkg::api", &index, &encodings, history),
+            None => shape_hash(protocol, "pkg::api", &index, &wire_entries, history),
             Some(by_id) => {
-                let format = official::profile(EncodingKind::Format, &encodings[0].name);
-                shape_hash_with(protocol, "pkg::api", &index, &encodings, history, format, !by_id, by_id)
+                let format = official::profile(WireKind::Format, &wire_entries[0].name);
+                shape_hash_with(protocol, "pkg::api", &index, &wire_entries, history, format, !by_id, by_id)
             }
         }
     }
@@ -1411,7 +1454,7 @@ mod tests {
         let moved = numbered(0, &[("a", 0), ("b", 2)]);
         let other_protocol = numbered(4, &[("a", 0), ("b", 1)]);
 
-        // By index (core's default framing): numbers don't count, order does.
+        // By index (core's default envelope): numbers don't count, order does.
         assert_eq!(hash(P, &first, None), hash(P, &moved, None));
         assert_eq!(hash(P, &first, None), hash(P, &other_protocol, None));
         assert_ne!(hash(P, &first, None), hash(P, &first, Some(true)));

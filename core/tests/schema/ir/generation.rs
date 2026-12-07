@@ -169,10 +169,10 @@ struct Message {
         // identically, because the value was rendered to text with its
         // quotes stripped.
         let quoted = IncrementalInterpreter::from_source(
-            "@framing = \"datagram\"\nprotocol P {\n    function f();\n}\n",
+            "@envelope = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n",
         );
         let bare = IncrementalInterpreter::from_source(
-            "@framing = datagram\nprotocol P {\n    function f();\n}\n",
+            "@envelope = jsonrpc\nprotocol P {\n    function f();\n}\n",
         );
 
         let value_of = |units: &[FrozenUnit]| -> ConfigValue {
@@ -185,14 +185,14 @@ struct Message {
             }
         };
 
-        assert_eq!(value_of(&quoted), ConfigValue::Str("datagram".to_string()));
-        assert_eq!(value_of(&bare), ConfigValue::Name("datagram".to_string()));
+        assert_eq!(value_of(&quoted), ConfigValue::Str("jsonrpc".to_string()));
+        assert_eq!(value_of(&bare), ConfigValue::Name("jsonrpc".to_string()));
         assert_ne!(value_of(&quoted), value_of(&bare));
 
         // Both still render to the same flat text, so a consumer that only
         // wants the text is unaffected.
-        assert_eq!(value_of(&quoted).as_text().as_deref(), Some("datagram"));
-        assert_eq!(value_of(&bare).as_text().as_deref(), Some("datagram"));
+        assert_eq!(value_of(&quoted).as_text().as_deref(), Some("jsonrpc"));
+        assert_eq!(value_of(&bare).as_text().as_deref(), Some("jsonrpc"));
     }
 
     #[test]

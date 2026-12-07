@@ -176,6 +176,17 @@ A `config` blob is a list of `ConfigUnit`, in the order the config was frozen:
 | `Encoding` | `name`, `kind` (`format`, `framing` or `handshake`), `profile_hash`, `map: { name: { type, package?, version? } }`, `establishes: [Guarantee]` and `has_vectors` (*defaults*), `grammar?`, `calls?`, `directions?` (*defaults, skipped when absent*), `facts: { name: value }` (*default, skipped when empty*) |
 | `Unverified(ConfigValue)` | |
 
+The names in this format are the ones stored, from before specification
+0.17's envelope rename (core#341): `Wire.framing`, `Encoding` and its kind
+`framing`, the guarantees `EncodingAgreement` and `EncodingConformance` (and
+`encoding_agreement`, `encoding_conformance` as keys), the annotation
+`framing` and `settings.annotations.framing`, and the wire names `datagram`,
+`datagram@2`, `datagram@3`, `comline@1`, `comline@2`, `packed@1` and
+`jsonrpc` (the catalog's `frozen_as`). Core reads them as the new names
+(`envelope`, `WireDeclaration`, `wire_agreement`, `comline.call@3`, ...) and
+writes them back as these: `core/src/wire/frozen.rs` is that boundary, and
+format 4 (core#319) stores the new names.
+
 ### How deep a value nests
 
 Every blob is CBOR, and a reader of this format reads at most **256 arrays and maps nested in one
@@ -285,3 +296,4 @@ Any other change is a bump.
 | 3.22 | core#268, step 1.2 | 2026-11-15 | root `produced_by` blob: the core and specification versions that wrote the version (reserved: nothing writes it) | unknown: not the reading core's, not defaulted |
 | 3.23 | core#339 | 2026-12-07 | `manifest`: the content hash under scheme v3, which leaves the schemas' spans out | a v2 hash, spans included. Nothing reads it back |
 | 3.24 | core#340 | 2026-12-06 | `Encoding.facts`: every fact the declared encoding's profile states | none: only `grammar`, `calls` and `directions` are known |
+| 3.25 | core#341 | 2026-12-07 | no field: spec 0.17's envelope rename. A declared profile's `kind` is `envelope` and a handshake's fact `wire_agreement`, so the profile file's bytes, the `Encoding.profile_hash` frozen from them and its dependants' pins move. Every stored spelling stays (`framing`, `datagram@3`, `encoding_agreement`, ...), read as the new names | the same: a version written before it holds the old profile's hash, which it keeps |

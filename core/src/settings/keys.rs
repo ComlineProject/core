@@ -16,7 +16,7 @@
 //! Every key but one has the fixed arity
 //! `[<decl-path>.]<group>[.<name>].<leaf>`, which [`PathShape`] describes.
 //! `mode` does not: it is legal in *any* dictionary at *any* depth
-//! (`struct.annotations.framing.mode` as readily as a bare `mode`).
+//! (`struct.annotations.envelope.mode` as readily as a bare `mode`).
 //! Expressing that as a wildcard segment in a uniform pattern list would
 //! need a backtracking matcher and would forfeit the exact-arity
 //! disjointness that makes [`match_path`] unambiguous (see
@@ -214,7 +214,7 @@ pub enum Scoping {
 
 /// Prose for one shape. Carries both the named and the name-omitted
 /// wording, plus per-name notes - replacing what used to be a hardcoded
-/// `if name == "framing"` branch in the catalog and two separately
+/// `if name == "envelope"` branch in the catalog and two separately
 /// maintained, already-diverged copies of every description.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ShapeDoc {
@@ -375,8 +375,8 @@ pub const SHAPES: &[Shape] = &[
             coarse_summary: None,
             coarse_description: None,
             name_notes: &[(
-                "framing",
-                "Comline's built-in default already forbids `framing` specifically - with no \
+                "envelope",
+                "Comline's built-in default already forbids `envelope` specifically - with no \
                  key written anywhere it is forbidden, unlike every other annotation.",
             )],
         },
@@ -720,7 +720,7 @@ pub fn is_group_position(segments: &[&str]) -> bool {
         match rest {
             // `annotations`, or `struct.validators`
             [group] => *group == p.group,
-            // `annotations.framing` - the name level, which may hold `mode`
+            // `annotations.envelope` - the name level, which may hold `mode`
             [group, _name] => *group == p.group,
             _ => false,
         }
@@ -883,12 +883,12 @@ mod tests {
 
     #[test]
     fn annotation_candidates_match_the_previous_hardcoded_pair() {
-        let got = annotations_allowed().candidates(DeclPath::StructField, "framing");
+        let got = annotations_allowed().candidates(DeclPath::StructField, "envelope");
         assert_eq!(
             got,
             vec![
-                "struct.field.annotations.framing.allowed",
-                "annotations.framing.allowed",
+                "struct.field.annotations.envelope.allowed",
+                "annotations.envelope.allowed",
             ]
         );
     }
@@ -927,10 +927,10 @@ mod tests {
 
     #[test]
     fn matches_a_global_named_key() {
-        let m = match_path(&segs("annotations.framing.allowed")).unwrap();
+        let m = match_path(&segs("annotations.envelope.allowed")).unwrap();
         assert_eq!(m.shape.id(), ANNOTATIONS_ALLOWED);
         assert_eq!(m.decl, None);
-        assert_eq!(m.name, Some("framing"));
+        assert_eq!(m.name, Some("envelope"));
     }
 
     #[test]
@@ -976,7 +976,7 @@ mod tests {
         let scoped = match_path(&segs("protocol.function.annotations.unverified.strict")).unwrap();
         assert_eq!(scoped.decl, Some(DeclPath::ProtocolFunction));
         // No other annotation reads one, so it is not a key of theirs.
-        assert!(match_path(&segs("annotations.framing.strict")).is_none());
+        assert!(match_path(&segs("annotations.envelope.strict")).is_none());
         assert!(match_path(&segs("annotations.strict")).is_none());
         assert!(match_path(&segs("annotations.unverified.stricter")).is_none());
         assert_eq!(
@@ -1006,7 +1006,7 @@ mod tests {
 
     #[test]
     fn a_misspelled_leaf_does_not_match() {
-        assert!(match_path(&segs("annotations.framing.alowed")).is_none());
+        assert!(match_path(&segs("annotations.envelope.alowed")).is_none());
         assert!(match_path(&segs("validators.alowed")).is_none());
         assert!(match_path(&segs("diagnostics.some::code.levl")).is_none());
     }
@@ -1026,7 +1026,7 @@ mod tests {
             "struct.field.mode",
             "validators.mode",
             "annotations.mode",
-            "annotations.framing.mode",
+            "annotations.envelope.mode",
             "struct.field.validators.StringBounds.mode",
             "diagnostics.mode",
         ] {
@@ -1040,7 +1040,7 @@ mod tests {
         // ending in `mode` would validate.
         for key in [
             "nonsense.mode",
-            "annotations.framing.allowed.mode",
+            "annotations.envelope.allowed.mode",
             "validators.allowed.mode",
         ] {
             assert!(match_path(&segs(key)).is_none(), "{key} should not match");
@@ -1108,7 +1108,7 @@ mod tests {
     #[test]
     fn enters_known_group_gates_the_unknown_key_error() {
         // Inside a group core owns - held to the registry's shapes.
-        assert!(enters_known_group(&segs("annotations.framing.alowed")));
+        assert!(enters_known_group(&segs("annotations.envelope.alowed")));
         assert!(enters_known_group(&segs("validators.alowed")));
         assert!(enters_known_group(&segs("struct.field.validators.x.allowed")));
         assert!(enters_known_group(&segs("diagnostics.c.level")));
@@ -1240,9 +1240,9 @@ mod tests {
     }
 
     #[test]
-    fn doc_for_appends_the_framing_note_only_for_framing() {
-        let framing = match_path(&segs("annotations.framing.allowed")).unwrap();
-        assert!(doc_for(&framing).description.contains("built-in default"));
+    fn doc_for_appends_the_envelope_note_only_for_envelope() {
+        let envelope = match_path(&segs("annotations.envelope.allowed")).unwrap();
+        assert!(doc_for(&envelope).description.contains("built-in default"));
 
         let other = match_path(&segs("annotations.idempotent.allowed")).unwrap();
         assert!(!doc_for(&other).description.contains("built-in default"));

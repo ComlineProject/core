@@ -164,7 +164,7 @@ pub struct Annotation {
 /// ([`crate::schema::ir::size`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SizeRange {
-    /// The format, by its wire name (`packed@1`).
+    /// The format, by its wire name (`comline.packed@1`).
     pub format: String,
     /// The fewest bytes any value takes.
     pub min: u64,
@@ -412,18 +412,18 @@ impl<C> ChangelogEntry<C> {
 /// schemas (a commit's, loaded with
 /// [`crate::schema::ir::frozen::cas::blob::load_schema_from_tree`], or a
 /// compiled context's, [`frozen_schemas`]), its frozen config (a commit's,
-/// or [`frozen_config`]) and the encodings it sees (a commit's configs,
-/// [`StoredConfigs::encodings`](crate::package::config::ir::frozen::cas::blob::StoredConfigs::encodings),
+/// or [`frozen_config`]) and the wire entries it sees (a commit's configs,
+/// [`StoredConfigs::wire entries`](crate::package::config::ir::frozen::cas::blob::StoredConfigs::wire entries),
 /// or a compiled context's,
-/// [`Encodings::of`](crate::schema::ir::unverified::Encodings::of)). `from` and `to` label them.
+/// [`WireEntries::of`](crate::schema::ir::unverified::WireEntries::of)). `from` and `to` label them.
 ///
 /// The config's `wire` decides which format-dependent rules apply, as
 /// `comline diff` applies them: under `json@1` an optional field added is a
 /// feature, under core's default format a break. An empty config means
-/// core's defaults. Where the package sets no `wire.format`, its framing
-/// decides, and a framing a dependency declares is read from the encodings
+/// core's defaults. Where the package sets no `wire.format`, its envelope
+/// decides, and an envelope a dependency declares is read from the wire entries
 /// (as `comline inspect` reads it): ones that aren't
-/// [complete](crate::schema::ir::unverified::Encodings::complete) leave what a framing they don't hold
+/// [complete](crate::schema::ir::unverified::WireEntries::complete) leave what an envelope they don't hold
 /// writes unknown, which is the strictest reading.
 pub fn changelog(
     from: &str,
@@ -994,12 +994,12 @@ fn size_formats(
     }
     let mut formats: Vec<(&'static str, &'static size::Sizes)> = vec![];
     for name in names {
-        let Some(encoding) = comline_catalog::resolve(name) else {
+        let Some(wire_entry) = comline_catalog::resolve(name) else {
             continue;
         };
-        if let Some(rules) = encoding.sizes {
-            if !formats.iter().any(|(id, _)| *id == encoding.id) {
-                formats.push((encoding.id, rules));
+        if let Some(rules) = wire_entry.sizes {
+            if !formats.iter().any(|(id, _)| *id == wire_entry.id) {
+                formats.push((wire_entry.id, rules));
             }
         }
     }
@@ -1341,7 +1341,7 @@ fn annotations(parameters: &[FrozenUnit]) -> Vec<Annotation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::ir::unverified::Encodings;
+    use crate::schema::ir::unverified::WireEntries;
     use std::path::{Path, PathBuf};
 
     const CONFIG: &str = "//! A small package for testing the documentation model.\n\
@@ -1555,11 +1555,11 @@ mod tests {
         let context = crate::package::build::compile_package(&dir).unwrap();
         let packed = model(&context, None);
 
-        // `packed@1`, the default: `Customer` is a `u64`, a string of at most
+        // `comline.packed@1`, the default: `Customer` is a `u64`, a string of at most
         // 256 characters (1 to 1026 bytes) and an optional one (1 to 1027).
-        assert_eq!(sizes_of(&packed, "types", "Customer"), range("packed@1", 10, 2061));
-        assert_eq!(sizes_of(&packed, "types", "Payment"), range("packed@1", 1, 1));
-        assert_eq!(sizes_of(&packed, "types", "CustomerId"), range("packed@1", 8, 8));
+        assert_eq!(sizes_of(&packed, "types", "Customer"), range("comline.packed@1", 10, 2061));
+        assert_eq!(sizes_of(&packed, "types", "Payment"), range("comline.packed@1", 1, 1));
+        assert_eq!(sizes_of(&packed, "types", "CustomerId"), range("comline.packed@1", 8, 8));
         // An order holds a `union`, which no format says the size of.
         assert!(sizes_of(&packed, "api", "Order").is_empty());
 
@@ -1570,7 +1570,7 @@ mod tests {
             panic!()
         };
         assert!(place.arguments[0].sizes.is_empty());
-        assert_eq!(place.returns_sizes, range("packed@1", 8, 8));
+        assert_eq!(place.returns_sizes, range("comline.packed@1", 8, 8));
         assert!(ping.returns_sizes.is_empty());
 
         // The format the package's protocols use is the one shown.
@@ -1619,12 +1619,12 @@ mod tests {
 
         let log = changelog(
             "0.1.0",
-            (&frozen_schemas(&old), &frozen_config(&old), &Encodings::of(&old)),
+            (&frozen_schemas(&old), &frozen_config(&old), &WireEntries::of(&old)),
             "0.2.0",
-            (&frozen_schemas(&new), &frozen_config(&new), &Encodings::of(&new)),
+            (&frozen_schemas(&new), &frozen_config(&new), &WireEntries::of(&new)),
         );
         assert_eq!((log.from.as_str(), log.to.as_str()), ("0.1.0", "0.2.0"));
-        // Under core's default format (`packed@1`: fields by position, an
+        // Under core's default format (`comline.packed@1`: fields by position, an
         // unknown field rejected), an optional field is breaking too.
         let breaking: Vec<_> = log.breaking.iter().map(|e| e.change.clone()).collect();
         assert_eq!(
@@ -1691,9 +1691,9 @@ mod tests {
         );
         let log = changelog(
             "0.1.0",
-            (&frozen_schemas(&old), &frozen_config(&old), &Encodings::of(&old)),
+            (&frozen_schemas(&old), &frozen_config(&old), &WireEntries::of(&old)),
             "0.2.0",
-            (&frozen_schemas(&new), &frozen_config(&new), &Encodings::of(&new)),
+            (&frozen_schemas(&new), &frozen_config(&new), &WireEntries::of(&new)),
         );
         assert!(log.breaking.is_empty(), "{:?}", log.breaking);
         assert!(
@@ -1709,9 +1709,9 @@ mod tests {
         // Without the config, core's default format makes it a break.
         let defaults = changelog(
             "0.1.0",
-            (&frozen_schemas(&old), &[], &Encodings::default()),
+            (&frozen_schemas(&old), &[], &WireEntries::default()),
             "0.2.0",
-            (&frozen_schemas(&new), &[], &Encodings::default()),
+            (&frozen_schemas(&new), &[], &WireEntries::default()),
         );
         assert!(defaults
             .breaking
@@ -1811,9 +1811,9 @@ mod tests {
         let new = crate::package::build::compile_package(&dir).unwrap();
         let log = changelog(
             "0.1.0",
-            (&frozen_schemas(&old), &frozen_config(&old), &Encodings::of(&old)),
+            (&frozen_schemas(&old), &frozen_config(&old), &WireEntries::of(&old)),
             "0.2.0",
-            (&frozen_schemas(&new), &frozen_config(&new), &Encodings::of(&new)),
+            (&frozen_schemas(&new), &frozen_config(&new), &WireEntries::of(&new)),
         );
         let all: Vec<(String, Option<String>, Option<String>)> = log
             .breaking

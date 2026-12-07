@@ -1,0 +1,28 @@
+{
+  "name": "comline.handshake@1",
+  "kind": "handshake",
+  "facts": {
+    "wire_agreement": {
+      "value": true,
+      "proven_by": [
+        "handshake-1/check-agree",
+        "handshake-1/check-reject-format",
+        "handshake-1/check-reject-envelope"
+      ]
+    },
+    "schema_agreement": {
+      "value": true,
+      "proven_by": [
+        "handshake-1/check-agree",
+        "handshake-1/check-reject-ir-hash"
+      ]
+    },
+    "schema_comparison": {
+      "value": "whole_schema",
+      "proven_by": [
+        "handshake-1/check-agree",
+        "handshake-1/check-reject-ir-hash"
+      ]
+    }
+  }
+}

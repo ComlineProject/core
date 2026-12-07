@@ -264,7 +264,7 @@ fn a_guarantee_at_a_scope_it_doesnt_allow_is_an_error() {
     assert!(err.contains("package, protocol"), "{err}");
 
     // On a field and a type as well, and the keyed form's own spelling.
-    let err = error("@unverified = { encoding_agreement = \"x\" }\nstruct S {\n    a: u32\n}\n");
+    let err = error("@unverified = { wire_agreement = \"x\" }\nstruct S {\n    a: u32\n}\n");
     assert!(err.contains("unverified::wrong-scope"), "{err}");
 }
 
@@ -284,7 +284,7 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
     // Bounded size is covered; the handshake's guarantees are not.
     assert!(err.contains("unverified::missing-marker"), "{err}");
     assert!(
-        err.contains("schema agreement and encoding agreement"),
+        err.contains("schema agreement and wire agreement"),
         "{err}"
     );
     assert!(!err.contains("bounds::unbounded"), "{err}");
@@ -292,7 +292,7 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
 
     // The protocol acknowledges those; the argument still covers its own.
     let (units, _) = built(&format!(
-        "@handshake = \"none\"\n@unverified = {{ schema_agreement = \"a\", encoding_agreement = \"b\" }}\n\
+        "@handshake = \"none\"\n@unverified = {{ schema_agreement = \"a\", wire_agreement = \"b\" }}\n\
          protocol P {{\n    function f(@unverified = \"{WHY}\" data: string);\n}}\n"
     ));
     let params = params(&units, "P");
@@ -300,7 +300,7 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
         unverified::frozen_set(params),
         [
             Guarantee::SchemaAgreement,
-            Guarantee::EncodingAgreement,
+            Guarantee::WireAgreement,
             Guarantee::BoundedSize
         ]
     );
@@ -363,7 +363,7 @@ fn an_inner_marker_makes_a_protocol_markers_omission_no_error() {
     // Bounded size is acknowledged at the argument; the protocol's keyed
     // marker needn't list it.
     let (units, _) = built(
-        "@handshake = \"none\"\n@unverified = { schema_agreement = \"a\", encoding_agreement = \"b\" }\n\
+        "@handshake = \"none\"\n@unverified = { schema_agreement = \"a\", wire_agreement = \"b\" }\n\
          protocol P {\n    function f(@unverified = \"x\" data: string);\n}\n",
     );
     assert_eq!(at(&units, "P").len(), 1);

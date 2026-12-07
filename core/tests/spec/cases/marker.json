@@ -79,7 +79,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -88,7 +88,7 @@
                                 "reason": "the gateway predates Comline"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "protocol",
                                 "reason": "the gateway predates Comline"
                             }
@@ -102,7 +102,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -114,7 +114,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -141,7 +141,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -158,7 +158,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -167,7 +167,7 @@
                                 "reason": "legacy"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "protocol",
                                 "reason": "legacy"
                             }
@@ -181,7 +181,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]

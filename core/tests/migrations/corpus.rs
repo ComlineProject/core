@@ -51,7 +51,7 @@ pub const FIXTURES: &[Fixture] = &[
         package: ".",
         deps: false,
     },
-    // A dependency that declares an encoding and has one of its own that
+    // A dependency that declares a wire entry and has one of its own that
     // declares another: `dep_<name>` trees, `config` and `dependency_configs`.
     Fixture {
         name: "dependencies",

@@ -8,7 +8,7 @@ use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::objects::{Blob, EntryMode, Tree};
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::package::config::ir::frozen::FrozenUnit;
-use crate::schema::ir::unverified::Encodings;
+use crate::schema::ir::unverified::WireEntries;
 
 use eyre::Result;
 
@@ -64,8 +64,8 @@ pub fn read_dependency_configs(
 
 /// The frozen configs a stored version holds: the package's own, and each
 /// vendored dependency's (with the ones its own dependencies bring), in the
-/// order a compile saw them, so that [`Encodings`] built from them is the one
-/// [`Encodings::of`] builds from the live package.
+/// order a compile saw them, so that [`WireEntries`] built from them is the one
+/// [`WireEntries::of`] builds from the live package.
 ///
 /// A version stored before dependencies' configs were kept (core#251) has
 /// none of theirs, and one from before configs were kept at all not even its
@@ -137,11 +137,11 @@ impl StoredConfigs {
         self.own_stored && self.unstored.is_empty()
     }
 
-    /// The encoding declarations these configs make, the way
-    /// [`Encodings::of`] makes them from a compiled package. Not
-    /// [complete](Encodings::complete) where a config wasn't stored.
-    pub fn encodings(&self) -> Encodings<'_> {
-        Encodings::from_config(
+    /// The wire entry declarations these configs make, the way
+    /// [`WireEntries::of`] makes them from a compiled package. Not
+    /// [complete](WireEntries::complete) where a config wasn't stored.
+    pub fn wire_entries(&self) -> WireEntries<'_> {
+        WireEntries::from_config(
             &self.own,
             self.dependencies.iter().map(|(_, units)| units.as_slice()),
             self.complete(),

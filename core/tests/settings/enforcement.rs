@@ -18,7 +18,7 @@ code_generation = { languages = { rust#1.70.0 = {} } }
 settings = {
     protocol = {
         annotations = {
-            framing = {
+            envelope = {
                 allowed = false
             }
         }
@@ -29,7 +29,7 @@ settings = {
         .schema(
             ["chat"],
             r#"
-@framing = "jsonrpc"
+@envelope = "jsonrpc"
 protocol Chat {
     function ping() -> string;
 }
@@ -37,9 +37,9 @@ protocol Chat {
         )
         .compile();
 
-    let err = result.expect_err("a forbidden @framing should fail compilation");
+    let err = result.expect_err("a forbidden @envelope should fail compilation");
     let message = format!("{err}");
-    assert!(message.contains("framing"), "error should name the annotation: {message}");
+    assert!(message.contains("envelope"), "error should name the annotation: {message}");
     assert!(
         message.contains("forbidden") && message.contains("settings enforcement"),
         "error should come from settings enforcement, not some other cause: {message}"
@@ -48,8 +48,8 @@ protocol Chat {
 
 #[test]
 fn an_explicitly_allowed_annotation_compiles_fine() {
-    // `@framing` is forbidden by Comline's built-in default (see
-    // `framing_is_forbidden_by_default_with_no_settings_block` below) -
+    // `@envelope` is forbidden by Comline's built-in default (see
+    // `envelope_is_forbidden_by_default_with_no_settings_block` below) -
     // an explicit `allowed = true` is what re-permits it.
     let result = PackageSources::new()
         .config(
@@ -59,7 +59,7 @@ specification_version = 1
 code_generation = { languages = { rust#1.70.0 = {} } }
 settings = {
     annotations = {
-        framing = {
+        envelope = {
             allowed = true
         }
     }
@@ -69,7 +69,7 @@ settings = {
         .schema(
             ["chat"],
             r#"
-@framing = "jsonrpc"
+@envelope = "jsonrpc"
 protocol Chat {
     function ping() -> char[max 64];
 }
@@ -81,8 +81,8 @@ protocol Chat {
 }
 
 #[test]
-fn framing_is_forbidden_by_default_with_no_settings_block() {
-    // Comline's one built-in default policy: `@framing` is forbidden
+fn envelope_is_forbidden_by_default_with_no_settings_block() {
+    // Comline's one built-in default policy: `@envelope` is forbidden
     // until some level explicitly allows it, even with no `settings`
     // block written at all.
     let result = PackageSources::new()
@@ -96,7 +96,7 @@ code_generation = { languages = { rust#1.70.0 = {} } }
         .schema(
             ["chat"],
             r#"
-@framing = "jsonrpc"
+@envelope = "jsonrpc"
 protocol Chat {
     function ping() -> string;
 }
@@ -104,9 +104,9 @@ protocol Chat {
         )
         .compile();
 
-    let err = result.expect_err("framing should be forbidden by the built-in default");
+    let err = result.expect_err("envelope should be forbidden by the built-in default");
     let message = format!("{err}");
-    assert!(message.contains("framing"), "error should name the annotation: {message}");
+    assert!(message.contains("envelope"), "error should name the annotation: {message}");
     assert!(
         message.contains("forbidden") && message.contains("settings enforcement"),
         "error should come from settings enforcement, not some other cause: {message}"

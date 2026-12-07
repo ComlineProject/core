@@ -18,7 +18,7 @@ protocol Uploads {
 
 // Its own handshake, which the package doesn't cover: it says why itself.
 @handshake = "none"
-@unverified = { schema_agreement = "the audit log is append only", encoding_agreement = "the audit log is append only" }
+@unverified = { schema_agreement = "the audit log is append only", wire_agreement = "the audit log is append only"     }
 protocol Audit {
     function record(entry: char[max 128]);
 }

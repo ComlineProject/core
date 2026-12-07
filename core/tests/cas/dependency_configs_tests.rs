@@ -1,5 +1,5 @@
 // What a package's compatibility check sees of its dependencies' configs
-// (core#206, core#251): the encodings a dependency declares, and the `wire`
+// (core#206, core#251): the wire entries a dependency declares, and the `wire`
 // it sets, are read by `inspect`, so `compat`, `diff` and a stored version
 // have to read them too, or they judge a change with less than the full
 // picture. A stored version keeps each dependency's frozen config in its
@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::Path;
 
-use comline_core::compat::{self, EncodingFacts, PackageFacts, PROFILE_PARAM};
+use comline_core::compat::{self, WireEntryFacts, PackageFacts, PROFILE_PARAM};
 use comline_core::doc::{changelog, frozen_config, frozen_schemas};
 use comline_core::inspect;
 use comline_core::package::build::cas::build::{compare, working_tree, UnseenConfig};
@@ -17,16 +17,16 @@ use comline_core::package::build::cas::{REF_HEAD_MAIN_FILENAME, read_ref, update
 use comline_core::package::build::{build, compile_package, VersionBump};
 use comline_core::package::config::ir::frozen::cas::blob::{self, StoredConfigs};
 use comline_core::schema::ir::diff::{BreakingChange, NewFeature, WireFacts};
-use comline_core::schema::ir::unverified::Encodings;
+use comline_core::schema::ir::unverified::WireEntries;
 use tempfile::TempDir;
 
-/// A framing whose payload is JSON, so a package on it with no `wire.format`
+/// An envelope whose payload is JSON, so a package on it with no `wire.format`
 /// gets `json@1`.
 fn lines_profile(errors: &str) -> String {
     format!(
         r#"{{
   "name": "com.acme.lines@1",
-  "kind": "framing",
+  "kind": "envelope",
   "facts": {{
     "calls": {{ "value": "by_name", "proven_by": ["lines/request"] }},
     "directions": {{ "value": "both", "proven_by": ["lines/request"] }},
@@ -53,15 +53,15 @@ const CBOR_PROFILE: &str = r#"{
 }"#;
 
 const SETTINGS: &str =
-    "settings = { annotations = { framing = { allowed = true } unverified = { allowed = true } } }\n";
+    "settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }\n";
 
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
 }
 
-/// `acme`, which declares the framing (and vectors for it, so that using it
-/// gives nothing up), with `errors` as the framing profile states them, and
+/// `acme`, which declares the envelope (and vectors for it, so that using it
+/// gives nothing up), with `errors` as the envelope profile states them, and
 /// `extra` after its header (its own dependencies, say).
 fn write_acme(root: &Path, errors: &str, extra: &str) {
     let dir = root.join("acme");
@@ -69,7 +69,7 @@ fn write_acme(root: &Path, errors: &str, extra: &str) {
         &dir.join("config.idp"),
         &format!(
             "congregation acme\nspecification_version = 1\n{SETTINGS}{extra}\
-             encodings = {{\n    \"com.acme.lines@1\" = {{ kind = \"framing\" profile = \"profiles/lines.json\" }}\n}}\n"
+             wire = {{ declares = {{\n    \"com.acme.lines@1\" = {{ kind = \"envelope\" profile = \"profiles/lines.json\" }}\n}} }}\n"
         ),
     );
     write(&dir.join("src/api.ids"), "struct Thing {\n    id: u64\n}\n");
@@ -84,7 +84,7 @@ fn write_base(root: &Path) {
         &dir.join("config.idp"),
         &format!(
             "congregation base\nspecification_version = 1\n{SETTINGS}\
-             encodings = {{\n    \"com.acme.cbor@1\" = {{ kind = \"format\" profile = \"profiles/cbor.json\" }}\n}}\n"
+             wire = {{ declares = {{\n    \"com.acme.cbor@1\" = {{ kind = \"format\" profile = \"profiles/cbor.json\" }}\n}} }}\n"
         ),
     );
     write(&dir.join("src/api.ids"), "struct Base {\n    id: u64\n}\n");
@@ -96,7 +96,7 @@ const BEFORE: &str = "struct S {\n    a: u32\n}\n\nprotocol P {\n    function ge
 const AFTER: &str =
     "struct S {\n    a: u32\n    optional b: u32\n}\n\nprotocol P {\n    function get() -> S;\n}\n";
 
-/// A package in `root/<name>` on `acme`'s framing, with no `wire.format`.
+/// A package in `root/<name>` on `acme`'s envelope, with no `wire.format`.
 fn write_consumer(root: &Path, name: &str, schema: &str) -> std::path::PathBuf {
     let dir = root.join(name);
     write(
@@ -104,16 +104,16 @@ fn write_consumer(root: &Path, name: &str, schema: &str) -> std::path::PathBuf {
         &format!(
             "congregation {name}\nspecification_version = 1\n{SETTINGS}\
              dependencies = {{\n    acme = {{ path = \"../acme\" }}\n}}\n\
-             wire = {{ framing = \"com.acme.lines@1\" }}\n"
+             wire = {{ envelope = \"com.acme.lines@1\" }}\n"
         ),
     );
     write(&dir.join("src/api.ids"), schema);
     dir
 }
 
-fn encoding<'a>(facts: &'a PackageFacts, kind: &str) -> &'a EncodingFacts {
-    let found: Vec<_> = facts.encodings.iter().filter(|e| e.kind == kind).collect();
-    assert_eq!(found.len(), 1, "one {kind} in play: {:?}", facts.encodings);
+fn wire_entry<'a>(facts: &'a PackageFacts, kind: &str) -> &'a WireEntryFacts {
+    let found: Vec<_> = facts.wire_entries.iter().filter(|e| e.kind == kind).collect();
+    assert_eq!(found.len(), 1, "one {kind} in play: {:?}", facts.wire_entries);
     found[0]
 }
 
@@ -125,11 +125,11 @@ fn profile_hash(errors: &str) -> String {
 
 // ---------- #206: what compat and diff see ----------
 
-/// The visible case: the package sets no `wire.format`, its framing is a
-/// dependency's, and that framing writes JSON. `inspect` says `json@1`;
-/// compat's encodings and diff's facts have to as well.
+/// The visible case: the package sets no `wire.format`, its envelope is a
+/// dependency's, and that envelope writes JSON. `inspect` says `json@1`;
+/// compat's wire entries and diff's facts have to as well.
 #[test]
-fn compat_and_diff_read_the_format_a_dependencys_framing_implies() {
+fn compat_and_diff_read_the_format_a_dependencys_envelope_implies() {
     let tmp = TempDir::new().unwrap();
     write_acme(tmp.path(), "by_name", "");
     let dir = write_consumer(tmp.path(), "app", BEFORE);
@@ -138,35 +138,35 @@ fn compat_and_diff_read_the_format_a_dependencys_framing_implies() {
     // `inspect`, the reference.
     let summary = inspect::protocol(&context, "api", "P").expect("the protocol");
     assert_eq!(summary.format.value, "json@1");
-    assert_eq!(summary.framing.value, "com.acme.lines@1");
+    assert_eq!(summary.envelope.value, "com.acme.lines@1");
 
-    // compat: the encodings the version records.
+    // compat: the wire entries the version records.
     let facts = compat::facts_of_context(&context, "0.1.0");
-    assert_eq!(encoding(&facts, "format").name, "json@1");
-    assert_eq!(encoding(&facts, "framing").name, "com.acme.lines@1");
+    assert_eq!(wire_entry(&facts, "format").name, "json@1");
+    assert_eq!(wire_entry(&facts, "envelope").name, "com.acme.lines@1");
 
     // diff: the facts the rules read are json@1's.
     let (schemas, config) = (frozen_schemas(&context), frozen_config(&context));
-    let seen = Encodings::of(&context);
+    let seen = WireEntries::of(&context);
     let wire = WireFacts::of((&schemas, &config, &seen), (&schemas, &config, &seen));
     assert!(
         wire.fields_by_name && wire.optional_fields_tolerated && wire.variants_by_name,
         "{wire:?}"
     );
     // What compat and diff saw before: the package's own declarations alone,
-    // which don't hold the framing, so core's `packed@1`.
-    let partial = Encodings::from_config(&config, [], true);
+    // which don't hold the envelope, so core's `comline.packed@1`.
+    let partial = WireEntries::from_config(&config, [], true);
     let lax = WireFacts::of((&schemas, &config, &partial), (&schemas, &config, &partial));
     assert!(
         !lax.fields_by_name,
-        "a view without the dependency reads packed@1"
+        "a view without the dependency reads comline.packed@1"
     );
 }
 
 /// The version a build compares uses the full view too: an optional field
-/// added under `json@1` is a feature (a minor), under `packed@1` a break.
+/// added under `json@1` is a feature (a minor), under `comline.packed@1` a break.
 #[test]
-fn a_build_compares_under_the_format_a_dependencys_framing_implies() {
+fn a_build_compares_under_the_format_a_dependencys_envelope_implies() {
     let tmp = TempDir::new().unwrap();
     write_acme(tmp.path(), "by_name", "");
     let dir = write_consumer(tmp.path(), "app", BEFORE);
@@ -192,51 +192,51 @@ fn a_build_compares_under_the_format_a_dependencys_framing_implies() {
     );
 }
 
-/// The laxer case: a dependency changes its framing's profile under the same
-/// name. The package's encodings now carry that profile, so the parameter
-/// hash moves, and a peer on the old one isn't "the same encoding".
+/// The laxer case: a dependency changes its envelope's profile under the same
+/// name. The package's wire entries now carry that profile, so the parameter
+/// hash moves, and a peer on the old one isn't "the same wire entry".
 #[test]
-fn a_dependencys_changed_profile_changes_the_encoding() {
+fn a_dependencys_changed_profile_changes_the_wire() {
     let tmp = TempDir::new().unwrap();
     write_acme(tmp.path(), "by_name", "");
     let dir = write_consumer(tmp.path(), "app", BEFORE);
     build(&dir).unwrap();
     let before = compat::facts(&dir, None).unwrap();
 
-    let framing = encoding(&before, "framing");
-    assert_eq!(framing.name, "com.acme.lines@1");
+    let envelope = wire_entry(&before, "envelope");
+    assert_eq!(envelope.name, "com.acme.lines@1");
     assert_eq!(
-        framing.params.get(PROFILE_PARAM).map(String::as_str),
+        envelope.params.get(PROFILE_PARAM).map(String::as_str),
         Some(profile_hash("by_name").as_str()),
-        "a framing a dependency declares carries its profile"
+        "an envelope a dependency declares carries its profile"
     );
-    assert!(!framing.is_unknown());
+    assert!(!envelope.is_unknown());
 
     // The dependency states its errors another way; the name stays.
     write_acme(tmp.path(), "by_ordinal", "");
     build(&dir).unwrap();
     let after = compat::facts(&dir, None).unwrap();
 
-    let moved = encoding(&after, "framing");
-    assert_eq!(moved.name, framing.name);
+    let moved = wire_entry(&after, "envelope");
+    assert_eq!(moved.name, envelope.name);
     assert_eq!(
         moved.params.get(PROFILE_PARAM),
         Some(&profile_hash("by_ordinal"))
     );
     assert_ne!(
-        moved.param_hash, framing.param_hash,
-        "the encoding changed under the same name"
+        moved.param_hash, envelope.param_hash,
+        "the wire entry changed under the same name"
     );
     // What didn't change, didn't.
-    assert_eq!(encoding(&after, "format"), encoding(&before, "format"));
+    assert_eq!(wire_entry(&after, "format"), wire_entry(&before, "format"));
     assert_eq!(
-        encoding(&after, "handshake"),
-        encoding(&before, "handshake")
+        wire_entry(&after, "handshake"),
+        wire_entry(&before, "handshake")
     );
 }
 
 /// `changelog` (what `comline diff` and the documentation print) reads the
-/// encodings it is given: the full view makes the added optional field a
+/// wire entries it is given: the full view makes the added optional field a
 /// feature, as `compare` does; the package's own config alone would call it
 /// a break.
 #[test]
@@ -251,13 +251,13 @@ fn the_changelog_uses_the_full_view() {
         (
             &frozen_schemas(&old),
             &frozen_config(&old),
-            &Encodings::of(&old),
+            &WireEntries::of(&old),
         ),
         "0.2.0",
         (
             &frozen_schemas(&new),
             &frozen_config(&new),
-            &Encodings::of(&new),
+            &WireEntries::of(&new),
         ),
     );
     assert!(full.breaking.is_empty(), "{:?}", full.breaking);
@@ -269,11 +269,11 @@ fn the_changelog_uses_the_full_view() {
         full.features
     );
 
-    // Without the dependencies' declarations (what it read before): `packed@1`.
+    // Without the dependencies' declarations (what it read before): `comline.packed@1`.
     let (old_config, new_config) = (frozen_config(&old), frozen_config(&new));
     let (old_seen, new_seen) = (
-        Encodings::from_config(&old_config, [], true),
-        Encodings::from_config(&new_config, [], true),
+        WireEntries::from_config(&old_config, [], true),
+        WireEntries::from_config(&new_config, [], true),
     );
     let partial = changelog(
         "0.1.0",
@@ -353,7 +353,7 @@ fn a_stored_version_gives_the_facts_the_live_package_does() {
     assert!(stored.complete());
     assert_eq!(Some(&stored.own), context.config_frozen.as_ref());
     assert_eq!(stored.dependencies, context.dependency_configs);
-    let (from_tree, live) = (stored.encodings(), Encodings::of(&context));
+    let (from_tree, live) = (stored.wire_entries(), WireEntries::of(&context));
     assert_eq!(from_tree.declared, live.declared);
     assert_eq!(from_tree.format, live.format);
     assert!(from_tree.complete && live.complete);
@@ -361,8 +361,8 @@ fn a_stored_version_gives_the_facts_the_live_package_does() {
     // The round trip: the facts of the stored version are the live package's.
     let live = compat::facts_of_context(&context, &version);
     let stored = compat::facts(&dir, None).unwrap();
-    assert_eq!(stored.encodings, live.encodings);
-    assert_eq!(stored.encodings.len(), 3);
+    assert_eq!(stored.wire_entries, live.wire_entries);
+    assert_eq!(stored.wire_entries.len(), 3);
     assert_eq!(
         stored
             .protocols
@@ -466,31 +466,31 @@ fn a_tree_stored_without_the_config_reads_as_incomplete() {
     assert!(!stored.complete());
     assert!(stored.dependencies.is_empty());
     assert!(
-        !stored.encodings().complete,
+        !stored.wire_entries().complete,
         "a name it can't find reads as unknown"
     );
 
     // The facts computed from it don't pass the guess off as known: the
-    // framing's profile and the format it implies are what a dependency
+    // envelope's profile and the format it implies are what a dependency
     // that wasn't kept declares.
     let facts = compat::facts_of_commit(&store, &commit.hash().unwrap()).unwrap();
-    for kind in ["framing", "format"] {
+    for kind in ["envelope", "format"] {
         assert!(
-            encoding(&facts, kind).is_unknown(),
+            wire_entry(&facts, kind).is_unknown(),
             "{kind}: {:?}",
-            facts.encodings
+            facts.wire_entries
         );
     }
     assert!(
-        !encoding(&facts, "handshake").is_unknown(),
-        "an official encoding is known"
+        !wire_entry(&facts, "handshake").is_unknown(),
+        "an official wire entry is known"
     );
-    // Complete, the framing carries a profile that makes it a different
-    // encoding from any unknown one.
+    // Complete, the envelope carries a profile that makes it a different
+    // wire entry from any unknown one.
     let live = compat::facts_of_context(&compile_package(&dir).unwrap(), "0.1.0");
     assert_ne!(
-        encoding(&facts, "framing").param_hash,
-        encoding(&live, "framing").param_hash
+        wire_entry(&facts, "envelope").param_hash,
+        wire_entry(&live, "envelope").param_hash
     );
 }
 
@@ -521,7 +521,7 @@ fn compat_doesnt_claim_what_it_cant_see() {
     );
 
     // An optional field added: json@1 would make it a feature, but what the
-    // old version's framing wrote can't be seen, so it's the strictest, a
+    // old version's envelope wrote can't be seen, so it's the strictest, a
     // break, as it is whenever the facts aren't known.
     write(&dir.join("src/api.ids"), AFTER);
     let changed = compile_package(&dir).unwrap();

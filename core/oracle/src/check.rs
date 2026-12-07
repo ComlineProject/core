@@ -43,7 +43,7 @@ pub struct ObservedChain {
     /// Each hop as core prints it: `p0::s0::P0S0T1.f2`.
     pub hops: Vec<String>,
     /// What it ends at: `unbounded:string`, `unbounded:bytes`,
-    /// `no_depth_limit`, `package_setting`, `protocol_setting`, `encoding`,
+    /// `no_depth_limit`, `package_setting`, `protocol_setting`, `wire`,
     /// `unseen`.
     pub cause: String,
     /// One per package on it, the protocol's first.
@@ -348,7 +348,7 @@ fn chain_problems(m: &Model, p: ProtocolId, got: &ObservedProtocol, seen: &mut S
         let own = m.protocol(p).handshake != crate::model::Handshake::Default;
         let cause = if own { "protocol_setting" } else { "package_setting" };
         want_settings.push(("schema_agreement", cause));
-        want_settings.push(("encoding_agreement", cause));
+        want_settings.push(("wire_agreement", cause));
     }
     let mut have_settings: Vec<(&str, &str)> =
         core.chains.iter().filter(|c| c.guarantee != "bounded_size").map(|c| (c.guarantee.as_str(), c.cause.as_str())).collect();

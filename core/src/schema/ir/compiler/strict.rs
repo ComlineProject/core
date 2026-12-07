@@ -26,7 +26,7 @@ use comline_catalog::Scope;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::unverified::{self, Encodings, Inherits};
+use crate::schema::ir::unverified::{self, WireEntries, Inherits};
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings,
     settings_annotation_of, SchemaSettings,
@@ -340,7 +340,7 @@ pub fn check_package_keyed(package: &ConfigValue, covered: &[Guarantee]) -> Opti
 pub fn check_package_default(
     units: &[FrozenUnit],
     strict: &Strict,
-    encodings: &Encodings,
+    wire_entries: &WireEntries,
     inherits: &[Inherits],
 ) -> Vec<Diagnostic> {
     let mut errors = vec![];
@@ -363,7 +363,7 @@ pub fn check_package_default(
             continue;
         };
         let acknowledged: Vec<(Guarantee, String)> =
-            unverified::package_caused(parameters, encodings, inherited)
+            unverified::package_caused(parameters, wire_entries, inherited)
                 .into_iter()
                 .filter(|(g, _)| unverified::acknowledges(marker, *g))
                 .collect();

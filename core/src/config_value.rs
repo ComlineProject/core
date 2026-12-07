@@ -60,7 +60,7 @@ pub enum ValueType {
     /// Any quoted string.
     Str,
     /// A quoted string from a closed set, with aliases folded to one
-    /// canonical spelling (`@framing`'s `json-rpc` -> `jsonrpc`). The one
+    /// canonical spelling (`@envelope`'s `json-rpc` -> `jsonrpc`). The one
     /// place that alias table lives - see [`canonicalize`].
     StrEnum(&'static [StrVariant]),
     /// A *bare* keyword, not a quoted string (`settings`' `mode = replace`).
@@ -79,7 +79,7 @@ pub enum ValueType {
     /// answers only that a list was written; its items are the annotation's
     /// to judge.
     NameList,
-    /// Any one of these (`@framing`: a name, or a dictionary naming it).
+    /// Any one of these (`@envelope`: a name, or a dictionary naming it).
     AnyOf(&'static [ValueType]),
     /// `{ key = value, ... }` with these keys. [`check`] answers only that a
     /// dictionary was written; [`check_entries`] checks what's in it.
@@ -129,8 +129,8 @@ pub enum ValueForm<'a> {
     /// A quoted string, with its quotes already stripped.
     Str(&'a str),
     /// A bare identifier - *not* a quoted string. Keeping this distinct
-    /// from [`ValueForm::Str`] is what lets `@framing = datagram` be told
-    /// apart from `@framing = "datagram"`.
+    /// from [`ValueForm::Str`] is what lets `@envelope = comline.call` be told
+    /// apart from `@envelope = "comline.call@1"`.
     Name(&'a str),
     /// A `::`-separated path.
     Path(&'a str),
@@ -354,9 +354,9 @@ fn join_with(items: &[String], word: &str) -> String {
 mod tests {
     use super::*;
 
-    const FRAMING: &[StrVariant] = &[
+    const ENVELOPE: &[StrVariant] = &[
         StrVariant::with_aliases("jsonrpc", &["json-rpc", "jsonrpc-2.0"]),
-        StrVariant::with_aliases("datagram", &["comline.datagram"]),
+        StrVariant::with_aliases("comline.call@1", &["comline.call@1"]),
     ];
 
     #[test]
@@ -382,29 +382,29 @@ mod tests {
 
     #[test]
     fn str_enum_accepts_canonical_and_aliases_but_not_nonsense() {
-        for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0", "datagram", "comline.datagram"] {
+        for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0", "comline.call@1", "comline.call@1"] {
             assert!(
-                check(&ValueType::StrEnum(FRAMING), ValueForm::Str(spelling)).is_ok(),
+                check(&ValueType::StrEnum(ENVELOPE), ValueForm::Str(spelling)).is_ok(),
                 "{spelling} should be accepted"
             );
         }
-        assert!(check(&ValueType::StrEnum(FRAMING), ValueForm::Str("nonsense")).is_err());
+        assert!(check(&ValueType::StrEnum(ENVELOPE), ValueForm::Str("nonsense")).is_err());
     }
 
     #[test]
     fn str_enum_rejects_a_bare_name_spelled_like_a_member() {
-        // `@framing = datagram` (unquoted) is not `@framing = "datagram"` -
+        // `@envelope = comline.call` (unquoted) is not `@envelope = "comline.call@1"` -
         // the distinction the IR previously could not represent.
-        assert!(check(&ValueType::StrEnum(FRAMING), ValueForm::Name("datagram")).is_err());
+        assert!(check(&ValueType::StrEnum(ENVELOPE), ValueForm::Name("comline.call@1")).is_err());
     }
 
     #[test]
     fn canonicalize_folds_every_alias() {
-        let ty = ValueType::StrEnum(FRAMING);
+        let ty = ValueType::StrEnum(ENVELOPE);
         assert_eq!(canonicalize(&ty, "json-rpc"), Some("jsonrpc"));
         assert_eq!(canonicalize(&ty, "jsonrpc-2.0"), Some("jsonrpc"));
         assert_eq!(canonicalize(&ty, "jsonrpc"), Some("jsonrpc"));
-        assert_eq!(canonicalize(&ty, "comline.datagram"), Some("datagram"));
+        assert_eq!(canonicalize(&ty, "comline.call@1"), Some("comline.call@1"));
         assert_eq!(canonicalize(&ty, "nope"), None);
     }
 
@@ -437,7 +437,7 @@ mod tests {
         assert!(check(&ValueType::Str, ValueForm::FString("\"{x}\"")).is_ok());
         // A closed set can't accept one: the value isn't known until the
         // placeholders are interpolated.
-        assert!(check(&ValueType::StrEnum(FRAMING), ValueForm::FString("\"{x}\"")).is_err());
+        assert!(check(&ValueType::StrEnum(ENVELOPE), ValueForm::FString("\"{x}\"")).is_err());
     }
 
     #[test]
@@ -449,10 +449,10 @@ mod tests {
 
     const MODES: ValueType = ValueType::Keyword(&["bare", "qualified"]);
     const KEYS: &[DictKey] = &[
-        DictKey { key: "name", value: ValueType::StrEnum(FRAMING), required: true },
+        DictKey { key: "name", value: ValueType::StrEnum(ENVELOPE), required: true },
         DictKey { key: "mode", value: MODES, required: false },
     ];
-    const NAME_OR_DICT: ValueType = ValueType::AnyOf(&[ValueType::StrEnum(FRAMING), ValueType::Dict(KEYS)]);
+    const NAME_OR_DICT: ValueType = ValueType::AnyOf(&[ValueType::StrEnum(ENVELOPE), ValueType::Dict(KEYS)]);
 
     #[test]
     fn any_of_accepts_each_of_its_types() {
@@ -461,10 +461,10 @@ mod tests {
         let err = check(&NAME_OR_DICT, ValueForm::Integer(1)).unwrap_err();
         assert_eq!(
             err.expected,
-            r#"one of `"jsonrpc"` or `"datagram"`, or a dictionary of `name` and optional `mode`"#
+            r#"one of `"jsonrpc"` or `"comline.call@1"`, or a dictionary of `name` and optional `mode`"#
         );
         assert_eq!(canonicalize(&NAME_OR_DICT, "json-rpc"), Some("jsonrpc"));
-        assert_eq!(spellings(&NAME_OR_DICT), vec!["jsonrpc", "datagram"]);
+        assert_eq!(spellings(&NAME_OR_DICT), vec!["jsonrpc", "comline.call@1"]);
     }
 
     #[test]
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn spellings_offers_canonical_forms_for_completion() {
-        assert_eq!(spellings(&ValueType::StrEnum(FRAMING)), vec!["jsonrpc", "datagram"]);
+        assert_eq!(spellings(&ValueType::StrEnum(ENVELOPE)), vec!["jsonrpc", "comline.call@1"]);
         assert_eq!(spellings(&ValueType::Keyword(&["replace"])), vec!["replace"]);
         assert!(spellings(&ValueType::Bool).is_empty());
     }

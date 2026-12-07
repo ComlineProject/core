@@ -1,10 +1,9 @@
 congregation connection
 specification_version = 1
 
-handshake = "comline@2"
-wire = { format = "json@1" framing = "datagram@3" }
+wire = { handshake = "comline.handshake@2" format = "json@1" envelope = "comline.call@3" }
 
 connections = {
-    admin = { wire = { framing = "datagram@3" } handshake = { name = "comline@2" } }
+    admin = { wire = { envelope = "comline.call@3" handshake = { name = "comline.handshake@2" } } }
     public = {}
 }

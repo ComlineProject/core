@@ -101,16 +101,16 @@ pub fn cause(cause: &ChainCause) -> String {
         ChainCause::NoDepthLimit { ty } => {
             format!("`{ty}` can contain itself, with no depth limit")
         }
-        ChainCause::Encoding {
+        ChainCause::Wire {
             name, declared_in, ..
         } => match declared_in {
             Some(package) if !package.is_own() => {
                 format!(
-                    "encoding `{name}` (declared in `{}`) ships no conformance vectors",
+                    "declaration `{name}` (declared in `{}`) ships no conformance vectors",
                     package.name
                 )
             }
-            _ => format!("encoding `{name}` ships no conformance vectors"),
+            _ => format!("declaration `{name}` ships no conformance vectors"),
         },
         ChainCause::PackageSetting { key, value } => {
             format!("the package setting `{key} = \"{value}\"`")
@@ -136,7 +136,7 @@ pub fn cause_kind(cause: &ChainCause) -> (&'static str, Option<&str>) {
     match cause {
         ChainCause::Unbounded { ty } => ("unbounded", Some(ty.as_str())),
         ChainCause::NoDepthLimit { ty } => ("unbounded_depth", Some(ty.as_str())),
-        ChainCause::Encoding { .. } => ("encoding", None),
+        ChainCause::Wire { .. } => ("wire", None),
         ChainCause::PackageSetting { .. } => ("package_setting", None),
         ChainCause::ProtocolSetting { .. } => ("protocol_setting", None),
         ChainCause::Unseen { .. } => ("unseen", None),

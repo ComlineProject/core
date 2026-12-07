@@ -72,7 +72,7 @@
 "std::validators"
 "@id"
 "@open"
-"@framing"
+"@envelope"
 "@format"
 "@handshake"
 "@validators"

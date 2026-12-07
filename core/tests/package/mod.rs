@@ -7,7 +7,7 @@ mod git_dependency_checkout;
 mod chain_output;
 mod chains;
 mod connection_sets;
-mod encodings;
+mod declares;
 mod fail_closed_imports;
 mod from_sources;
 mod handshake;

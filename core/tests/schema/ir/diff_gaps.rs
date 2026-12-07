@@ -215,13 +215,13 @@ fn thrown_errors_are_compared_by_name() {
 
 #[test]
 fn annotations_are_compared() {
-    let framing = diff(
+    let envelope = diff(
         "protocol P {\n    function f();\n}\n",
-        "@framing = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n",
+        "@envelope = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n",
     );
     assert!(matches!(
-        framing.breaking_changes.as_slice(),
-        [BreakingChange::ChangedWireAnnotation { key, .. }] if key == "framing"
+        envelope.breaking_changes.as_slice(),
+        [BreakingChange::ChangedWireAnnotation { key, .. }] if key == "envelope"
     ));
 
     let timeout = diff(
@@ -290,7 +290,7 @@ fn schema_files_are_paired_by_namespace_not_position() {
 #[test]
 fn a_handshake_change_is_breaking_but_spelling_out_the_default_is_not() {
     let plain = "protocol P {\n    function f();\n}\n";
-    let explicit = "@handshake = \"comline@1\"\nprotocol P {\n    function f();\n}\n";
+    let explicit = "@handshake = \"comline.handshake@1\"\nprotocol P {\n    function f();\n}\n";
     let none = "@handshake = \"none\"\nprotocol P {\n    function f();\n}\n";
 
     let spelled_out = diff(plain, explicit);
@@ -307,8 +307,8 @@ fn a_handshake_change_is_breaking_but_spelling_out_the_default_is_not() {
 }
 
 #[test]
-fn a_framing_is_compared_by_what_it_means() {
-    let protocol = |framing: &str| format!("@framing = {framing}\nprotocol P {{\n    function f();\n}}\n");
+fn an_envelope_is_compared_by_what_it_means() {
+    let protocol = |envelope: &str| format!("@envelope = {envelope}\nprotocol P {{\n    function f();\n}}\n");
     let shorthand = protocol("\"jsonrpc\"");
     for same in [
         protocol("{ name = \"jsonrpc\" }"),
@@ -323,7 +323,7 @@ fn a_framing_is_compared_by_what_it_means() {
     let qualified = diff(&shorthand, &protocol("{ name = \"jsonrpc\", method_names = qualified }"));
     assert!(matches!(
         qualified.breaking_changes.as_slice(),
-        [BreakingChange::ChangedWireAnnotation { key, .. }] if key == "framing"
+        [BreakingChange::ChangedWireAnnotation { key, .. }] if key == "envelope"
     ));
 }
 

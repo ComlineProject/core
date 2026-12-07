@@ -10,7 +10,7 @@ use comline_core::schema::ir::diff::{
     WireFacts,
 };
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
-use comline_core::schema::ir::unverified::Encodings;
+use comline_core::schema::ir::unverified::WireEntries;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bump {
@@ -47,8 +47,8 @@ fn units(code: &str) -> Vec<FrozenUnit> {
     units
 }
 
-/// The diff under core's defaults (`packed@1`, `datagram@2`), or the
-/// framing a protocol names.
+/// The diff under core's defaults (`comline.packed@1`, `comline.call@2`), or the
+/// envelope a protocol names.
 fn default(old: &str, new: &str) -> SchemaChanges {
     analyze_schema_changes(&units(old), &units(new))
 }
@@ -60,8 +60,8 @@ fn under(facts: &WireFacts, old: &str, new: &str) -> SchemaChanges {
 
 /// What `json@1` with `jsonrpc@1` states, from their profiles.
 fn json() -> WireFacts {
-    let jsonrpc = units("@framing = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n");
-    let seen = Encodings::default();
+    let jsonrpc = units("@envelope = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n");
+    let seen = WireEntries::default();
     WireFacts::of((std::slice::from_ref(&jsonrpc), &[], &seen), (std::slice::from_ref(&jsonrpc), &[], &seen))
 }
 
@@ -81,29 +81,29 @@ const BOUNDS: &str = "validator Bounds for string {\n    max: u32 = 10\n    vali
 
 #[test]
 fn the_profiles_give_the_facts() {
-    let seen = Encodings::default();
+    let seen = WireEntries::default();
     let default = WireFacts::of((&[units("")], &[], &seen), (&[units("")], &[], &seen));
-    assert_eq!(default, WireFacts::default(), "packed@1 is the strictest");
+    assert_eq!(default, WireFacts::default(), "comline.packed@1 is the strictest");
     let json = json();
     assert!(json.fields_by_name && json.optional_fields_tolerated && json.variants_by_name);
     assert!(!json.errors_by_name, "jsonrpc@1 sends errors by ordinal");
     assert_eq!(json.calls_stable.get("pkg::api::P"), Some(&true));
-    // A framing with no profile core can read is the strictest.
-    let unknown = units("@framing = \"com.acme.frames@1\"\nprotocol P {\n    function f();\n}\n");
+    // An envelope with no profile core can read is the strictest.
+    let unknown = units("@envelope = \"com.acme.frames@1\"\nprotocol P {\n    function f();\n}\n");
     let facts = WireFacts::of((std::slice::from_ref(&unknown), &[], &seen), (std::slice::from_ref(&unknown), &[], &seen));
     assert_eq!(facts.calls_stable.get("pkg::api::P"), Some(&false));
 }
 
 #[test]
-fn a_declared_framing_with_a_grammar_gets_that_grammars_format() {
-    use comline_core::encodings::EncodingKind;
+fn a_declared_envelope_with_a_grammar_gets_that_grammars_format() {
+    use comline_core::wire::WireKind;
     use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 
-    let lines = units("@framing = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n");
+    let lines = units("@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n");
     let declared = |grammar: Option<&str>| {
-        [ConfigUnit::Encoding {
+        [ConfigUnit::WireDeclaration {
             name: "com.acme.lines@1".to_string(),
-            kind: EncodingKind::Framing,
+            kind: WireKind::Envelope,
             profile_hash: String::new(),
             map: Default::default(),
             establishes: vec![],
@@ -115,11 +115,11 @@ fn a_declared_framing_with_a_grammar_gets_that_grammars_format() {
         }]
     };
     let facts = |config: &[ConfigUnit]| {
-        let seen = Encodings::from_config(config, [], true);
+        let seen = WireEntries::from_config(config, [], true);
         WireFacts::of((std::slice::from_ref(&lines), config, &seen), (std::slice::from_ref(&lines), config, &seen))
     };
     assert!(facts(&declared(Some("json"))).fields_by_name, "under json@1");
-    assert!(!facts(&declared(None)).fields_by_name, "under packed@1");
+    assert!(!facts(&declared(None)).fields_by_name, "under comline.packed@1");
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn enums() {
 #[test]
 fn functions() {
     let p = |body: &str| format!("protocol P {{\n{body}}}\n");
-    let rpc = |body: &str| format!("@framing = \"jsonrpc\"\n{}", p(body));
+    let rpc = |body: &str| format!("@envelope = \"jsonrpc\"\n{}", p(body));
     let errors = "error A {\n    message = \"a\"\n}\nerror B {\n    message = \"b\"\n}\n";
     check(&[
         ("add", default(&p("    function f();\n"), &p("    function f();\n    function g();\n")), Bump::Minor, "added_function"),
@@ -274,7 +274,7 @@ fn annotations_and_docstrings() {
     let p = |annotation: &str| format!("{annotation}protocol P {{\n    function f();\n}}\n");
     let s = |annotation: &str| format!("{annotation}struct S {{\n    a: u32\n}}\n");
     check(&[
-        ("framing", default(&p(""), &p("@framing = \"jsonrpc\"\n")), Bump::Major, "changed_wire_annotation"),
+        ("envelope", default(&p(""), &p("@envelope = \"jsonrpc\"\n")), Bump::Major, "changed_wire_annotation"),
         ("handshake", default(&p(""), &p("@handshake = \"none\"\n")), Bump::Major, "changed_wire_annotation"),
         ("deprecated added", default(&s(""), &s("@deprecated = \"use T\"\n")), Bump::Minor, "deprecated"),
         ("deprecated removed", default(&s("@deprecated = \"use T\"\n"), &s("")), Bump::Patch, "changed_annotation"),

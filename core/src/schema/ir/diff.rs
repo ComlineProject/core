@@ -6,10 +6,10 @@ use crate::schema::ir::frozen::unit::{
     schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
 use crate::schema::ir::unverified;
-use crate::encodings::{official, EncodingKind, Profile};
+use crate::wire::{official, WireKind, Profile};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
-use crate::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_FRAMING, IMPLICIT_FRAMING};
-use crate::schema::ir::unverified::{default_format_known, Encodings};
+use crate::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
+use crate::schema::ir::unverified::{default_format_known, WireEntries};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use comline_catalog::fact;
@@ -127,7 +127,7 @@ pub enum BreakingChange {
         function_name: String,
     },
     /// Functions kept their names but moved (reordered, or one inserted
-    /// before others), where the protocol's framing calls them by index
+    /// before others), where the protocol's envelope calls them by index
     /// (`calls = by_index`).
     ReorderedFunctions {
         protocol_name: String,
@@ -202,7 +202,7 @@ pub enum BreakingChange {
     ValidationTightened {
         target: String,
     },
-    /// An annotation that changes what travels on the wire (`@framing`,
+    /// An annotation that changes what travels on the wire (`@envelope`,
     /// `@handshake`) or what a decoder accepts (`@max_depth`, set on the
     /// type or reaching it from a `bounds.depth.max` default).
     ChangedWireAnnotation {
@@ -365,14 +365,14 @@ pub enum Modification {
     },
 }
 
-/// What the encodings in play say about how things travel, from their
+/// What the wire entries in play say about how things travel, from their
 /// profiles' facts (`core_stdlib/packages/comline/profiles/`). The rules
-/// that depend on the format or framing read these, never a list of
+/// that depend on the format or envelope read these, never a list of
 /// format names.
 ///
-/// Each flag is the *lenient* reading and holds only when every encoding
+/// Each flag is the *lenient* reading and holds only when every wire entry
 /// in play states it, so [`WireFacts::default`] is the strictest: what an
-/// unknown encoding (one with no profile the comparison can read) gets.
+/// unknown wire entry (one with no profile the comparison can read) gets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WireFacts {
     /// Every format keys struct fields by name (`struct_fields = by_name`).
@@ -382,16 +382,16 @@ pub struct WireFacts {
     pub optional_fields_tolerated: bool,
     /// Every format encodes enum variants by name (`enum_variants = by_name`).
     pub variants_by_name: bool,
-    /// Every framing sends errors by name (`errors = by_name`), so an
+    /// Every envelope sends errors by name (`errors = by_name`), so an
     /// error's ordinal doesn't travel.
     pub errors_by_name: bool,
-    /// Per protocol (`namespace::Protocol`): whether its framing calls
+    /// Per protocol (`namespace::Protocol`): whether its envelope calls
     /// functions by something stable (`calls = by_name` or `by_id`) rather
     /// than by their index. A protocol not listed is called by index.
     pub calls_stable: BTreeMap<String, bool>,
-    /// Per protocol: whether its framing calls functions by their number
+    /// Per protocol: whether its envelope calls functions by their number
     /// (`calls = by_id`), so a protocol's or a function's number travels
-    /// (`comline@2`, core#127). A protocol not listed isn't.
+    /// (`comline.handshake@2`, core#127). A protocol not listed isn't.
     pub calls_by_id: BTreeMap<String, bool>,
     /// The old version's wire numbers, from its facts
     /// (`comline_core::compat`): `namespace::Protocol` for a protocol,
@@ -402,30 +402,30 @@ pub struct WireFacts {
 }
 
 /// One version of a package, for [`WireFacts::of`]: its schemas, its own
-/// frozen config (its `wire` defaults; empty for none), and the encoding
-/// declarations it sees ([`Encodings`]: its own and its dependencies', as
+/// frozen config (its `wire` defaults; empty for none), and the wire entry
+/// declarations it sees ([`WireEntries`]: its own and its dependencies', as
 /// `comline_core::inspect` sees them).
-pub type Version<'a> = (&'a [Vec<FrozenUnit>], &'a [ConfigUnit], &'a Encodings<'a>);
+pub type Version<'a> = (&'a [Vec<FrozenUnit>], &'a [ConfigUnit], &'a WireEntries<'a>);
 
 impl WireFacts {
-    /// The facts of both versions of a package. Each protocol's framing is
-    /// its frozen `@framing`, else the package's, else core's; its format
-    /// the package's, else its framing's default (as `comline_core::inspect`
+    /// The facts of both versions of a package. Each protocol's envelope is
+    /// its frozen `@envelope`, else the package's, else core's; its format
+    /// the package's, else its envelope's default (as `comline_core::inspect`
     /// resolves them). A package with no protocol has its default format and
-    /// framing in play. Facts come from the official profiles; any other
-    /// encoding reads as the strictest.
+    /// envelope in play. Facts come from the official profiles; any other
+    /// wire entry reads as the strictest.
     ///
-    /// A framing that no official profile and none of the declarations seen
-    /// states, in encodings that aren't [`complete`](Encodings::complete),
+    /// An envelope that no official profile and none of the declarations seen
+    /// states, in wire entries that aren't [`complete`](WireEntries::complete),
     /// leaves the format unknown, which is the strictest too: a dependency
     /// whose config wasn't kept may be the one declaring it, and what it
     /// writes can't be assumed.
     pub fn of(old: Version<'_>, new: Version<'_>) -> Self {
         let mut formats: Vec<Option<&Profile>> = vec![];
-        let mut framings: Vec<Option<&Profile>> = vec![];
+        let mut envelopes: Vec<Option<&Profile>> = vec![];
         let mut calls: BTreeMap<String, Vec<Option<&Profile>>> = BTreeMap::new();
-        for (schemas, config, encodings) in [old, new] {
-            let (wire_format, wire_framing) = crate::package::config::ir::frozen::wire(config);
+        for (schemas, config, wire_entries) in [old, new] {
+            let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(config);
             let mut any = false;
             for units in schemas {
                 let namespace = schema_namespace(units).unwrap_or("");
@@ -434,19 +434,19 @@ impl WireFacts {
                     any = true;
                     // Absent from a compiled protocol only where it's the
                     // implicit one: read as built, whatever today's default.
-                    let framing = written_framing(parameters)
-                        .or(wire_framing)
-                        .unwrap_or(IMPLICIT_FRAMING);
-                    let framing_profile = official::profile(EncodingKind::Framing, framing);
-                    let format = wire_format.or_else(|| default_format_known(framing, encodings));
-                    formats.push(format.and_then(|f| official::profile(EncodingKind::Format, f)));
-                    framings.push(framing_profile);
-                    calls.entry(protocol_key(namespace, name)).or_default().push(framing_profile);
+                    let envelope = written_envelope(parameters)
+                        .or(wire_envelope)
+                        .unwrap_or(IMPLICIT_ENVELOPE);
+                    let envelope_profile = official::profile(WireKind::Envelope, envelope);
+                    let format = wire_format.or_else(|| default_format_known(envelope, wire_entries));
+                    formats.push(format.and_then(|f| official::profile(WireKind::Format, f)));
+                    envelopes.push(envelope_profile);
+                    calls.entry(protocol_key(namespace, name)).or_default().push(envelope_profile);
                 }
             }
             if !any {
-                formats.push(official::profile(EncodingKind::Format, wire_format.unwrap_or(DEFAULT_FORMAT)));
-                framings.push(official::profile(EncodingKind::Framing, wire_framing.unwrap_or(DEFAULT_FRAMING)));
+                formats.push(official::profile(WireKind::Format, wire_format.unwrap_or(DEFAULT_FORMAT)));
+                envelopes.push(official::profile(WireKind::Envelope, wire_envelope.unwrap_or(DEFAULT_ENVELOPE)));
             }
         }
         let all = |profiles: &[Option<&Profile>], fact: &str, values: &[&str]| {
@@ -460,7 +460,7 @@ impl WireFacts {
             optional_fields_tolerated: all(&formats, fact::UNKNOWN_FIELD, &["ignored"])
                 && all(&formats, fact::MISSING_OPTIONAL, &["absent"]),
             variants_by_name: all(&formats, fact::ENUM_VARIANTS, &["by_name"]),
-            errors_by_name: all(&framings, fact::ERRORS, &["by_name"]),
+            errors_by_name: all(&envelopes, fact::ERRORS, &["by_name"]),
             calls_by_id: calls
                 .iter()
                 .map(|(key, profiles)| (key.clone(), all(profiles, fact::CALLS, &["by_id"])))
@@ -480,7 +480,7 @@ impl WireFacts {
         self.calls_stable.get(&protocol_key(namespace, protocol)).copied().unwrap_or(false)
     }
 
-    /// Whether protocol `namespace::protocol`'s framing calls by number.
+    /// Whether protocol `namespace::protocol`'s envelope calls by number.
     pub fn calls_by_id(&self, namespace: &str, protocol: &str) -> bool {
         self.calls_by_id.get(&protocol_key(namespace, protocol)).copied().unwrap_or(false)
     }
@@ -494,10 +494,10 @@ fn protocol_key(namespace: &str, protocol: &str) -> String {
     }
 }
 
-/// A protocol's `@framing` name as frozen, either form, unresolved.
-fn written_framing(parameters: &[FrozenUnit]) -> Option<&str> {
+/// A protocol's `@envelope` name as frozen, either form, unresolved.
+fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
     parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "framing" => match value {
+        FrozenUnit::Property { name, value } if name == "envelope" => match value {
             ConfigValue::Str(v) => Some(v.as_str()),
             ConfigValue::Dict(_) => match value.entry("name") {
                 Some(ConfigValue::Str(v)) => Some(v.as_str()),
@@ -814,21 +814,21 @@ fn uses(unit: &FrozenUnit, names: &mut BTreeSet<String>) {
 }
 
 /// Analyze changes between two versions of a package: its schema files,
-/// paired by namespace, under the encodings their own protocols name (and
+/// paired by namespace, under the wire entries their own protocols name (and
 /// core's defaults). [`analyze_package_changes_with`] takes the facts of a
 /// package's declared defaults too.
 pub fn analyze_package_changes(
     old_schemas: &[Vec<FrozenUnit>],
     new_schemas: &[Vec<FrozenUnit>],
 ) -> SchemaChanges {
-    // No config to read: the encodings are the ones the protocols name, and
-    // what a framing nothing here declares writes isn't known.
-    let unseen = Encodings::default();
+    // No config to read: the wire entries are the ones the protocols name, and
+    // what an envelope nothing here declares writes isn't known.
+    let unseen = WireEntries::default();
     let facts = WireFacts::of((old_schemas, &[], &unseen), (new_schemas, &[], &unseen));
     analyze_package_changes_with(old_schemas, new_schemas, &facts)
 }
 
-/// Analyze changes between two versions of a package, with the encodings'
+/// Analyze changes between two versions of a package, with the wire entries'
 /// facts given ([`WireFacts::of`]).
 ///
 /// A file whose namespace exists only in `old` is compared against nothing,
@@ -902,12 +902,12 @@ fn by_namespace(schemas: &[Vec<FrozenUnit>]) -> BTreeMap<String, &[FrozenUnit]> 
 }
 
 /// Analyze changes between two versions of one schema, under the
-/// encodings its own protocols name (and core's defaults).
+/// wire entries its own protocols name (and core's defaults).
 pub fn analyze_schema_changes(
     old_schema: &[FrozenUnit],
     new_schema: &[FrozenUnit],
 ) -> SchemaChanges {
-    let unseen = Encodings::default();
+    let unseen = WireEntries::default();
     let facts = WireFacts::of(
         (std::slice::from_ref(&old_schema.to_vec()), &[], &unseen),
         (std::slice::from_ref(&new_schema.to_vec()), &[], &unseen),
@@ -1164,7 +1164,7 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                     ..
                 }),
             ) => {
-                // The ordinal travels where a framing sends errors by it.
+                // The ordinal travels where an envelope sends errors by it.
                 if old_ordinal != new_ordinal && !cx.facts.errors_by_name {
                     changes
                         .breaking_changes
@@ -1609,7 +1609,7 @@ fn compare_protocol_functions(
         }
     }
 
-    // Where the framing calls by index, a function that moved, or one
+    // Where the envelope calls by index, a function that moved, or one
     // inserted before an old one, breaks every peer.
     // (A removal shifts the rest too, but is already reported.)
     let removed_any = old_order.iter().any(|f| !new_func_map.contains_key(*f));
@@ -1744,8 +1744,8 @@ fn format_function_signature(args: &[FrozenArgument], ret: &Option<TypeRef>) -> 
 }
 
 /// An `@id` written, changed or dropped on protocol `protocol` or its
-/// function `function` (`comline@2`, core#127). It's breaking only where
-/// the number moved and the protocol's framing calls by number
+/// function `function` (`comline.handshake@2`, core#127). It's breaking only where
+/// the number moved and the protocol's envelope calls by number
 /// (`calls = by_id`); anywhere else it's an annotation like any other.
 ///
 /// The number it had is its old `@id`, else what the old version's facts
@@ -1821,7 +1821,7 @@ fn compare_parameters_with(
         if old_value == new_value {
             continue;
         }
-        // An absent `@handshake` means `comline@1` (core freezes any other
+        // An absent `@handshake` means `comline.handshake@1` (core freezes any other
         // default in), and a parameter left out its default; spelling either out changes nothing a peer sees. Only
         // the name and the wire parameters are the wire: a policy is each
         // end's own, so changing one is a patch, whatever the guarantee it
@@ -1848,13 +1848,13 @@ fn compare_parameters_with(
             }
         }
         // `"jsonrpc"` is shorthand for `{ name = "jsonrpc" }`, and an alias
-        // spells the same framing: compared by what they mean. An absent
-        // `@framing` means `datagram@2` (core freezes any other default in).
-        if key == "framing" {
-            use crate::schema::idl::annotations::{FramingValue, IMPLICIT_FRAMING};
+        // spells the same envelope: compared by what they mean. An absent
+        // `@envelope` means `comline.call@2` (core freezes any other default in).
+        if key == "envelope" {
+            use crate::schema::idl::annotations::{EnvelopeValue, IMPLICIT_ENVELOPE};
             let meaning = |props: &BTreeMap<&str, &ConfigValue>| match props.get(key) {
-                Some(value) => FramingValue::of(value),
-                None => FramingValue::named(IMPLICIT_FRAMING),
+                Some(value) => EnvelopeValue::of(value),
+                None => EnvelopeValue::named(IMPLICIT_ENVELOPE),
             };
             if let (Some(old), Some(new)) = (meaning(&old_props), meaning(&new_props)) {
                 if old == new {
@@ -1870,7 +1870,7 @@ fn compare_parameters_with(
             // narrowing a marker is a patch and widening one is major, is
             // for the release that freezes chains (core#222).
             unverified::SCOPES_KEY => {}
-            // A wire number: judged by `compare_id`, which knows the framing.
+            // A wire number: judged by `compare_id`, which knows the envelope.
             "id" => {}
             // Adding or removing the marker is judged by the set it freezes,
             // below; only a reworded reason is reported here. What the
@@ -1881,7 +1881,7 @@ fn compare_parameters_with(
             "unverified" if old_value.is_none() || new_value.is_none() => {}
             // A depth limit is a bound: raising it breaks old receivers,
             // lowering it old senders.
-            "framing" | "handshake" | "max_depth" => changes
+            "envelope" | "handshake" | "max_depth" => changes
                 .breaking_changes
                 .push(BreakingChange::ChangedWireAnnotation {
                     target: target.to_string(),

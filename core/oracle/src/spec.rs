@@ -309,7 +309,7 @@ impl Spec {
                     // What the handshake gives up, for the protocols that take it.
                     let takes = m.packages[pkg].schemas.iter().flat_map(|s| &s.protocols).any(|q| q.handshake == Handshake::Default);
                     let needed = if takes && m.packages[pkg].handshake == Handshake::None {
-                        BTreeSet::from([Key::Guarantee(G::SchemaAgreement), Key::Guarantee(G::EncodingAgreement)])
+                        BTreeSet::from([Key::Guarantee(G::SchemaAgreement), Key::Guarantee(G::WireAgreement)])
                     } else {
                         BTreeSet::new()
                     };

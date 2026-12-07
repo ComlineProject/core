@@ -3,7 +3,7 @@
     "Encoding": {
       "name": "packed@1",
       "kind": "format",
-      "profile_hash": "725f495eeafe1fa7f2e089339d6580f9c5675171bc5b156de2da54b98424a8da",
+      "profile_hash": "42a64dc0e3cf71e2f432ba1e2accee3d1cccfb51463d9982be8d669b72dffde6",
       "map": {
         "rust": {
           "type": "comline_runtime::format::Packed",
@@ -89,15 +89,15 @@
     "Encoding": {
       "name": "jsonrpc@1",
       "kind": "framing",
-      "profile_hash": "eca9ae8d90aa1c06d06f93a7316585ffbe27e5eea49a78259e5df3967f9165d3",
+      "profile_hash": "fbb03f6e37a7ab8282e9d5d46823aebefb8e5adaf2dbdea16bc8adfa15e16ae6",
       "map": {
         "rust": {
-          "type": "comline_runtime::framing::JsonRpcFraming",
+          "type": "comline_runtime::envelope::JsonRpcEnvelope",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "JsonRpcFraming",
+          "type": "JsonRpcEnvelope",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }
@@ -120,15 +120,15 @@
     "Encoding": {
       "name": "datagram@1",
       "kind": "framing",
-      "profile_hash": "2beb36e0158315f22118a3398ae7db8ade7f34c4119b2fe7fba54f89480655ab",
+      "profile_hash": "ceb790ddf1a2957429c2e3821aaae5c41baf5211fbb469a81901477b3c60cf73",
       "map": {
         "rust": {
-          "type": "comline_runtime::contract::DatagramFraming",
+          "type": "comline_runtime::contract::Call1Envelope",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "DatagramFraming",
+          "type": "Call1Envelope",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }
@@ -150,15 +150,15 @@
     "Encoding": {
       "name": "datagram@2",
       "kind": "framing",
-      "profile_hash": "f40fbb0dc5be22ca8e3eb906b82fcfaaf0c298d5f50446e68008d5627a5dbf3c",
+      "profile_hash": "57f1373a58b656f50553973900414d3cf3b91e68662c6ed1320e107701396df8",
       "map": {
         "rust": {
-          "type": "comline_runtime::contract::Datagram2Framing",
+          "type": "comline_runtime::contract::Call2Envelope",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "Datagram2Framing",
+          "type": "Call2Envelope",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }
@@ -180,15 +180,15 @@
     "Encoding": {
       "name": "datagram@3",
       "kind": "framing",
-      "profile_hash": "f4c1170187d59e40d8d68176a05103a47b7bc89f3f1b830548b7f057d1024256",
+      "profile_hash": "13bf3e43bddc4a76a4b7a798baf8c675ca7c8c1991106186ba97960778a57620",
       "map": {
         "rust": {
-          "type": "comline_runtime::contract::Datagram3Framing",
+          "type": "comline_runtime::contract::Call3Envelope",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "Datagram3Framing",
+          "type": "Call3Envelope",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }
@@ -210,15 +210,15 @@
     "Encoding": {
       "name": "comline@1",
       "kind": "handshake",
-      "profile_hash": "92c76fd8ddae66d55ce321466ebdf3a5641e7cf49b140984832a55229e4c9ac2",
+      "profile_hash": "f33a5b3a25b5ecad277364ea18a8033479e2688c900389727af6da5c3dcea3d7",
       "map": {
         "rust": {
-          "type": "comline_runtime::handshake::ComlineHandshake",
+          "type": "comline_runtime::handshake::Handshake1",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "ComlineHandshake",
+          "type": "Handshake1",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }
@@ -239,15 +239,15 @@
     "Encoding": {
       "name": "comline@2",
       "kind": "handshake",
-      "profile_hash": "d6350e6b0148771e620d0bb487d663cb19075f7e0e0f1c93a163ed012aa99113",
+      "profile_hash": "117ed46ec9edfeb93fb3700eb87625710d35d26e77ce8d975a2eeced9df350e6",
       "map": {
         "rust": {
-          "type": "comline_runtime::handshake::comline2::Comline2Handshake",
+          "type": "comline_runtime::handshake::v2::Handshake2",
           "package": "comline-runtime",
           "version": null
         },
         "typescript": {
-          "type": "Comline2Handshake",
+          "type": "Handshake2",
           "package": "@comline/runtime",
           "version": "^0.1.0"
         }

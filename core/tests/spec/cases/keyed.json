@@ -12,7 +12,7 @@
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    encoding_agreement = \"the gateway only speaks one encoding\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -25,7 +25,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -34,7 +34,7 @@
                                 "reason": "the gateway predates Comline"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "protocol",
                                 "reason": "the gateway only speaks one encoding"
                             }
@@ -48,7 +48,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -64,7 +64,7 @@
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    encoding_agreement = \"the gateway only speaks one encoding\",\n    bounded_sise = \"a typo\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    bounded_sise = \"a typo\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -118,7 +118,7 @@
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    encoding_agreement = \"the gateway only speaks one encoding\",\n    version_honesty = \"just in case\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    version_honesty = \"just in case\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -131,7 +131,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ]
                     }
                 ],
@@ -146,7 +146,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -162,7 +162,7 @@
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    encoding_agreement = \"the gateway only speaks one encoding\",\n    schema_agreement = \"again\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    schema_agreement = \"again\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []

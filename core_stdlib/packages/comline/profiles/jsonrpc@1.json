@@ -1,42 +1,42 @@
 {
   "name": "jsonrpc@1",
-  "kind": "framing",
+  "kind": "envelope",
   "facts": {
     "calls": {
       "value": "by_name",
       "proven_by": [
-        "framing-jsonrpc/request",
-        "framing-jsonrpc/request-large-id"
+        "envelope-jsonrpc/request",
+        "envelope-jsonrpc/request-large-id"
       ]
     },
     "directions": {
       "value": "both",
       "proven_by": [
-        "framing-jsonrpc/request",
-        "framing-jsonrpc/response-ok",
-        "framing-jsonrpc/reject-response-as-request",
-        "framing-jsonrpc/reject-request-as-response"
+        "envelope-jsonrpc/request",
+        "envelope-jsonrpc/response-ok",
+        "envelope-jsonrpc/reject-response-as-request",
+        "envelope-jsonrpc/reject-request-as-response"
       ]
     },
     "errors": {
       "value": "by_ordinal",
       "proven_by": [
-        "framing-jsonrpc/response-err"
+        "envelope-jsonrpc/response-err"
       ]
     },
     "payload": {
       "value": "json",
       "proven_by": [
-        "framing-jsonrpc/request",
-        "framing-jsonrpc/reject-request-params-msgpack",
-        "framing-jsonrpc/reject-request-params-packed"
+        "envelope-jsonrpc/request",
+        "envelope-jsonrpc/reject-request-params-msgpack",
+        "envelope-jsonrpc/reject-request-params-packed"
       ]
     },
     "protocol": {
       "value": "unnamed",
       "proven_by": [
-        "framing-jsonrpc/request",
-        "framing-jsonrpc/request-large-id"
+        "envelope-jsonrpc/request",
+        "envelope-jsonrpc/request-large-id"
       ]
     }
   }

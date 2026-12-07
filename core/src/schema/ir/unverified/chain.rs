@@ -21,7 +21,7 @@
 //!   **entries**: metadata, not part of its identity (two arguments reaching
 //!   the same type by the same hops are one chain with two entries).
 //! - **The cause** is where the path ends: a value without a maximum, a
-//!   struct with no depth limit, an encoding that ships no vectors, a package
+//!   struct with no depth limit, a wire entry that ships no vectors, a package
 //!   or protocol setting, or something the build couldn't see
 //!   ([`ChainCause::Unseen`]), which counts as given up.
 //! - **A link** says, for one package on the chain, whether it was asked and
@@ -40,7 +40,7 @@
 
 use std::fmt;
 
-use crate::encodings::EncodingKind;
+use crate::wire::WireKind;
 use crate::schema::ir::frozen::unit::Guarantee;
 use crate::schema::ir::unverified::Acknowledgement;
 
@@ -130,11 +130,11 @@ pub enum ChainCause {
     Unbounded { ty: String },
     /// A struct that can contain itself, with no depth limit.
     NoDepthLimit { ty: String },
-    /// A format or framing that ships no conformance vectors, with the
+    /// A format or envelope that ships no conformance vectors, with the
     /// package that declared it (`None` for the package being built). An
-    /// encoding declaration carries no reason of its own.
-    Encoding {
-        kind: EncodingKind,
+    /// declaration carries no reason of its own.
+    Wire {
+        kind: WireKind,
         name: String,
         declared_in: Option<PackageRef>,
     },
@@ -158,7 +158,7 @@ impl ChainCause {
     ///
     /// - a package setting, `handshake = none`;
     /// - a protocol's own, `@handshake = none`;
-    /// - an encoding, `format com.acme.f@1` or `framing com.acme.fr@1`, with
+    /// - a wire entry, `format com.acme.f@1` or `envelope com.acme.fr@1`, with
     ///   ` in <package>` where it is declared in another package than the
     ///   protocol's (`home`, the package the chain starts in);
     /// - a value without a maximum or a depth, `None`: it is pinned by the
@@ -171,7 +171,7 @@ impl ChainCause {
         let token = match self {
             ChainCause::PackageSetting { key, value } => format!("{key} = {value}"),
             ChainCause::ProtocolSetting { annotation, value } => format!("{annotation} = {value}"),
-            ChainCause::Encoding {
+            ChainCause::Wire {
                 kind,
                 name,
                 declared_in,
@@ -302,7 +302,7 @@ impl Chain {
             name_it(&mut link.package);
         }
         match &mut self.cause {
-            ChainCause::Encoding {
+            ChainCause::Wire {
                 declared_in: Some(package),
                 ..
             } => name_it(package),

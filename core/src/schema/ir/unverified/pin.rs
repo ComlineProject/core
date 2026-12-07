@@ -9,7 +9,7 @@
 //!             [shop::orders::Order.blob, uploads::api::Upload.data, blobs::api::Blob],
 //!             ["Orders.send(note)"]
 //!         ]
-//!         schema_agreement = [["handshake = none"]]
+//!         schema_agreement = [["wire.handshake = none"]]
 //!     }
 //! }
 //! ```
@@ -17,7 +17,7 @@
 //! A chain with hops is its hops, each written the way core prints it
 //! (`c::api::Order.blob`, the package named as its dependant names it, with a
 //! short id after it only where two packages collide). A chain with none is one
-//! quoted token ([`Chain::pin_tokens`]): the setting or encoding, or for a value
+//! quoted token ([`Chain::pin_tokens`]): the setting or wire entry, or for a value
 //! written in an argument the entry, which is that cause's position.
 //!
 //! A pin is compared as a set. A cause with no pin is refused, and a pin with no
@@ -44,7 +44,7 @@ pub enum ChainPin {
 }
 
 impl ChainPin {
-    /// As `config.idp` writes it: `[a::b::C.d, e::f::G]` or `["handshake = none"]`.
+    /// As `config.idp` writes it: `[a::b::C.d, e::f::G]` or `["wire.handshake = none"]`.
     pub fn written(&self) -> String {
         match self {
             ChainPin::Hops(hops) => format!("[{}]", hops.join(", ")),
@@ -52,7 +52,7 @@ impl ChainPin {
         }
     }
 
-    /// As a diagnostic shows it: `a::b::C.d → e::f::G` or `"handshake = none"`.
+    /// As a diagnostic shows it: `a::b::C.d → e::f::G` or `"wire.handshake = none"`.
     pub fn shown(&self) -> String {
         match self {
             ChainPin::Hops(hops) => hops.join(" → "),
@@ -473,7 +473,7 @@ mod tests {
                 }
             } else {
                 ChainCause::PackageSetting {
-                    key: "handshake".to_string(),
+                    key: "wire.handshake".to_string(),
                     value: "none".to_string(),
                 }
             },
@@ -522,17 +522,17 @@ mod tests {
         let pins = live(
             &chains(vec![
                 setting(Guarantee::SchemaAgreement, false),
-                setting(Guarantee::EncodingAgreement, true),
+                setting(Guarantee::WireAgreement, true),
             ]),
             "shop",
         )
         .pins();
         assert_eq!(
             pins[&Guarantee::SchemaAgreement],
-            BTreeSet::from([ChainPin::Cause("handshake = none".to_string())])
+            BTreeSet::from([ChainPin::Cause("wire.handshake = none".to_string())])
         );
         assert_eq!(
-            pins[&Guarantee::EncodingAgreement],
+            pins[&Guarantee::WireAgreement],
             BTreeSet::from([ChainPin::Cause("@handshake = none".to_string())])
         );
     }
@@ -567,30 +567,30 @@ mod tests {
     }
 
     #[test]
-    fn an_encoding_token_names_the_package_that_declares_it_only_when_it_is_not_the_protocols() {
-        let encoding = |declared_in: Option<PackageRef>| Chain {
-            guarantee: Guarantee::EncodingConformance,
+    fn an_wire_token_names_the_package_that_declares_it_only_when_it_is_not_the_protocols() {
+        let wire_entry = |declared_in: Option<PackageRef>| Chain {
+            guarantee: Guarantee::WireConformance,
             entries: vec![],
             hops: vec![],
-            cause: ChainCause::Encoding {
-                kind: crate::encodings::EncodingKind::Framing,
+            cause: ChainCause::Wire {
+                kind: crate::wire::WireKind::Envelope,
                 name: "com.acme.fr@1".to_string(),
                 declared_in,
             },
             links: vec![link("shop", false)],
         };
-        assert_eq!(encoding(None).pin_tokens(), ["framing com.acme.fr@1"]);
+        assert_eq!(wire_entry(None).pin_tokens(), ["envelope com.acme.fr@1"]);
         assert_eq!(
-            encoding(Some(package("shop"))).pin_tokens(),
-            ["framing com.acme.fr@1"]
+            wire_entry(Some(package("shop"))).pin_tokens(),
+            ["envelope com.acme.fr@1"]
         );
         assert_eq!(
-            encoding(Some(PackageRef::own())).pin_tokens(),
-            ["framing com.acme.fr@1"]
+            wire_entry(Some(PackageRef::own())).pin_tokens(),
+            ["envelope com.acme.fr@1"]
         );
         assert_eq!(
-            encoding(Some(package("uploads"))).pin_tokens(),
-            ["framing com.acme.fr@1 in uploads"]
+            wire_entry(Some(package("uploads"))).pin_tokens(),
+            ["envelope com.acme.fr@1 in uploads"]
         );
     }
 
@@ -598,12 +598,12 @@ mod tests {
     fn a_token_is_always_writable() {
         let chain = Chain {
             cause: ChainCause::PackageSetting {
-                key: "handshake".into(),
+                key: "wire.handshake".into(),
                 value: "a\"b\\c\nd".into(),
             },
             ..setting(Guarantee::SchemaAgreement, false)
         };
-        assert_eq!(chain.pin_tokens(), ["handshake = a'b/c d"]);
+        assert_eq!(chain.pin_tokens(), ["wire.handshake = a'b/c d"]);
     }
 
     #[test]
@@ -699,7 +699,7 @@ mod tests {
             &accepted,
         );
         let refusal = verdict.refusal.expect("schema_agreement isn't pinned");
-        assert!(refusal.contains("NEW  \"handshake = none\""), "{refusal}");
+        assert!(refusal.contains("NEW  \"wire.handshake = none\""), "{refusal}");
     }
 
     #[test]
@@ -825,7 +825,7 @@ mod tests {
             "{{\n{}{}{}{}{}{}{}{}{}{}{}",
             at(1, "Billing = [\"schema_agreement\"]"),
             at(1, "Orders = {"),
-            at(2, "schema_agreement = [[\"handshake = none\"]]"),
+            at(2, "schema_agreement = [[\"wire.handshake = none\"]]"),
             at(2, "bounded_size = ["),
             at(
                 3,

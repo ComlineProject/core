@@ -6,7 +6,7 @@
       "id": "sizes-packed/bool",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": "bool",
@@ -38,7 +38,7 @@
       "id": "sizes-packed/u8",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": "u8",
@@ -88,7 +88,7 @@
       "id": "sizes-packed/u16",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 2,
         "min": 2,
         "type": "u16",
@@ -144,7 +144,7 @@
       "id": "sizes-packed/u32",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 4,
         "type": "u32",
@@ -212,7 +212,7 @@
       "id": "sizes-packed/u64",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 8,
         "min": 8,
         "type": "u64",
@@ -292,7 +292,7 @@
       "id": "sizes-packed/u128",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 16,
         "min": 16,
         "type": "u128",
@@ -336,7 +336,7 @@
       "id": "sizes-packed/i8",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": "i8",
@@ -392,7 +392,7 @@
       "id": "sizes-packed/i16",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 2,
         "min": 2,
         "type": "i16",
@@ -478,7 +478,7 @@
       "id": "sizes-packed/i32",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 4,
         "type": "i32",
@@ -570,7 +570,7 @@
       "id": "sizes-packed/i64",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 8,
         "min": 8,
         "type": "i64",
@@ -650,7 +650,7 @@
       "id": "sizes-packed/i128",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 16,
         "min": 16,
         "type": "i128",
@@ -700,7 +700,7 @@
       "id": "sizes-packed/f32",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 4,
         "type": "f32",
@@ -786,7 +786,7 @@
       "id": "sizes-packed/f64",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 8,
         "min": 8,
         "type": "f64",
@@ -872,7 +872,7 @@
       "id": "sizes-packed/char",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 1,
         "type": "char",
@@ -934,7 +934,7 @@
       "id": "sizes-packed/unit",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 0,
         "min": 0,
         "type": "unit",
@@ -958,7 +958,7 @@
       "id": "sizes-packed/string-unbounded",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": null,
         "min": 1,
         "type": "string",
@@ -1080,7 +1080,7 @@
       "id": "sizes-packed/string-max-0",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": {
@@ -1108,7 +1108,7 @@
       "id": "sizes-packed/string-max-1",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 5,
         "min": 1,
         "type": {
@@ -1174,7 +1174,7 @@
       "id": "sizes-packed/string-max-3",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 13,
         "min": 1,
         "type": {
@@ -1240,7 +1240,7 @@
       "id": "sizes-packed/string-max-7",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 29,
         "min": 1,
         "type": {
@@ -1306,7 +1306,7 @@
       "id": "sizes-packed/string-max-8",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 33,
         "min": 1,
         "type": {
@@ -1372,7 +1372,7 @@
       "id": "sizes-packed/string-max-31",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 125,
         "min": 1,
         "type": {
@@ -1438,7 +1438,7 @@
       "id": "sizes-packed/string-max-32",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 130,
         "min": 1,
         "type": {
@@ -1504,7 +1504,7 @@
       "id": "sizes-packed/string-max-63",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 254,
         "min": 1,
         "type": {
@@ -1570,7 +1570,7 @@
       "id": "sizes-packed/string-max-64",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 258,
         "min": 1,
         "type": {
@@ -1636,7 +1636,7 @@
       "id": "sizes-packed/string-max-4095",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 16382,
         "min": 1,
         "type": {
@@ -1678,7 +1678,7 @@
       "id": "sizes-packed/string-max-4096",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 16387,
         "min": 1,
         "type": {
@@ -1720,7 +1720,7 @@
       "id": "sizes-packed/string-fixed-3",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 13,
         "min": 4,
         "type": {
@@ -1774,7 +1774,7 @@
       "id": "sizes-packed/string-fixed-8",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 33,
         "min": 9,
         "type": {
@@ -1828,7 +1828,7 @@
       "id": "sizes-packed/string-fixed-32",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 130,
         "min": 33,
         "type": {
@@ -1882,7 +1882,7 @@
       "id": "sizes-packed/array-unbounded",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": null,
         "min": 1,
         "type": {
@@ -2722,7 +2722,7 @@
       "id": "sizes-packed/array-unbounded-strings",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": null,
         "min": 1,
         "type": {
@@ -2780,7 +2780,7 @@
       "id": "sizes-packed/array-max-3",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 1,
         "type": {
@@ -2857,7 +2857,7 @@
       "id": "sizes-packed/array-max-127",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 128,
         "min": 1,
         "type": {
@@ -3870,7 +3870,7 @@
       "id": "sizes-packed/array-max-128",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 130,
         "min": 1,
         "type": {
@@ -4892,7 +4892,7 @@
       "id": "sizes-packed/array-max-2-of-strings",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 19,
         "min": 1,
         "type": {
@@ -4983,7 +4983,7 @@
       "id": "sizes-packed/array-max-3-of-options",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 7,
         "min": 1,
         "type": {
@@ -5100,7 +5100,7 @@
       "id": "sizes-packed/fixed-4",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 4,
         "min": 4,
         "type": {
@@ -5195,7 +5195,7 @@
       "id": "sizes-packed/fixed-1",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": {
@@ -5244,7 +5244,7 @@
       "id": "sizes-packed/fixed-2-of-strings",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 18,
         "min": 2,
         "type": {
@@ -5319,7 +5319,7 @@
       "id": "sizes-packed/fixed-3-of-options",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 6,
         "min": 3,
         "type": {
@@ -5440,7 +5440,7 @@
       "id": "sizes-packed/option-u8",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 2,
         "min": 1,
         "type": {
@@ -5494,7 +5494,7 @@
       "id": "sizes-packed/option-bool",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 2,
         "min": 1,
         "type": {
@@ -5532,7 +5532,7 @@
       "id": "sizes-packed/option-string",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": null,
         "min": 1,
         "type": {
@@ -5578,7 +5578,7 @@
       "id": "sizes-packed/option-max-3-chars",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 14,
         "min": 1,
         "type": {
@@ -5644,7 +5644,7 @@
       "id": "sizes-packed/option-struct",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 9,
         "min": 1,
         "type": {
@@ -5752,7 +5752,7 @@
       "id": "sizes-packed/struct-point",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 8,
         "min": 8,
         "type": {
@@ -5890,7 +5890,7 @@
       "id": "sizes-packed/struct-empty",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 0,
         "min": 0,
         "type": {
@@ -5925,7 +5925,7 @@
       "id": "sizes-packed/struct-mixed",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 108,
         "min": 7,
         "type": {
@@ -6182,7 +6182,7 @@
       "id": "sizes-packed/struct-nested",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 50,
         "min": 17,
         "type": {
@@ -6554,7 +6554,7 @@
       "id": "sizes-packed/struct-15-fields",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 15,
         "min": 15,
         "type": {
@@ -7034,7 +7034,7 @@
       "id": "sizes-packed/struct-16-fields",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 16,
         "min": 16,
         "type": {
@@ -7542,7 +7542,7 @@
       "id": "sizes-packed/struct-long-names",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 5,
         "min": 4,
         "type": {
@@ -7664,7 +7664,7 @@
       "id": "sizes-packed/enum-color",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": {
@@ -7727,7 +7727,7 @@
       "id": "sizes-packed/enum-single",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": {
@@ -7766,7 +7766,7 @@
       "id": "sizes-packed/enum-129-variants",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 2,
         "min": 1,
         "type": {
@@ -7965,7 +7965,7 @@
       "id": "sizes-packed/enum-long-names",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 1,
         "min": 1,
         "type": {
@@ -8039,7 +8039,7 @@
       "id": "sizes-packed/recursive-chain-3",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 3,
         "min": 1,
         "type": {
@@ -8154,7 +8154,7 @@
       "id": "sizes-packed/recursive-tree-2",
       "op": "size",
       "input": {
-        "format": "packed@1",
+        "format": "comline.packed@1",
         "max": 3,
         "min": 1,
         "type": {

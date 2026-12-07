@@ -40,7 +40,7 @@ fn shape(context: &ProjectContext, protocol: &str) -> String {
         .clone()
 }
 
-/// What `reference` takes under `packed@1`, written in the schema `namespace`;
+/// What `reference` takes under `comline.packed@1`, written in the schema `namespace`;
 /// `packages` are the names of the dependencies the context has.
 fn size_of(
     context: &ProjectContext,
@@ -58,7 +58,7 @@ fn size_of(
     let scope = lookup.scope_of(namespace).expect("the schema");
     size::range(
         &TypeRef::Named(reference.to_string()),
-        size::rules("packed@1").unwrap(),
+        size::rules("comline.packed@1").unwrap(),
         &lookup,
         scope,
     )

@@ -40,13 +40,13 @@ pub fn interpret_context(
     }
 
     // Comline's built-in default (`settings::defaults::built_in` -
-    // currently just "`@framing` is forbidden until explicitly allowed")
+    // currently just "`@envelope` is forbidden until explicitly allowed")
     // is the *base layer* every package's own settings merge onto, which
     // is what the guide means by "the base every schema layers on top of".
     //
     // It used to be installed only when a package wrote no `settings` key
     // at all, so writing any unrelated setting silently dropped the
-    // framing protection entirely - the opposite of a default. Merging it
+    // envelope protection entirely - the opposite of a default. Merging it
     // underneath instead means a package keeps the protection unless it
     // actually says otherwise.
     //

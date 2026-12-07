@@ -1,6 +1,6 @@
 //! A dynamic array of a type that carries no data.
 //!
-//! `packed@1`, the default wire format, writes `T[]` as a varint count and
+//! `comline.packed@1`, the default wire format, writes `T[]` as a varint count and
 //! then the elements, and its decoder refuses a count larger than the bytes
 //! left - so a two-byte frame can't claim millions of elements. An element
 //! that encodes to zero bytes defeats that guard: `vec![Empty {}]` encodes

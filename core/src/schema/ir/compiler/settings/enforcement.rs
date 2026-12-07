@@ -396,18 +396,18 @@ mod tests {
     #[test]
     fn annotation_allowed_by_default_with_no_key() {
         let package = SettingsDict::new();
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         assert!(check_settings_enforcement(&units, &package, &SettingsSpans::new()).is_ok());
     }
 
     #[test]
     fn annotation_forbidden_by_global_key() {
-        let package = package_with(&["annotations", "framing", "allowed"], b(false));
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let package = package_with(&["annotations", "envelope", "allowed"], b(false));
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("framing"));
-        assert!(errors[0].message.contains("annotations.framing.allowed"));
+        assert!(errors[0].message.contains("envelope"));
+        assert!(errors[0].message.contains("annotations.envelope.allowed"));
         assert_eq!(errors[0].code.id, "settings::forbidden");
     }
 
@@ -415,17 +415,17 @@ mod tests {
     fn decl_scoped_key_beats_global_key() {
         // Global forbids, but the struct-scoped key explicitly allows -
         // scoped must win.
-        let mut package = package_with(&["annotations", "framing", "allowed"], b(false));
-        let scoped = nested(&["struct", "annotations", "framing", "allowed"], b(true));
+        let mut package = package_with(&["annotations", "envelope", "allowed"], b(false));
+        let scoped = nested(&["struct", "annotations", "envelope", "allowed"], b(true));
         package = crate::settings::merge::merge(&package, &scoped);
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         assert!(check_settings_enforcement(&units, &package, &SettingsSpans::new()).is_ok());
     }
 
     #[test]
     fn malformed_allowed_value_is_its_own_error() {
-        let package = package_with(&["annotations", "framing", "allowed"], SettingsValue::Integer(5));
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let package = package_with(&["annotations", "envelope", "allowed"], SettingsValue::Integer(5));
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert!(errors[0].message.contains("must be a boolean"));
@@ -435,10 +435,10 @@ mod tests {
     fn a_malformed_value_reports_source_text_not_a_rust_debug_dump() {
         // A mistyped `Tru` used to reach the user as `Identifier("Tru")`.
         let package = package_with(
-            &["annotations", "framing", "allowed"],
+            &["annotations", "envelope", "allowed"],
             SettingsValue::Identifier("Tru".to_string()),
         );
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert!(errors[0].message.contains("got Tru"), "{}", errors[0].message);
@@ -451,8 +451,8 @@ mod tests {
         // every test in this module, or a not-yet-span-tracked
         // package-level origin) - graceful fallback to today's behavior,
         // not a regression.
-        let package = package_with(&["annotations", "framing", "allowed"], SettingsValue::Integer(5));
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        let package = package_with(&["annotations", "envelope", "allowed"], SettingsValue::Integer(5));
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span, Some((0, 1)), "falls back to the usage site");
@@ -461,10 +461,10 @@ mod tests {
 
     #[test]
     fn malformed_allowed_value_points_at_its_origin_when_known() {
-        let package = package_with(&["annotations", "framing", "allowed"], SettingsValue::Integer(5));
+        let package = package_with(&["annotations", "envelope", "allowed"], SettingsValue::Integer(5));
         let mut package_spans = SettingsSpans::new();
-        package_spans.0.insert("annotations.framing.allowed".to_string(), (40, 41));
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        package_spans.0.insert("annotations.envelope.allowed".to_string(), (40, 41));
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &package_spans).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span, Some((40, 41)), "primary span is the settings entry's own origin");
@@ -481,10 +481,10 @@ mod tests {
         // `= false` forbidding this usage must keep pointing at the usage
         // site, never the settings entry - even when that entry's origin
         // span happens to be known.
-        let package = package_with(&["annotations", "framing", "allowed"], b(false));
+        let package = package_with(&["annotations", "envelope", "allowed"], b(false));
         let mut package_spans = SettingsSpans::new();
-        package_spans.0.insert("annotations.framing.allowed".to_string(), (40, 41));
-        let units = vec![a_struct("S", vec![property("framing")], vec![])];
+        package_spans.0.insert("annotations.envelope.allowed".to_string(), (40, 41));
+        let units = vec![a_struct("S", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &package_spans).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span, Some((0, 1)), "the forbidden case must keep pointing at the usage site");
@@ -601,8 +601,8 @@ mod tests {
 
     #[test]
     fn protocol_itself_uses_protocol_path() {
-        let package = package_with(&["protocol", "annotations", "framing", "allowed"], b(false));
-        let units = vec![a_protocol("P", vec![property("framing")], vec![])];
+        let package = package_with(&["protocol", "annotations", "envelope", "allowed"], b(false));
+        let units = vec![a_protocol("P", vec![property("envelope")], vec![])];
         let errors = check_settings_enforcement(&units, &package, &SettingsSpans::new()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span, Some((0, 1)));

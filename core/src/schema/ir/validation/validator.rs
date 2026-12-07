@@ -78,10 +78,10 @@ const MESSAGE_NOT_INTERPOLATED: DiagnosticCode =
     DiagnosticCode::warning("validation::message-not-interpolated");
 const PROVIDER_CONSUMER_MISMATCH: DiagnosticCode =
     DiagnosticCode::error("validation::provider-consumer-mismatch");
-const FORMAT_DOESNT_FIT_FRAMING: DiagnosticCode =
-    DiagnosticCode::error("validation::format-doesnt-fit-framing");
-const REVERSE_CALLS_NEED_FRAMING: DiagnosticCode =
-    DiagnosticCode::error("validation::reverse-calls-need-framing");
+const FORMAT_DOESNT_FIT_ENVELOPE: DiagnosticCode =
+    DiagnosticCode::error("validation::format-doesnt-fit-envelope");
+const REVERSE_CALLS_NEED_ENVELOPE: DiagnosticCode =
+    DiagnosticCode::error("validation::reverse-calls-need-envelope");
 const UNVERIFIED_MISSING_MARKER: DiagnosticCode =
     DiagnosticCode::error("unverified::missing-marker");
 const UNVERIFIED_MISSING_REASON: DiagnosticCode =
@@ -100,10 +100,10 @@ const UNVERIFIED_NOTHING_GIVEN_UP: DiagnosticCode =
     DiagnosticCode::warning("unverified::nothing-given-up");
 const UNVERIFIED_SCHEMA_AGREEMENT: DiagnosticCode =
     DiagnosticCode::warning("unverified::schema-agreement");
-const UNVERIFIED_ENCODING_AGREEMENT: DiagnosticCode =
-    DiagnosticCode::warning("unverified::encoding-agreement");
-const UNVERIFIED_ENCODING_CONFORMANCE: DiagnosticCode =
-    DiagnosticCode::warning("unverified::encoding-conformance");
+const UNVERIFIED_WIRE_AGREEMENT: DiagnosticCode =
+    DiagnosticCode::warning("unverified::wire-agreement");
+const UNVERIFIED_WIRE_CONFORMANCE: DiagnosticCode =
+    DiagnosticCode::warning("unverified::wire-conformance");
 const UNVERIFIED_BOUNDED_SIZE: DiagnosticCode =
     DiagnosticCode::warning("unverified::bounded-size");
 const UNVERIFIED_VERSION_HONESTY: DiagnosticCode =
@@ -155,15 +155,15 @@ pub trait ImportLookup {
         None
     }
     /// Whether the package, or one of its dependencies, declares `name` as
-    /// an encoding of `kind` under `encodings` in its `config.idp`. `false`
+    /// a wire entry of `kind` under `wire.declares` in its `config.idp`. `false`
     /// when the lookup can't say: then only the official names are known.
-    fn encoding_declared(&self, _kind: crate::encodings::EncodingKind, _name: &str) -> bool {
+    fn wire_declared(&self, _kind: crate::wire::WireKind, _name: &str) -> bool {
         false
     }
-    /// The encoding declarations and package wire defaults the guarantee
+    /// The wire entry declarations and package wire defaults the guarantee
     /// check reads (`unverified::given_up`). Without a package, only the
-    /// official encodings.
-    fn encodings(&self) -> crate::schema::ir::unverified::Encodings<'_> {
+    /// official wire entries.
+    fn wire_entries(&self) -> crate::schema::ir::unverified::WireEntries<'_> {
         Default::default()
     }
     /// An imported constant's type and value, resolved in the schema that
@@ -671,9 +671,9 @@ pub fn validate_with(
 
     check_validator_sizes(units, &symbols, imports, &constants, &mut errors, &mut warnings);
     check_annotation_values(units, imports, &mut errors);
-    check_unverified(units, &imports.encodings(), imports, &mut errors, &mut warnings);
-    check_provider(units, &imports.encodings(), &mut errors);
-    check_format_fits_framing(units, &imports.encodings(), &mut errors);
+    check_unverified(units, &imports.wire_entries(), imports, &mut errors, &mut warnings);
+    check_provider(units, &imports.wire_entries(), &mut errors);
+    check_format_fits_envelope(units, &imports.wire_entries(), &mut errors);
     validate_throws(units, &mut errors);
     check_duplicate_members(units, &mut errors);
     super::data::check_dataless_arrays(units, imports, &mut errors);
@@ -1306,7 +1306,7 @@ fn has_length(resolved: &TypeRef) -> bool {
 
 /// Check every *known* annotation's value against the shape its registry
 /// entry declares. Core had no opinion on these at all before: both
-/// `@timeout_ms = "abc"` and `@framing = "nonsense"` compiled clean and
+/// `@timeout_ms = "abc"` and `@envelope = "nonsense"` compiled clean and
 /// were then silently dropped by whichever generator tried to read them.
 ///
 /// Only keys in [`annotations::KNOWN_ANNOTATIONS`] are checked - `@key` is
@@ -1360,7 +1360,7 @@ fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, err
 /// so an organisation can raise or quiet it (`diagnostics.<code>.level`).
 fn check_unverified(
     units: &[FrozenUnit],
-    encodings: &crate::schema::ir::unverified::Encodings,
+    wire_entries: &crate::schema::ir::unverified::WireEntries,
     imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
@@ -1375,16 +1375,16 @@ fn check_unverified(
         };
         // The chains behind what it gives up, where the build computed them.
         let chains = imports.protocol_chains(name);
-        let mut given_up = unverified::given_up(parameters, encodings);
+        let mut given_up = unverified::given_up(parameters, wire_entries);
         // Bounded size is worked out from the types a protocol reaches, by
         // the build's bounds pass, and frozen beside the rest (core#98).
         if unverified::frozen_set(parameters).contains(&Guarantee::BoundedSize) {
             given_up.push(Guarantee::BoundedSize);
         }
-        let cause = unverified::cause(parameters, encodings);
+        let cause = unverified::cause(parameters, wire_entries);
         let why = |guarantee: Guarantee| match guarantee {
             Guarantee::BoundedSize => unverified::UNBOUNDED_CAUSE.to_string(),
-            _ => unverified::cause_of(parameters, encodings, guarantee),
+            _ => unverified::cause_of(parameters, wire_entries, guarantee),
         };
         // What the package's `unverified` already says why of, for this
         // protocol: frozen beside it, only for what comes from a package
@@ -1677,8 +1677,8 @@ fn give_up_warnings(
     for guarantee in given_up.iter().copied() {
         let code = match guarantee {
             Guarantee::SchemaAgreement => UNVERIFIED_SCHEMA_AGREEMENT,
-            Guarantee::EncodingAgreement => UNVERIFIED_ENCODING_AGREEMENT,
-            Guarantee::EncodingConformance => UNVERIFIED_ENCODING_CONFORMANCE,
+            Guarantee::WireAgreement => UNVERIFIED_WIRE_AGREEMENT,
+            Guarantee::WireConformance => UNVERIFIED_WIRE_CONFORMANCE,
             Guarantee::VersionHonesty => UNVERIFIED_VERSION_HONESTY,
             Guarantee::BoundedSize => UNVERIFIED_BOUNDED_SIZE,
         };
@@ -1818,10 +1818,10 @@ pub fn check_package_unverified_used(
 
 /// `@provider` and `@consumer`: if both are written they have to be
 /// counterparts, and calls to a protocol the client provides (or both
-/// sides do) need a framing whose frames tell requests from replies.
-/// `datagram` (`@1`) can't: a frame the server starts would be read as a
+/// sides do) need an envelope whose frames tell requests from replies.
+/// `comline.call` (`@1`) can't: a frame the server starts would be read as a
 /// reply.
-fn check_provider(units: &[FrozenUnit], encodings: &crate::schema::ir::unverified::Encodings, errors: &mut Vec<Diagnostic>) {
+fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unverified::WireEntries, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
@@ -1860,25 +1860,25 @@ fn check_provider(units: &[FrozenUnit], encodings: &crate::schema::ir::unverifie
         if !matches!(provider, Some("Client" | "Multiple")) {
             continue;
         }
-        // A protocol's framing (written, the package's or core's default,
-        // `datagram@3`) carries calls both ways unless it states otherwise.
-        let framing = crate::schema::ir::unverified::framing(parameters, encodings);
-        if crate::schema::ir::unverified::one_way_only(framing, encodings) {
-            let framing = crate::encodings::official::profile(crate::encodings::EncodingKind::Framing, framing)
-                .map_or(framing, |profile| profile.name.as_str());
+        // A protocol's envelope (written, the package's or core's default,
+        // `comline.call@3`) carries calls both ways unless it states otherwise.
+        let envelope = crate::schema::ir::unverified::envelope(parameters, wire_entries);
+        if crate::schema::ir::unverified::one_way_only(envelope, wire_entries) {
+            let envelope = crate::wire::official::profile(crate::wire::WireKind::Envelope, envelope)
+                .map_or(envelope, |profile| profile.name.as_str());
             let provider = provider.unwrap_or_default();
             errors.push(
                 Diagnostic::new(
-                    REVERSE_CALLS_NEED_FRAMING,
+                    REVERSE_CALLS_NEED_ENVELOPE,
                     format!(
                         "protocol `{name}` is provided by `{provider}`, so the server calls it, \
-                         and the `{framing}` framing can't tell the server's requests from replies"
+                         and the `{envelope}` envelope can't tell the server's requests from replies"
                     ),
                 )
                 .with_help(format!(
-                    "use a framing that says which is which, such as `{}` (the default) or `\"jsonrpc\"`; \
-                     if the package's `wire.framing` set `{framing}`, give this protocol its own `@framing`",
-                    annotations::DEFAULT_FRAMING
+                    "use an envelope that says which is which, such as `{}` (the default) or `\"jsonrpc\"`; \
+                     if the package's `wire.envelope` set `{envelope}`, give this protocol its own `@envelope`",
+                    annotations::DEFAULT_ENVELOPE
                 ))
                 .maybe_span(Some(*span)),
             );
@@ -1886,25 +1886,25 @@ fn check_provider(units: &[FrozenUnit], encodings: &crate::schema::ir::unverifie
     }
 }
 
-/// A protocol's framing has to be able to carry what its format writes
+/// A protocol's envelope has to be able to carry what its format writes
 /// ([`unverified::misfit`]): caught here, as no runtime checks it on the wire.
-fn check_format_fits_framing(units: &[FrozenUnit], encodings: &crate::schema::ir::unverified::Encodings, errors: &mut Vec<Diagnostic>) {
+fn check_format_fits_envelope(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unverified::WireEntries, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
-        if let Some((framing, grammar, format)) = crate::schema::ir::unverified::misfit(parameters, encodings) {
+        if let Some((envelope, grammar, format)) = crate::schema::ir::unverified::misfit(parameters, wire_entries) {
             errors.push(
                 Diagnostic::new(
-                    FORMAT_DOESNT_FIT_FRAMING,
+                    FORMAT_DOESNT_FIT_ENVELOPE,
                     format!(
-                        "protocol `{name}` uses the framing `{framing}`, which carries {grammar}, but the \
+                        "protocol `{name}` uses the envelope `{envelope}`, which carries {grammar}, but the \
                          package declares `wire.format = \"{format}\"`, which doesn't write that"
                     ),
                 )
                 .with_help(format!(
-                    "declare a format that writes {grammar}, leave `wire.format` out for `{framing}`'s \
-                     default, or give `{name}` another framing"
+                    "declare a format that writes {grammar}, leave `wire.format` out for `{envelope}`'s \
+                     default, or give `{name}` another envelope"
                 ))
                 .maybe_span(Some(*span)),
             );
@@ -1927,7 +1927,7 @@ fn check_params(
     imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
 ) {
-    use crate::encodings::{is_namespaced, undeclared, EncodingKind};
+    use crate::wire::{is_namespaced, undeclared, WireKind};
 
     for param in parameters {
         let FrozenUnit::Property { name, value } = param else {
@@ -1941,8 +1941,8 @@ fn check_params(
         if let (true, ConfigValue::Str(written)) = (name == "handshake", value) {
             let message = match annotations::check_handshake(written) {
                 Ok(_) => None,
-                Err(_) if imports.encoding_declared(EncodingKind::Handshake, written) => None,
-                Err(_) if is_namespaced(written) => Some(undeclared(EncodingKind::Handshake, written)),
+                Err(_) if imports.wire_declared(WireKind::Handshake, written) => None,
+                Err(_) if is_namespaced(written) => Some(undeclared(WireKind::Handshake, written)),
                 Err(message) => Some(message),
             };
             if let Some(message) = message {
@@ -1960,8 +1960,8 @@ fn check_params(
             let message = match value.entry("name") {
                 Some(ConfigValue::Str(written)) => {
                     let known = annotations::check_handshake(written).is_ok();
-                    if !known && is_namespaced(written) && !imports.encoding_declared(EncodingKind::Handshake, written) {
-                        Some(undeclared(EncodingKind::Handshake, written))
+                    if !known && is_namespaced(written) && !imports.wire_declared(WireKind::Handshake, written) {
+                        Some(undeclared(WireKind::Handshake, written))
                     } else if !known && !is_namespaced(written) {
                         annotations::check_handshake(written).err()
                     } else {
@@ -1977,7 +1977,7 @@ fn check_params(
                         malformed.or_else(|| annotations::check_handshake_params(canonical, parameters).err())
                     }
                 }
-                _ => Some("'@handshake': the dictionary form needs a `name`, like { name = \"comline@2\", scope = package }".to_string()),
+                _ => Some("'@handshake': the dictionary form needs a `name`, like { name = \"comline.handshake@2\", scope = package }".to_string()),
             };
             if let Some(message) = message {
                 errors.push(
@@ -1988,10 +1988,10 @@ fn check_params(
             }
             continue;
         }
-        // A namespaced framing, `"com.acme.x@1"` or `{ name = "com.acme.x@1" }`:
+        // A namespaced envelope, `"com.acme.x@1"` or `{ name = "com.acme.x@1" }`:
         // fine when declared, and otherwise an error saying so, never a
         // silent default (cli#81).
-        if name == "framing" {
+        if name == "envelope" {
             let written = match value {
                 ConfigValue::Str(written) => Some(written),
                 ConfigValue::Dict(_) => match value.entry("name") {
@@ -2002,13 +2002,13 @@ fn check_params(
             };
             if let Some(written) = written.filter(|w| is_namespaced(w)) {
                 let mut problem = None;
-                if !imports.encoding_declared(EncodingKind::Framing, written) {
-                    problem = Some(undeclared(EncodingKind::Framing, written));
+                if !imports.wire_declared(WireKind::Envelope, written) {
+                    problem = Some(undeclared(WireKind::Envelope, written));
                 } else if let ConfigValue::Dict(entries) = value {
                     if let Some((key, _)) = entries.iter().find(|(k, _)| k != "name" && k != "method_names") {
-                        problem = Some(format!("'@framing': `{key}` isn't allowed: expected `name` or `method_names`"));
+                        problem = Some(format!("'@envelope': `{key}` isn't allowed: expected `name` or `method_names`"));
                     } else if value.entry("method_names").is_some() {
-                        if !crate::schema::ir::unverified::names_calls(written, &imports.encodings()) {
+                        if !crate::schema::ir::unverified::names_calls(written, &imports.wire_entries()) {
                             problem = Some(names_no_calls(written));
                         } else if annotations::MethodNames::of(value).is_none() {
                             problem = Some("'method_names' must be `bare` or `qualified`".to_string());
@@ -2053,16 +2053,16 @@ fn check_params(
                 continue;
             }
         }
-        // `method_names` says how a framing names a call; one that doesn't
+        // `method_names` says how an envelope names a call; one that doesn't
         // has nothing it could change.
-        if name == "framing" && value.entry("method_names").is_some() {
-            if let Some(framing) = annotations::FramingValue::of(value)
-                .filter(|f| !crate::schema::ir::unverified::names_calls(f.name, &imports.encodings()))
+        if name == "envelope" && value.entry("method_names").is_some() {
+            if let Some(envelope) = annotations::EnvelopeValue::of(value)
+                .filter(|f| !crate::schema::ir::unverified::names_calls(f.name, &imports.wire_entries()))
             {
                 errors.push(
-                    Diagnostic::new(ANNOTATION_VALUE_MISMATCH, names_no_calls(framing.name))
+                    Diagnostic::new(ANNOTATION_VALUE_MISMATCH, names_no_calls(envelope.name))
                         .with_context(context.to_string())
-                        .with_help("remove `method_names`, or use a framing that does, such as `\"jsonrpc\"`".to_string())
+                        .with_help("remove `method_names`, or use an envelope that does, such as `\"jsonrpc\"`".to_string())
                         .maybe_span(span),
                 );
             }
@@ -2070,9 +2070,9 @@ fn check_params(
     }
 }
 
-/// The sentence for `method_names` on a framing that doesn't name its calls.
-fn names_no_calls(framing: &str) -> String {
-    format!("'@framing': `method_names` applies to a framing that names its calls (`calls = by_name`), not `{framing}`")
+/// The sentence for `method_names` on an envelope that doesn't name its calls.
+fn names_no_calls(envelope: &str) -> String {
+    format!("'@envelope': `method_names` applies to an envelope that names its calls (`calls = by_name`), not `{envelope}`")
 }
 
 

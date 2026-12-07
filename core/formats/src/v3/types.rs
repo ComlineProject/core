@@ -383,6 +383,11 @@ pub enum ConfigUnit {
         format: Option<String>,
         framing: Option<String>,
     },
+    /// Core calls it `WireDeclaration` since core#341 (row 3.25); the stored
+    /// names here are the ones from before, as are `kind`'s `framing` and
+    /// `facts`' `encoding_agreement`. `profile_hash` is the blake3 of the
+    /// profile file, whose own `kind` and fact names follow the
+    /// specification: row 3.25 moved it for a declared envelope's.
     Encoding {
         name: String,
         kind: EncodingKind,

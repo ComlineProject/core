@@ -260,13 +260,13 @@ fn exactly_as_many_chains_as_a_consumer_can_accept_is_allowed() {
     assert!(!chains.truncated);
 }
 
-// ---- Package settings and encodings ----
+// ---- Package settings and wire entries ----
 
 #[test]
 fn a_package_setting_is_a_chain_of_no_hops_acknowledged_at_package_scope() {
     let config = format!(
-        "congregation app\nspecification_version = 1\n{ALLOW}handshake = \"none\"\n\
-         unverified = {{ schema_agreement = \"pinned by contract\" encoding_agreement = \"pinned by contract\" }}\n"
+        "congregation app\nspecification_version = 1\n{ALLOW}wire = {{ handshake = \"none\" }}\n\
+         unverified = {{ schema_agreement = \"pinned by contract\" wire_agreement = \"pinned by contract\" }}\n"
     );
     let context = PackageSources::new()
         .config(config)
@@ -277,7 +277,7 @@ fn a_package_setting_is_a_chain_of_no_hops_acknowledged_at_package_scope() {
         .compile()
         .unwrap();
     let chains = api(&context, "Orders").unwrap();
-    for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+    for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
         let [chain] = &chains.of(guarantee).collect::<Vec<_>>()[..] else {
             panic!("{chains:?}")
         };
@@ -285,7 +285,7 @@ fn a_package_setting_is_a_chain_of_no_hops_acknowledged_at_package_scope() {
         assert_eq!(
             chain.cause,
             ChainCause::PackageSetting {
-                key: "handshake".into(),
+                key: "wire.handshake".into(),
                 value: "none".into()
             }
         );
@@ -325,7 +325,7 @@ pub(crate) mod across {
     use std::path::Path;
 
     use super::*;
-    use comline_core::encodings::EncodingKind;
+    use comline_core::wire::WireKind;
     use comline_core::package::build::compile_package;
 
     pub fn package(dir: &Path, name: &str, extra: &str, schema: &str, files: &[(&str, &str)]) {
@@ -528,9 +528,9 @@ pub(crate) mod across {
     }
 
     #[test]
-    fn an_encoding_declared_in_a_dependency_names_where() {
+    fn an_wire_declared_in_a_dependency_names_where() {
         let tmp = tempfile::tempdir().unwrap();
-        let cbor = "encodings = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"cbor.json\" }\n}\n";
+        let cbor = "wire = { declares = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"cbor.json\" }\n} }\n";
         let profile = r#"{
   "name": "com.acme.cbor@1",
   "kind": "format",
@@ -560,9 +560,9 @@ pub(crate) mod across {
         let [chain] = &chains.chains[..] else {
             panic!("{chains:?}")
         };
-        assert_eq!(chain.guarantee, Guarantee::EncodingConformance);
+        assert_eq!(chain.guarantee, Guarantee::WireConformance);
         assert!(chain.hops.is_empty());
-        let ChainCause::Encoding {
+        let ChainCause::Wire {
             kind,
             name,
             declared_in,
@@ -572,7 +572,7 @@ pub(crate) mod across {
         };
         assert_eq!(
             (*kind, name.as_str()),
-            (EncodingKind::Format, "com.acme.cbor@1")
+            (WireKind::Format, "com.acme.cbor@1")
         );
         assert_eq!(declared_in.as_ref().map(|p| p.name.as_str()), Some("acme"));
         assert_eq!(acks(chain, "app").len(), 1);
@@ -628,38 +628,38 @@ fn a_part_of_a_chain_the_build_cant_see_is_a_cause_that_counts_as_given_up() {
 
 #[test]
 fn an_incomplete_view_counts_a_declaration_it_cant_find_as_given_up() {
-    use comline_core::encodings::EncodingKind;
+    use comline_core::wire::WireKind;
     use comline_core::schema::ir::frozen::unit::ConfigValue;
-    use comline_core::schema::ir::unverified::{self, Encodings, Inherits};
+    use comline_core::schema::ir::unverified::{self, WireEntries, Inherits};
 
-    // A protocol that names a framing the view holds no declaration of.
+    // A protocol that names an envelope the view holds no declaration of.
     let parameters = [FrozenUnit::Property {
-        name: "framing".to_string(),
+        name: "envelope".to_string(),
         value: ConfigValue::Str("com.acme.lines@1".to_string()),
     }];
-    let none = |_: EncodingKind, _: &str| None;
+    let none = |_: WireKind, _: &str| None;
 
     // The build's own view says it: not declared, no vectors, a cause.
-    let complete = Encodings {
+    let complete = WireEntries {
         complete: true,
-        ..Encodings::default()
+        ..WireEntries::default()
     };
     let chains = unverified::chains(&parameters, &complete, Inherits::default(), &none);
     assert!(
         chains
             .iter()
-            .any(|c| matches!(c.cause, ChainCause::Encoding { .. })),
+            .any(|c| matches!(c.cause, ChainCause::Wire { .. })),
         "{chains:?}"
     );
 
     // An editor's can't say, and `causes` skips it; the chain counts it as given up.
-    let incomplete = Encodings::default();
+    let incomplete = WireEntries::default();
     assert!(unverified::given_up(&parameters, &incomplete).is_empty());
     let chains = unverified::chains(&parameters, &incomplete, Inherits::default(), &none);
     assert!(
         chains
             .iter()
-            .any(|c| c.guarantee == Guarantee::EncodingConformance
+            .any(|c| c.guarantee == Guarantee::WireConformance
                 && matches!(c.cause, ChainCause::Unseen { .. })),
         "{chains:?}"
     );

@@ -73,7 +73,7 @@ fn observed(chain: &Chain) -> ObservedChain {
         ChainCause::Unbounded { ty } if ty.contains("u8") => "unbounded:bytes",
         ChainCause::Unbounded { .. } => "unbounded:string",
         ChainCause::NoDepthLimit { .. } => "no_depth_limit",
-        ChainCause::Encoding { .. } => "encoding",
+        ChainCause::Wire { .. } => "wire",
         ChainCause::PackageSetting { .. } => "package_setting",
         ChainCause::ProtocolSetting { .. } => "protocol_setting",
         ChainCause::Unseen { .. } => "unseen",

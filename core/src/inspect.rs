@@ -2,7 +2,7 @@
 //! the model behind `comline inspect` and the language server's hover on a
 //! protocol (cli#83).
 //!
-//! For each protocol, [`protocols`] reports the format, framing and
+//! For each protocol, [`protocols`] reports the format, envelope and
 //! handshake it uses, their parameters and where each came from
 //! ([`Source`]), then every [`Guarantee`]: held or given up, why
 //! ([`unverified::causes`]), the `@unverified` reason, and whether it's
@@ -11,10 +11,10 @@
 //! It reads only what compiling already produced; nothing is written.
 //!
 //! **Provenance** isn't in the frozen IR: compiling applies the package's
-//! `wire.framing` and `handshake` to every protocol that names none, so a
-//! frozen `framing` property doesn't say who wrote it. It's read from the
+//! `wire.envelope` and `handshake` to every protocol that names none, so a
+//! frozen `envelope` property doesn't say who wrote it. It's read from the
 //! protocol's declaration instead (the schema's syntax tree, which a
-//! compiled context keeps, a dependency's included): an `@framing` or
+//! compiled context keeps, a dependency's included): an `@envelope` or
 //! `@handshake` written there is the protocol's own; anything else is the
 //! package's, if its config names one, and core's otherwise.
 //!
@@ -36,13 +36,13 @@ use crate::package::config::dependency::Acceptance as Entry;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_FRAMING};
+use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
 #[cfg(test)]
-use crate::schema::idl::annotations::{DEFAULT_FRAMING, DEFAULT_HANDSHAKE};
+use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE};
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::unverified::chain::{text, Chain, Chains};
-use crate::schema::ir::unverified::{self, Encodings};
+use crate::schema::ir::unverified::{self, WireEntries};
 
 // External Uses
 use schemars::JsonSchema;
@@ -61,7 +61,7 @@ pub struct ProtocolSummary {
     pub schema: String,
     pub name: String,
     pub format: Choice,
-    pub framing: Choice,
+    pub envelope: Choice,
     pub handshake: Choice,
     /// Whether it gives something up: some guarantee isn't held, whether the
     /// protocol's own `@unverified` or the package's `unverified` says why.
@@ -70,12 +70,12 @@ pub struct ProtocolSummary {
     pub guarantees: Vec<GuaranteeRow>,
 }
 
-/// A resolved encoding: its name, its parameters and where it came from.
+/// A resolved wire entry: its name, its parameters and where it came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Choice {
-    /// The name, canonical (`datagram@2`, `jsonrpc`, `comline@1`).
+    /// The name, canonical (`comline.call@2`, `jsonrpc`, `comline.handshake@1`).
     pub value: String,
-    /// Its parameters (`@framing`'s or `@handshake`'s dictionary form, less
+    /// Its parameters (`@envelope`'s or `@handshake`'s dictionary form, less
     /// `name`), each
     /// value as written.
     pub params: BTreeMap<String, String>,
@@ -86,27 +86,27 @@ pub struct Choice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    /// The protocol's own `@framing` or `@handshake`.
+    /// The protocol's own `@envelope` or `@handshake`.
     Annotation,
     /// The package's `wire` or `handshake` in its `config.idp`.
     PackageDefault,
-    /// Core's default (`packed@1`, `datagram@3`, `comline@2`; `comline@1`
-    /// with a stated framing; `datagram@2` and `comline@1` for a version
+    /// Core's default (`comline.packed@1`, `comline.call@3`, `comline.handshake@2`; `comline.handshake@1`
+    /// with a stated envelope; `comline.call@2` and `comline.handshake@1` for a version
     /// built before they moved).
     CoreDefault,
     /// The format JSON-RPC implies: JSON, when the package names no
     /// format.
-    Framing,
+    Envelope,
 }
 
 impl Source {
-    /// In prose: `@framing`, `config.idp`, `default`, `framing`.
+    /// In prose: `@envelope`, `config.idp`, `default`, `envelope`.
     pub fn describe(self, key: &str) -> String {
         match self {
             Source::Annotation => format!("@{key}"),
             Source::PackageDefault => "config.idp".to_string(),
             Source::CoreDefault => "default".to_string(),
-            Source::Framing => "implied by the framing".to_string(),
+            Source::Envelope => "implied by the envelope".to_string(),
         }
     }
 }
@@ -154,7 +154,7 @@ pub struct ChainRow {
 /// Where a chain ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CauseRow {
-    /// `unbounded`, `unbounded_depth`, `encoding`, `package_setting`,
+    /// `unbounded`, `unbounded_depth`, `wire`, `package_setting`,
     /// `protocol_setting` or `unseen` (a part of the chain the build couldn't
     /// see, which counts as given up).
     pub kind: String,
@@ -162,7 +162,7 @@ pub struct CauseRow {
     /// writes it.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub ty: Option<String>,
-    /// What the cause is, in words, for the kinds with no type: the encoding
+    /// What the cause is, in words, for the kinds with no type: the wire entry
     /// and where it was declared, the setting, or what couldn't be seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -277,7 +277,7 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
     let own_config = context.config_frozen.as_deref().unwrap_or(&[]);
     let own_name = context.config.name.value.to_string();
     let accepts = accepted(context);
-    let all = Encodings::of(context);
+    let all = WireEntries::of(context);
 
     let mut own = vec![];
     let mut theirs = vec![];
@@ -296,8 +296,8 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
             _ => None,
         };
         let config = dependency.map(|(_, units)| units).unwrap_or(own_config);
-        let (format, framing) = crate::package::config::ir::frozen::wire(config);
-        let encodings = Encodings { format, framing, ..all.clone() };
+        let (format, envelope) = crate::package::config::ir::frozen::wire(config);
+        let wire_entries = WireEntries { format, envelope, ..all.clone() };
 
         let frozen = schema.frozen_schema.borrow();
         let Some(units) = frozen.as_ref() else { continue };
@@ -313,7 +313,7 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
                 parameters,
                 written: &written,
                 config,
-                encodings: &encodings,
+                wire_entries: &wire_entries,
                 accepted: dependency.map(|(dep, _)| {
                     (own_name.as_str(), accepts.get(dep).and_then(|protocols| protocols.get(name)))
                 }),
@@ -345,7 +345,7 @@ struct Protocol<'a> {
     written: &'a [String],
     /// Its package's frozen config.
     config: &'a [ConfigUnit],
-    encodings: &'a Encodings<'a>,
+    wire_entries: &'a WireEntries<'a>,
     /// For a dependency's protocol: the consumer, and what it accepts.
     accepted: Option<(&'a str, Option<&'a Entry>)>,
     /// The chains this build computed behind what it gives up, if it did.
@@ -359,39 +359,39 @@ fn summarize(p: Protocol) -> ProtocolSummary {
             _ => None,
         })
     };
-    let (wire_format, wire_framing) = crate::package::config::ir::frozen::wire(p.config);
+    let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(p.config);
     let package_handshake = p.config.iter().any(|u| matches!(u, ConfigUnit::Handshake(_)));
 
-    let framing = match property("framing") {
+    let envelope = match property("envelope") {
         Some(value) => {
             let (name, params) = split(value);
-            let name = crate::schema::idl::annotations::canonical_value("framing", &name)
+            let name = crate::schema::idl::annotations::canonical_value("envelope", &name)
                 .map(str::to_string)
                 .unwrap_or(name);
-            // Core freezes the package's framing, or its own default, into
+            // Core freezes the package's envelope, or its own default, into
             // every protocol that doesn't write one.
-            let source = if p.written.iter().any(|k| k == "framing") {
+            let source = if p.written.iter().any(|k| k == "envelope") {
                 Source::Annotation
-            } else if wire_framing.is_some() {
+            } else if wire_envelope.is_some() {
                 Source::PackageDefault
             } else {
                 Source::CoreDefault
             };
             Choice { value: name, params, source }
         }
-        // Absent only where it's the implicit one, `datagram@2`: the
+        // Absent only where it's the implicit one, `comline.call@2`: the
         // package's, or a version built before core's default moved.
-        None => match wire_framing {
-            Some(framing) => Choice { value: framing.to_string(), params: BTreeMap::new(), source: Source::PackageDefault },
-            None => Choice { value: IMPLICIT_FRAMING.to_string(), params: BTreeMap::new(), source: Source::CoreDefault },
+        None => match wire_envelope {
+            Some(envelope) => Choice { value: envelope.to_string(), params: BTreeMap::new(), source: Source::PackageDefault },
+            None => Choice { value: IMPLICIT_ENVELOPE.to_string(), params: BTreeMap::new(), source: Source::CoreDefault },
         },
     };
 
     let format = match wire_format {
         Some(format) => Choice { value: format.to_string(), params: BTreeMap::new(), source: Source::PackageDefault },
-        None => match unverified::default_format(&framing.value, p.encodings) {
+        None => match unverified::default_format(&envelope.value, p.wire_entries) {
             DEFAULT_FORMAT => Choice { value: DEFAULT_FORMAT.to_string(), params: BTreeMap::new(), source: Source::CoreDefault },
-            format => Choice { value: format.to_string(), params: BTreeMap::new(), source: Source::Framing },
+            format => Choice { value: format.to_string(), params: BTreeMap::new(), source: Source::Envelope },
         },
     };
 
@@ -408,7 +408,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
         Choice { value, params, source }
     };
 
-    let causes = unverified::causes(p.parameters, p.encodings);
+    let causes = unverified::causes(p.parameters, p.wire_entries);
     let frozen = unverified::frozen_set(p.parameters);
     // What an acceptance pinned to chains is held against: this build's, with
     // the packages named as the inspected package names them.
@@ -461,7 +461,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
         schema: p.schema,
         name: p.name.to_string(),
         format,
-        framing,
+        envelope,
         handshake,
         // What's given up, not who says why: a protocol only the package's
         // `unverified` covers has no marker. `bounded_size` is in the frozen
@@ -471,7 +471,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
     }
 }
 
-/// A `@framing` or `@handshake` value's name and its other entries, each as
+/// An `@envelope` or `@handshake` value's name and its other entries, each as
 /// written.
 pub(crate) fn split(value: &ConfigValue) -> (String, BTreeMap<String, String>) {
     match value {
@@ -550,19 +550,19 @@ mod tests {
     }
 
     #[test]
-    fn a_handshakes_parameters_show_as_a_framings_do() {
+    fn a_handshakes_parameters_show_as_a_envelopes_do() {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         package(
             &app,
-            "handshake = { name = \"comline@2\" scope = \"package\" }\n",
-            "@handshake = { name = \"comline@2\", exchange = symmetric }\nprotocol Own {\n    function f();\n}\n\n\
+            "wire = { handshake = { name = \"comline.handshake@2\" scope = \"package\" } }\n",
+            "@handshake = { name = \"comline.handshake@2\", exchange = symmetric }\nprotocol Own {\n    function f();\n}\n\n\
              protocol Inherits {\n    function f();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let protocols = protocols(&context);
         let own = protocols.iter().find(|p| p.name == "Own").unwrap();
-        assert_eq!(own.handshake.value, "comline@2");
+        assert_eq!(own.handshake.value, "comline.handshake@2");
         assert_eq!(own.handshake.source, Source::Annotation);
         assert_eq!(own.handshake.params.get("exchange").map(String::as_str), Some("symmetric"));
         let inherits = protocols.iter().find(|p| p.name == "Inherits").unwrap();
@@ -580,7 +580,7 @@ mod tests {
         let [plain] = protocols(&context).try_into().unwrap();
         assert_eq!((plain.package.as_str(), plain.schema.as_str(), plain.name.as_str()), ("app", "api", "Plain"));
         assert!(!plain.dependency && !plain.unverified);
-        for (choice, value) in [(&plain.format, DEFAULT_FORMAT), (&plain.framing, DEFAULT_FRAMING), (&plain.handshake, DEFAULT_HANDSHAKE)] {
+        for (choice, value) in [(&plain.format, DEFAULT_FORMAT), (&plain.envelope, DEFAULT_ENVELOPE), (&plain.handshake, DEFAULT_HANDSHAKE)] {
             assert_eq!((choice.value.as_str(), choice.source), (value, Source::CoreDefault));
             assert!(choice.params.is_empty());
         }
@@ -597,34 +597,34 @@ mod tests {
         let app = tmp.path().join("app");
         package(
             &app,
-            "wire = { framing = \"datagram@1\" }\nhandshake = \"comline@1\"\n\
-             settings = { annotations = { unverified = { allowed = true } framing = { allowed = true } } }\n",
+            "wire = { envelope = \"comline.call@1\" handshake = \"comline.handshake@1\" }\n\
+             settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
             "protocol Defaults {\n    function ping();\n}\n\n\
-             @framing = { name = \"jsonrpc\", method_names = \"qualified\" }\n\
+             @envelope = { name = \"jsonrpc\", method_names = \"qualified\" }\n\
              @handshake = \"none\"\n@unverified = \"the 2009 gateway\"\n\
              protocol Own {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let [defaults, own] = protocols(&context).try_into().unwrap();
 
-        assert_eq!((defaults.framing.value.as_str(), defaults.framing.source), ("datagram", Source::PackageDefault));
-        assert_eq!((defaults.handshake.value.as_str(), defaults.handshake.source), ("comline@1", Source::PackageDefault));
+        assert_eq!((defaults.envelope.value.as_str(), defaults.envelope.source), ("comline.call@1", Source::PackageDefault));
+        assert_eq!((defaults.handshake.value.as_str(), defaults.handshake.source), ("comline.handshake@1", Source::PackageDefault));
         assert_eq!((defaults.format.value.as_str(), defaults.format.source), (DEFAULT_FORMAT, Source::CoreDefault));
         assert!(defaults.guarantees.iter().all(|r| r.held));
 
-        assert_eq!((own.framing.value.as_str(), own.framing.source), ("jsonrpc", Source::Annotation));
-        assert_eq!(own.framing.params, BTreeMap::from([("method_names".to_string(), "qualified".to_string())]));
+        assert_eq!((own.envelope.value.as_str(), own.envelope.source), ("jsonrpc@1", Source::Annotation));
+        assert_eq!(own.envelope.params, BTreeMap::from([("method_names".to_string(), "qualified".to_string())]));
         assert_eq!((own.handshake.value.as_str(), own.handshake.source), ("none", Source::Annotation));
-        assert_eq!((own.format.value.as_str(), own.format.source), (crate::schema::idl::annotations::FORMAT_JSON, Source::Framing));
+        assert_eq!((own.format.value.as_str(), own.format.source), (crate::schema::idl::annotations::FORMAT_JSON, Source::Envelope));
         assert!(own.unverified);
-        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
             let row = row(&own, guarantee);
             assert!(!row.held);
             assert_eq!(row.causes, ["handshake `none`"]);
             assert_eq!(row.reason.as_deref(), Some("the 2009 gateway"));
             assert_eq!(row.acceptance, Acceptance::Unknown);
         }
-        for guarantee in [Guarantee::EncodingConformance, Guarantee::VersionHonesty] {
+        for guarantee in [Guarantee::WireConformance, Guarantee::VersionHonesty] {
             assert!(row(&own, guarantee).held);
             assert_eq!(row(&own, guarantee).reason, None);
         }
@@ -633,16 +633,16 @@ mod tests {
         let json = serde_json::to_value(&own).unwrap();
         assert_eq!(json["guarantees"][0]["guarantee"], "schema_agreement");
         assert_eq!(json["guarantees"][0]["acceptance"], serde_json::json!({ "state": "unknown" }));
-        assert_eq!(json["format"]["source"], "framing");
+        assert_eq!(json["format"]["source"], "envelope");
         let back: ProtocolSummary = serde_json::from_value(json).unwrap();
         assert_eq!(back, own);
     }
 
     #[test]
-    fn a_framing_with_a_grammar_gets_the_format_that_writes_it() {
+    fn an_envelope_with_a_grammar_gets_the_format_that_writes_it() {
         for (payload, format, source) in [
-            ("json", "json@1", Source::Framing),
-            ("opaque", "packed@1", Source::CoreDefault),
+            ("json", "json@1", Source::Envelope),
+            ("opaque", "comline.packed@1", Source::CoreDefault),
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let app = tmp.path().join("app");
@@ -650,7 +650,7 @@ mod tests {
             std::fs::write(
                 app.join("profiles/f.json"),
                 format!(
-                    r#"{{ "name": "com.acme.f@1", "kind": "framing",
+                    r#"{{ "name": "com.acme.f@1", "kind": "envelope",
                          "facts": {{ "calls": {{ "value": "by_name" }}, "directions": {{ "value": "both" }},
                                     "errors": {{ "value": "by_name" }}, "payload": {{ "value": "{payload}" }},
                                     "protocol": {{ "value": "named" }} }} }}"#
@@ -659,9 +659,9 @@ mod tests {
             .unwrap();
             package(
                 &app,
-                "encodings = {\n    \"com.acme.f@1\" = { kind = \"framing\" profile = \"profiles/f.json\" }\n}\n\
-                 settings = { annotations = { unverified = { allowed = true } framing = { allowed = true } } }\n",
-                "@framing = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
+                "wire = { declares = {\n    \"com.acme.f@1\" = { kind = \"envelope\" profile = \"profiles/f.json\" }\n} }\n\
+                 settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
+                "@envelope = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
             );
             let context = crate::package::build::compile_package(&app).unwrap();
             let [p] = protocols(&context).try_into().unwrap();
@@ -670,28 +670,28 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_encoding_without_vectors_gives_up_conformance() {
+    fn a_custom_wire_without_vectors_gives_up_conformance() {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         std::fs::create_dir_all(app.join("profiles")).unwrap();
         std::fs::write(
             app.join("profiles/f.json"),
-            r#"{ "name": "com.acme.f@1", "kind": "framing",
+            r#"{ "name": "com.acme.f@1", "kind": "envelope",
                  "facts": { "calls": { "value": "by_name" }, "directions": { "value": "both" }, "errors": { "value": "by_name" },
                             "payload": { "value": "opaque" }, "protocol": { "value": "named" } } }"#,
         )
         .unwrap();
         package(
             &app,
-            "encodings = {\n    \"com.acme.f@1\" = { kind = \"framing\" profile = \"profiles/f.json\" }\n}\n\
-             settings = { annotations = { unverified = { allowed = true } framing = { allowed = true } } }\n",
-            "@framing = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
+            "wire = { declares = {\n    \"com.acme.f@1\" = { kind = \"envelope\" profile = \"profiles/f.json\" }\n} }\n\
+             settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
+            "@envelope = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let [p] = protocols(&context).try_into().unwrap();
-        let row = row(&p, Guarantee::EncodingConformance);
+        let row = row(&p, Guarantee::WireConformance);
         assert!(!row.held);
-        assert_eq!(row.causes, ["framing `com.acme.f@1` ships no conformance vectors"]);
+        assert_eq!(row.causes, ["envelope `com.acme.f@1` ships no conformance vectors"]);
         assert_eq!(row.reason.as_deref(), Some("no vectors yet"));
         assert!(row_held(&p, Guarantee::SchemaAgreement));
     }
@@ -707,14 +707,14 @@ mod tests {
         let billing = tmp.path().join("billing");
         package(
             &billing,
-            "handshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+            "wire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
             "@unverified = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
         );
         let app = tmp.path().join("app");
         package(
             &app,
             "dependencies = {\n    billing = {\n        path = \"../billing\"\n        \
-             accept_unverified = { Billing = [\"schema_agreement\", \"encoding_agreement\"] }\n    }\n}\n",
+             accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
             "protocol Mine {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
@@ -724,7 +724,7 @@ mod tests {
         assert!(billing.dependency);
         // The dependency's own default, not the consumer's.
         assert_eq!((billing.handshake.value.as_str(), billing.handshake.source), ("none", Source::PackageDefault));
-        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
             let row = row(&billing, guarantee);
             assert!(!row.held);
             assert_eq!(row.reason.as_deref(), Some("checked out of band"));
@@ -741,7 +741,7 @@ mod tests {
         let billing = tmp.path().join("billing");
         package(
             &billing,
-            "handshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+            "wire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
             "@unverified = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
         );
         let app = tmp.path().join("app");
@@ -757,19 +757,19 @@ mod tests {
                 "protocol Mine {\n    function ping();\n}\n",
             );
         };
-        write("schema_agreement = [[\"handshake = none\"]]");
+        write("schema_agreement = [[\"wire.handshake = none\"]]");
         let err = crate::package::build::compile_package(&app)
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("`encoding_agreement` through a cause that was not accepted"),
+            err.contains("`wire_agreement` through a cause that was not accepted"),
             "{err}"
         );
 
-        write("schema_agreement = [[\"handshake = none\"]] encoding_agreement = [[\"handshake = none\"]]");
+        write("schema_agreement = [[\"wire.handshake = none\"]] wire_agreement = [[\"wire.handshake = none\"]]");
         let context = crate::package::build::compile_package(&app).unwrap();
         let [_, billing] = protocols(&context).try_into().unwrap();
-        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
             assert_eq!(
                 row(&billing, guarantee).acceptance,
                 Acceptance::Accepted("app".to_string())
@@ -783,8 +783,8 @@ mod tests {
         let app = tmp.path().join("app");
         package(
             &app,
-            "handshake = \"none\"\nunverified = {\n    schema_agreement = \"pinned by contract\"\n    \
-             encoding_agreement = \"one encoding only\"\n}\n\
+            "wire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"pinned by contract\"\n    \
+             wire_agreement = \"one wire entry only\"\n}\n\
              settings = { annotations = { unverified = { allowed = true } } }\n",
             "protocol Gateway {\n    function ping();\n}\n",
         );
@@ -793,7 +793,7 @@ mod tests {
         // No marker of its own, and still unverified.
         assert!(gateway.unverified);
         assert_eq!(row(&gateway, Guarantee::SchemaAgreement).reason.as_deref(), Some("pinned by contract"));
-        assert_eq!(row(&gateway, Guarantee::EncodingAgreement).reason.as_deref(), Some("one encoding only"));
+        assert_eq!(row(&gateway, Guarantee::WireAgreement).reason.as_deref(), Some("one wire entry only"));
         assert!(row(&gateway, Guarantee::VersionHonesty).held);
     }
 

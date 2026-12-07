@@ -25,7 +25,7 @@ pub mod grammar {
         VersionMeta(ItemVersionMeta),
         DependencyAddress(DependencyAddress),
         /// A quoted key, `"com.acme.x@1" = { ... }`: for a name no bare
-        /// key can spell, like an encoding's dotted, versioned name.
+        /// key can spell, like a wire entry's dotted, versioned name.
         String(StringLiteral),
     }
 

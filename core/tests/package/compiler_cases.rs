@@ -220,7 +220,7 @@ fn cause_of(cause: &ChainCause) -> (&'static str, Option<&str>) {
     match cause {
         ChainCause::Unbounded { ty } => ("unbounded", Some(ty.as_str())),
         ChainCause::NoDepthLimit { ty } => ("unbounded_depth", Some(ty.as_str())),
-        ChainCause::Encoding { .. } => ("encoding", None),
+        ChainCause::Wire { .. } => ("wire", None),
         ChainCause::PackageSetting { .. } => ("package_setting", None),
         ChainCause::ProtocolSetting { .. } => ("protocol_setting", None),
         ChainCause::Unseen { .. } => ("unseen", None),

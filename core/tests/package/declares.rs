@@ -1,17 +1,17 @@
-//! `encodings = { ... }` in `config.idp`: a package declares formats,
-//! framings and handshakes beyond the official ones, each with a profile,
+//! `wire.declares = { ... }` in `config.idp`: a package declares formats,
+//! envelopes and handshakes beyond the official ones, each with a profile,
 //! and it and its dependents can then use them (core#120).
 
 use std::path::Path;
 
-use comline_core::encodings::{EncodingKind, EncodingMapping};
+use comline_core::wire::{WireKind, WireMapping};
 use comline_core::package::build::{compile_package, PackageSources};
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use comline_core::schema::ir::frozen::unit_items;
 
-const FRAMING_PROFILE: &str = r#"{
+const ENVELOPE_PROFILE: &str = r#"{
   "name": "com.acme.lines@1",
-  "kind": "framing",
+  "kind": "envelope",
   "facts": {
     "calls": { "value": "by_name", "proven_by": ["lines/request"] },
     "directions": { "value": "both", "proven_by": ["lines/request"] },
@@ -35,16 +35,16 @@ const FORMAT_PROFILE: &str = r#"{
   }
 }"#;
 
-const LINES: &str = r#"encodings = {
+const LINES: &str = r#"wire = { declares = {
     "com.acme.lines@1" = {
-        kind = "framing"
+        kind = "envelope"
         profile = "profiles/lines.json"
         map = {
             rust = { type = "acme_lines::Lines" package = "acme-lines" version = "0.3" }
-            typescript = { type = "LinesFraming" }
+            typescript = { type = "LinesEnvelope" }
         }
     }
-}
+} }
 "#;
 
 /// A package in `dir`: `config.idp` (after the header), `src/api.ids`, and
@@ -55,7 +55,7 @@ fn write_package(dir: &Path, name: &str, config: &str, schema: &str, files: &[(&
         dir.join("config.idp"),
         format!(
             "congregation {name}\nspecification_version = 1\n\n\
-             settings = {{ annotations = {{ framing = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\n{config}"
+             settings = {{ annotations = {{ envelope = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\n{config}"
         ),
     )
     .unwrap();
@@ -84,36 +84,36 @@ const PLAIN: &str = "struct S {\n    a: u32\n}\n";
 const VECTORS: &str = r#"{ "feature": "lines", "cases": [] }"#;
 
 #[test]
-fn a_package_declares_a_framing_and_uses_it() {
-    let schema = "@framing = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
-    let files = [("profiles/lines.json", FRAMING_PROFILE), ("profiles/lines.vectors.json", VECTORS)];
+fn a_package_declares_a_envelope_and_uses_it() {
+    let schema = "@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
+    let files = [("profiles/lines.json", ENVELOPE_PROFILE), ("profiles/lines.vectors.json", VECTORS)];
     let config = compile_one(LINES, schema, &files).unwrap();
 
-    let encoding = config.iter().find(|u| matches!(u, ConfigUnit::Encoding { .. })).unwrap();
-    let ConfigUnit::Encoding { name, kind, profile_hash, map, .. } = encoding else { unreachable!() };
+    let wire_entry = config.iter().find(|u| matches!(u, ConfigUnit::WireDeclaration { .. })).unwrap();
+    let ConfigUnit::WireDeclaration { name, kind, profile_hash, map, .. } = wire_entry else { unreachable!() };
     assert_eq!(name, "com.acme.lines@1");
-    assert_eq!(*kind, EncodingKind::Framing);
-    assert_eq!(*profile_hash, blake3::hash(FRAMING_PROFILE.as_bytes()).to_hex().to_string());
+    assert_eq!(*kind, WireKind::Envelope);
+    assert_eq!(*profile_hash, blake3::hash(ENVELOPE_PROFILE.as_bytes()).to_hex().to_string());
     assert_eq!(
         map["rust"],
-        EncodingMapping {
+        WireMapping {
             ty: "acme_lines::Lines".into(),
             package: Some("acme-lines".into()),
             version: Some("0.3".into()),
         }
     );
-    assert_eq!(map["typescript"], EncodingMapping { ty: "LinesFraming".into(), package: None, version: None });
+    assert_eq!(map["typescript"], WireMapping { ty: "LinesEnvelope".into(), package: None, version: None });
 
-    // The dictionary form too, and as the package's `wire.framing`.
-    let schema = "@framing = { name = \"com.acme.lines@1\" }\nprotocol P {\n    function f();\n}\n";
+    // The dictionary form too, and as the package's `wire.envelope`.
+    let schema = "@envelope = { name = \"com.acme.lines@1\" }\nprotocol P {\n    function f();\n}\n";
     compile_one(LINES, schema, &files).unwrap();
-    let config = format!("{LINES}wire = {{ framing = \"com.acme.lines@1\" }}\n");
+    let config = format!("{LINES}wire = {{ envelope = \"com.acme.lines@1\" }}\n");
     compile_one(&config, PLAIN, &files).unwrap();
 }
 
 #[test]
-fn an_encoding_round_trips_through_the_cas_encoding() {
-    let config = compile_one(LINES, PLAIN, &[("profiles/lines.json", FRAMING_PROFILE)]).unwrap();
+fn an_wire_round_trips_through_the_cas_wire() {
+    let config = compile_one(LINES, PLAIN, &[("profiles/lines.json", ENVELOPE_PROFILE)]).unwrap();
     let mut bytes = vec![];
     ciborium::ser::into_writer(&config, &mut bytes).unwrap();
     let back: Vec<ConfigUnit> = ciborium::de::from_reader(bytes.as_slice()).unwrap();
@@ -121,36 +121,36 @@ fn an_encoding_round_trips_through_the_cas_encoding() {
 }
 
 #[test]
-fn an_undeclared_framing_is_an_error_never_a_default() {
-    // cli#81: an unknown framing used to compile and generate as datagram.
-    for framing in ["nonsense", "com.acme.lines@1"] {
-        let schema = format!("@framing = \"{framing}\"\nprotocol P {{\n    function f();\n}}\n");
+fn an_undeclared_envelope_is_an_error_never_a_default() {
+    // cli#81: an unknown envelope used to compile and generate as comline.call.
+    for envelope in ["nonsense", "com.acme.lines@1"] {
+        let schema = format!("@envelope = \"{envelope}\"\nprotocol P {{\n    function f();\n}}\n");
         let err = error_of("", &schema, &[]);
-        assert!(err.contains(&format!("framing `{framing}` isn't")) || err.contains(&format!("got \"{framing}\"")), "{framing}: {err}");
+        assert!(err.contains(&format!("envelope `{envelope}` isn't")) || err.contains(&format!("got \"{envelope}\"")), "{envelope}: {err}");
         assert!(!err.contains("settings::forbidden"), "{err}");
     }
-    let err = error_of("", "@framing = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n", &[]);
-    assert!(err.contains("framing `com.acme.lines@1` isn't declared"), "{err}");
+    let err = error_of("", "@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n", &[]);
+    assert!(err.contains("envelope `com.acme.lines@1` isn't declared"), "{err}");
 
-    // Declared as a format isn't declared as a framing.
-    let cbor = "encodings = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"cbor.json\" }\n}\n";
-    let schema = "@framing = \"com.acme.cbor@1\"\nprotocol P {\n    function f();\n}\n";
+    // Declared as a format isn't declared as an envelope.
+    let cbor = "wire = { declares = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"cbor.json\" }\n} }\n";
+    let schema = "@envelope = \"com.acme.cbor@1\"\nprotocol P {\n    function f();\n}\n";
     let err = error_of(cbor, schema, &[("cbor.json", FORMAT_PROFILE)]);
-    assert!(err.contains("framing `com.acme.cbor@1` isn't declared"), "{err}");
+    assert!(err.contains("envelope `com.acme.cbor@1` isn't declared"), "{err}");
 
     // In `wire`, with no protocol to carry it, still an error.
-    let err = error_of("wire = { framing = \"com.acme.lines@1\" }\n", PLAIN, &[]);
-    assert!(err.contains("`wire.framing`: framing `com.acme.lines@1` isn't declared"), "{err}");
+    let err = error_of("wire = { envelope = \"com.acme.lines@1\" }\n", PLAIN, &[]);
+    assert!(err.contains("`wire.envelope`: envelope `com.acme.lines@1` isn't declared"), "{err}");
     let err = error_of("wire = { format = \"com.acme.cbor@1\" }\n", PLAIN, &[]);
     assert!(err.contains("`wire.format`: format `com.acme.cbor@1` isn't declared"), "{err}");
 }
 
 #[test]
 fn names_are_namespaced_and_versioned() {
-    let profile = [("profiles/lines.json", FRAMING_PROFILE)];
+    let profile = [("profiles/lines.json", ENVELOPE_PROFILE)];
     for (name, expected) in [
-        ("lines@1", "bare names are reserved to official encodings; use a namespaced name such as com.acme.lines@1"),
-        ("json@1", "bare names are reserved to official encodings"),
+        ("lines@1", "bare names are reserved to official wire entries; use a namespaced name such as com.acme.lines@1"),
+        ("json@1", "bare names are reserved to official wire entries"),
         ("com.acme.lines", "needs a version"),
         ("Com.Acme.Lines@1", "isn't a valid name"),
         ("com..lines@1", "isn't a valid name"),
@@ -158,7 +158,7 @@ fn names_are_namespaced_and_versioned() {
         let config = LINES.replace("\"com.acme.lines@1\" =", &format!("\"{name}\" ="));
         let err = error_of(&config, PLAIN, &profile);
         assert!(err.contains(expected), "{name}: {err}");
-        assert!(err.contains("config::encoding-name"), "{name}: {err}");
+        assert!(err.contains("config::wire-declaration-name"), "{name}: {err}");
     }
     // An unquoted bare key reads the same, and is refused the same.
     let config = LINES.replace("\"com.acme.lines@1\" =", "lines@1 =");
@@ -169,21 +169,21 @@ fn names_are_namespaced_and_versioned() {
 fn profiles_are_read_and_checked() {
     let err = error_of(LINES, PLAIN, &[]);
     assert!(err.contains("its profile `profiles/lines.json` can't be read"), "{err}");
-    assert!(err.contains("config::encoding-profile"), "{err}");
+    assert!(err.contains("config::wire-declaration-profile"), "{err}");
     // The diagnostic points into config.idp.
     assert!(err.contains("config.idp"), "{err}");
 
     let err = error_of(LINES, PLAIN, &[("profiles/lines.json", "{ not json")]);
     assert!(err.contains("is malformed: it isn't a profile"), "{err}");
 
-    let wrong_fact = FRAMING_PROFILE.replace("\"by_name\", \"proven_by\": [\"lines/request\"]", "\"by_magic\", \"proven_by\": []");
+    let wrong_fact = ENVELOPE_PROFILE.replace("\"by_name\", \"proven_by\": [\"lines/request\"]", "\"by_magic\", \"proven_by\": []");
     let err = error_of(LINES, PLAIN, &[("profiles/lines.json", &wrong_fact)]);
     assert!(err.contains("its `calls` is `by_magic`"), "{err}");
 
     let err = error_of(LINES, PLAIN, &[("profiles/lines.json", &FORMAT_PROFILE.replace("com.acme.cbor@1", "com.acme.lines@1"))]);
-    assert!(err.contains("encoding `com.acme.lines@1` is a framing, but its profile `profiles/lines.json` is a format profile"), "{err}");
+    assert!(err.contains("declaration `com.acme.lines@1` is an envelope, but its profile `profiles/lines.json` is a format profile"), "{err}");
 
-    let err = error_of(LINES, PLAIN, &[("profiles/lines.json", &FRAMING_PROFILE.replace("com.acme.lines@1", "com.acme.other@1"))]);
+    let err = error_of(LINES, PLAIN, &[("profiles/lines.json", &ENVELOPE_PROFILE.replace("com.acme.lines@1", "com.acme.other@1"))]);
     assert!(err.contains("is for `com.acme.other@1`"), "{err}");
 
     let outside = LINES.replace("profiles/lines.json", "../lines.json");
@@ -205,9 +205,9 @@ fn an_in_memory_package_cannot_read_a_profile() {
 #[test]
 fn a_dependent_uses_its_dependencys_format() {
     let tmp = tempfile::tempdir().unwrap();
-    let cbor = r#"encodings = {
+    let cbor = r#"wire = { declares = {
     "com.acme.cbor@1" = { kind = "format" profile = "cbor.json" map = { rust = { type = "acme_cbor::Cbor" } } }
-}
+} }
 "#;
     write_package(&tmp.path().join("acme"), "acme", cbor, PLAIN, &[("cbor.json", FORMAT_PROFILE)]);
 
@@ -218,7 +218,7 @@ fn a_dependent_uses_its_dependencys_format() {
     let frozen = context.config_frozen.unwrap();
     assert_eq!(comline_core::package::config::ir::frozen::wire_format(&frozen), "com.acme.cbor@1");
     // The declaration stays the dependency's.
-    assert!(!frozen.iter().any(|u| matches!(u, ConfigUnit::Encoding { .. })));
+    assert!(!frozen.iter().any(|u| matches!(u, ConfigUnit::WireDeclaration { .. })));
 
     // Without the dependency, the same name is undeclared.
     write_package(&tmp.path().join("alone"), "alone", "wire = { format = \"com.acme.cbor@1\" }\n", PLAIN, &[]);
@@ -226,50 +226,48 @@ fn a_dependent_uses_its_dependencys_format() {
     assert!(err.contains("format `com.acme.cbor@1` isn't declared"), "{err}");
 }
 
-/// The official encodings are declared by the embedded `comline` package,
+/// The official wire entries are declared by the embedded `comline` package,
 /// which every package sees: each name and alias works where it did, folds
 /// onto the same canonical spelling, and none of the official declarations
 /// land in the package's own frozen config.
 #[test]
 fn every_official_name_and_alias_resolves_as_before() {
     for (written, canonical) in [
-        ("jsonrpc", "jsonrpc"),
-        ("json-rpc", "jsonrpc"),
-        ("jsonrpc-2.0", "jsonrpc"),
-        ("jsonrpc@1", "jsonrpc"),
-        ("datagram", "datagram"),
-        ("datagram@1", "datagram"),
-        ("comline.datagram", "datagram"),
-        ("datagram@2", "datagram@2"),
+        ("jsonrpc", "jsonrpc@1"),
+        ("json-rpc", "jsonrpc@1"),
+        ("jsonrpc-2.0", "jsonrpc@1"),
+        ("jsonrpc@1", "jsonrpc@1"),
+        ("comline.call@1", "comline.call@1"),
+        ("comline.call@2", "comline.call@2"),
     ] {
-        let config = compile_one(&format!("wire = {{ framing = \"{written}\" }}\n"), PLAIN, &[]).unwrap();
+        let config = compile_one(&format!("wire = {{ envelope = \"{written}\" }}\n"), PLAIN, &[]).unwrap();
         assert!(
-            config.contains(&ConfigUnit::Wire { format: None, framing: Some(canonical.to_string()) }),
+            config.contains(&ConfigUnit::Wire { format: None, envelope: Some(canonical.to_string()) }),
             "{written}: {config:?}"
         );
-        assert!(!config.iter().any(|u| matches!(u, ConfigUnit::Encoding { .. })), "{written}: {config:?}");
+        assert!(!config.iter().any(|u| matches!(u, ConfigUnit::WireDeclaration { .. })), "{written}: {config:?}");
 
-        let schema = format!("@framing = \"{written}\"\nprotocol P {{\n    function f();\n}}\n");
+        let schema = format!("@envelope = \"{written}\"\nprotocol P {{\n    function f();\n}}\n");
         compile_one("", &schema, &[]).unwrap_or_else(|e| panic!("{written}: {e:?}"));
     }
-    for format in ["packed@1", "json@1", "msgpack@1"] {
+    for format in ["comline.packed@1", "json@1", "msgpack@1"] {
         let config = compile_one(&format!("wire = {{ format = \"{format}\" }}\n"), PLAIN, &[]).unwrap();
-        assert!(config.contains(&ConfigUnit::Wire { format: Some(format.to_string()), framing: None }), "{format}");
+        assert!(config.contains(&ConfigUnit::Wire { format: Some(format.to_string()), envelope: None }), "{format}");
     }
     // `none` (and `@unverified`, which it needs) is `handshake.rs`'s.
-    let config = compile_one("handshake = \"comline@1\"\n", PLAIN, &[]).unwrap();
-    assert!(config.contains(&ConfigUnit::Handshake("comline@1".to_string())), "{config:?}");
-    compile_one("", "@handshake = \"comline@1\"\nprotocol P {\n    function f();\n}\n", &[]).unwrap();
+    let config = compile_one("wire = { handshake = \"comline.handshake@1\" }\n", PLAIN, &[]).unwrap();
+    assert!(config.contains(&ConfigUnit::Handshake("comline.handshake@1".to_string())), "{config:?}");
+    compile_one("", "@handshake = \"comline.handshake@1\"\nprotocol P {\n    function f();\n}\n", &[]).unwrap();
 }
 
 /// What an unknown official-looking name is told comes from the official
 /// package's declarations.
 #[test]
 fn an_unknown_name_lists_the_declared_official_ones() {
-    let err = error_of("wire = { framing = \"datagram@4\" }\n", PLAIN, &[]);
-    assert!(err.contains("expected one of `jsonrpc`, `datagram`, `datagram@2`, `datagram@3`"), "{err}");
+    let err = error_of("wire = { envelope = \"comline.call@4\" }\n", PLAIN, &[]);
+    assert!(err.contains("expected one of `jsonrpc@1`, `comline.call@1`, `comline.call@2`, `comline.call@3`"), "{err}");
     let err = error_of("wire = { format = \"packed\" }\n", PLAIN, &[]);
-    assert!(err.contains("expected one of `packed@1`, `json@1`, `msgpack@1`"), "{err}");
+    assert!(err.contains("expected one of `comline.packed@1`, `json@1`, `msgpack@1`"), "{err}");
 }
 
 /// Bare names are the official package's by where it comes from, not by
@@ -278,19 +276,19 @@ fn an_unknown_name_lists_the_declared_official_ones() {
 fn a_user_package_named_comline_cannot_declare_a_bare_name() {
     let tmp = tempfile::tempdir().unwrap();
     let config = LINES.replace("\"com.acme.lines@1\" =", "\"lines@1\" =").replace("com.acme.lines@1", "lines@1");
-    write_package(tmp.path(), "comline", &config, PLAIN, &[("profiles/lines.json", &FRAMING_PROFILE.replace("com.acme.lines@1", "lines@1"))]);
+    write_package(tmp.path(), "comline", &config, PLAIN, &[("profiles/lines.json", &ENVELOPE_PROFILE.replace("com.acme.lines@1", "lines@1"))]);
     let err = format!("{:?}", compile_package(tmp.path()).unwrap_err());
-    assert!(err.contains("bare names are reserved to official encodings"), "{err}");
+    assert!(err.contains("bare names are reserved to official wire entries"), "{err}");
 }
 
-// --- What a declared encoding gives up (core#147) ---
+// --- What a declared wire entry gives up (core#147) ---
 
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
 use comline_core::schema::ir::unverified;
 
-const HELLO: &str = r#"encodings = {
+const HELLO: &str = r#"wire = { declares = {
     "com.acme.hello@1" = { kind = "handshake" profile = "profiles/hello.json" }
-}
+} }
 "#;
 
 fn hello_profile(facts: &str) -> String {
@@ -298,7 +296,7 @@ fn hello_profile(facts: &str) -> String {
 }
 
 const FULL_FACTS: &str = r#""schema_agreement": { "value": true, "proven_by": ["hello/agree", "hello/reject-schema"] },
-    "encoding_agreement": { "value": true, "proven_by": ["hello/agree", "hello/reject-encoding"] }"#;
+    "wire_agreement": { "value": true, "proven_by": ["hello/agree", "hello/reject-wire"] }"#;
 
 /// Compile one package; its protocol `P`'s frozen given-up set and the
 /// schema's warning codes.
@@ -342,10 +340,10 @@ fn frozen_reasons_of(config: &str, schema: &str, files: &[(&str, &str)]) -> Vec<
 }
 
 #[test]
-fn encoding_conformance_reads_back_its_reason_not_a_handshake() {
-    let marked = "@framing = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
-    let reasons = frozen_reasons_of(LINES, marked, &[("profiles/lines.json", FRAMING_PROFILE)]);
-    assert_eq!(reasons, [(Guarantee::EncodingConformance, Some("lines has no vectors yet".to_string()))]);
+fn wire_conformance_reads_back_its_reason_not_a_handshake() {
+    let marked = "@envelope = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
+    let reasons = frozen_reasons_of(LINES, marked, &[("profiles/lines.json", ENVELOPE_PROFILE)]);
+    assert_eq!(reasons, [(Guarantee::WireConformance, Some("lines has no vectors yet".to_string()))]);
 }
 
 const HELLO_P: &str = "@handshake = \"com.acme.hello@1\"\nprotocol P {\n    function f();\n}\n";
@@ -363,8 +361,8 @@ fn a_custom_handshake_stating_both_facts_needs_no_marker() {
     let config = compile_one(HELLO, PLAIN, &[("profiles/hello.json", &profile)]).unwrap();
     assert!(config.iter().any(|u| matches!(
         u,
-        ConfigUnit::Encoding { establishes, .. }
-            if establishes == &[Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]
+        ConfigUnit::WireDeclaration { establishes, .. }
+            if establishes == &[Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     )));
 
     // Marked anyway: nothing is given up.
@@ -374,9 +372,9 @@ fn a_custom_handshake_stating_both_facts_needs_no_marker() {
 
 #[test]
 fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
-    // States encoding agreement only; schema agreement left out.
+    // States wire agreement only; schema agreement left out.
     let profile = hello_profile(
-        r#""encoding_agreement": { "value": true, "proven_by": ["hello/agree", "hello/reject-encoding"] }"#,
+        r#""wire_agreement": { "value": true, "proven_by": ["hello/agree", "hello/reject-wire"] }"#,
     );
     let files = [("profiles/hello.json", profile.as_str())];
     let err = format!("{:?}", compile_protocol(HELLO, HELLO_P, &files).unwrap_err());
@@ -390,7 +388,7 @@ fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
     // Stated `false` reads the same as left out.
     let profile = hello_profile(
         r#""schema_agreement": { "value": false },
-    "encoding_agreement": { "value": true, "proven_by": ["hello/agree"] }"#,
+    "wire_agreement": { "value": true, "proven_by": ["hello/agree"] }"#,
     );
     let (set, _) = compile_protocol(HELLO, HELLO_P_MARKED, &[("profiles/hello.json", &profile)]).unwrap();
     assert_eq!(set, [Guarantee::SchemaAgreement]);
@@ -398,10 +396,10 @@ fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
     // States nothing: both, as `none`.
     let profile = hello_profile("");
     let (set, _) = compile_protocol(HELLO, HELLO_P_MARKED, &[("profiles/hello.json", &profile)]).unwrap();
-    assert_eq!(set, [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]);
+    assert_eq!(set, [Guarantee::SchemaAgreement, Guarantee::WireAgreement]);
 
     // As the package's default handshake too.
-    let config = format!("{HELLO}handshake = \"com.acme.hello@1\"\n");
+    let config = format!("{HELLO}wire = {{ handshake = \"com.acme.hello@1\" }}\n");
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile_protocol(&config, bare, &[("profiles/hello.json", &profile)]).unwrap_err());
     assert!(err.contains("unverified::missing-marker"), "{err}");
@@ -415,18 +413,18 @@ fn a_handshake_fact_takes_a_boolean() {
 }
 
 #[test]
-fn an_encoding_without_vectors_gives_up_encoding_conformance() {
-    let unmarked = "@framing = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
-    let marked = "@framing = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
-    let profile = ("profiles/lines.json", FRAMING_PROFILE);
+fn an_wire_without_vectors_gives_up_wire_conformance() {
+    let unmarked = "@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
+    let marked = "@envelope = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
+    let profile = ("profiles/lines.json", ENVELOPE_PROFILE);
 
     let err = format!("{:?}", compile_protocol(LINES, unmarked, &[profile]).unwrap_err());
     assert!(err.contains("unverified::missing-marker"), "{err}");
-    assert!(err.contains("gives up encoding conformance (framing `com.acme.lines@1` ships no conformance vectors)"), "{err}");
+    assert!(err.contains("gives up wire conformance (envelope `com.acme.lines@1` ships no conformance vectors)"), "{err}");
 
     let (set, warnings) = compile_protocol(LINES, marked, &[profile]).unwrap();
-    assert_eq!(set, [Guarantee::EncodingConformance]);
-    assert_eq!(warnings, ["unverified::encoding-conformance"]);
+    assert_eq!(set, [Guarantee::WireConformance]);
+    assert_eq!(warnings, ["unverified::wire-conformance"]);
 
     // With vectors beside the profile, nothing is given up.
     let with_vectors = [profile, ("profiles/lines.vectors.json", VECTORS)];
@@ -434,17 +432,16 @@ fn an_encoding_without_vectors_gives_up_encoding_conformance() {
     assert!(set.is_empty());
     assert!(warnings.is_empty(), "{warnings:?}");
     let config = compile_one(LINES, PLAIN, &with_vectors).unwrap();
-    assert!(config.iter().any(|u| matches!(u, ConfigUnit::Encoding { has_vectors: true, .. })));
+    assert!(config.iter().any(|u| matches!(u, ConfigUnit::WireDeclaration { has_vectors: true, .. })));
 
-    // The package's `wire.framing`, and a `wire.format`, count for every
+    // The package's `wire.envelope`, and a `wire.format`, count for every
     // protocol that uses them.
-    let config = format!("{LINES}wire = {{ framing = \"com.acme.lines@1\" }}\n");
+    let config = format!("{LINES}wire = {{ envelope = \"com.acme.lines@1\" }}\n");
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile_protocol(&config, bare, &[profile]).unwrap_err());
     assert!(err.contains("ships no conformance vectors"), "{err}");
 
-    let cbor = "encodings = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"profiles/cbor.json\" }\n}\n\
-                wire = { format = \"com.acme.cbor@1\" }\n";
+    let cbor = "wire = { declares = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"profiles/cbor.json\" }\n} format = \"com.acme.cbor@1\" }\n";
     let err = format!("{:?}", compile_protocol(cbor, bare, &[("profiles/cbor.json", FORMAT_PROFILE)]).unwrap_err());
     assert!(err.contains("format `com.acme.cbor@1` ships no conformance vectors"), "{err}");
     compile_protocol(
@@ -455,16 +452,16 @@ fn an_encoding_without_vectors_gives_up_encoding_conformance() {
     .unwrap();
 }
 
-/// What a framing needs of a format, by their facts. Nothing here names an
-/// encoding but the fixtures: a third party's is held to the same rule.
-mod format_fits_framing {
+/// What an envelope needs of a format, by their facts. Nothing here names an
+/// wire entry but the fixtures: a third party's is held to the same rule.
+mod format_fits_envelope {
     use super::*;
 
-    const JSONRPC: &str = "@framing = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n";
+    const JSONRPC: &str = "@envelope = \"jsonrpc\"\nprotocol P {\n    function f();\n}\n";
 
-    fn framing_profile(payload: &str) -> String {
+    fn envelope_profile(payload: &str) -> String {
         format!(
-            r#"{{ "name": "com.acme.lines@1", "kind": "framing", "facts": {{
+            r#"{{ "name": "com.acme.lines@1", "kind": "envelope", "facts": {{
                 "calls": {{ "value": "by_name", "proven_by": [] }},
                 "directions": {{ "value": "both", "proven_by": [] }},
                 "errors": {{ "value": "by_ordinal", "proven_by": [] }},
@@ -489,18 +486,17 @@ mod format_fits_framing {
     }
 
     /// `com.acme.lines@1`, or `com.acme.fast@1` as `wire.format`.
-    const DECLARES_LINES: &str = r#"encodings = {
-    "com.acme.lines@1" = { kind = "framing" profile = "profiles/lines.json" map = { } }
-}
+    const DECLARES_LINES: &str = r#"wire = { declares = {
+    "com.acme.lines@1" = { kind = "envelope" profile = "profiles/lines.json" map = { } }
+} }
 "#;
-    const DECLARES_FAST: &str = r#"encodings = {
+    const DECLARES_FAST: &str = r#"wire = { declares = {
     "com.acme.fast@1" = { kind = "format" profile = "profiles/fast.json" map = { } }
-}
-wire = { format = "com.acme.fast@1" }
+} format = "com.acme.fast@1" }
 "#;
-    const LINES_PROTOCOL: &str = "@framing = \"com.acme.lines@1\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
+    const LINES_PROTOCOL: &str = "@envelope = \"com.acme.lines@1\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
 
-    const MISFIT: &str = "validation::format-doesnt-fit-framing";
+    const MISFIT: &str = "validation::format-doesnt-fit-envelope";
 
     #[test]
     fn jsonrpc_takes_json_or_its_default() {
@@ -510,15 +506,15 @@ wire = { format = "com.acme.fast@1" }
 
     #[test]
     fn jsonrpc_refuses_a_format_that_writes_bytes() {
-        for format in ["packed@1", "msgpack@1"] {
+        for format in ["comline.packed@1", "msgpack@1"] {
             let error = error_of(&format!("wire = {{ format = \"{format}\" }}\n"), JSONRPC, &[]);
             assert!(error.contains(MISFIT), "{format}: {error}");
             assert!(error.contains(format), "{error}");
         }
-        // However the framing is spelled or set.
+        // However the envelope is spelled or set.
         for (config, schema) in [
-            ("wire = { format = \"packed@1\" }\n", "@framing = { name = \"jsonrpc@1\" }\nprotocol P {\n    function f();\n}\n"),
-            ("wire = { format = \"packed@1\" framing = \"json-rpc\" }\n", "protocol P {\n    function f();\n}\n"),
+            ("wire = { format = \"comline.packed@1\" }\n", "@envelope = { name = \"jsonrpc@1\" }\nprotocol P {\n    function f();\n}\n"),
+            ("wire = { format = \"comline.packed@1\" envelope = \"json-rpc\" }\n", "protocol P {\n    function f();\n}\n"),
         ] {
             let error = error_of(config, schema, &[]);
             assert!(error.contains(MISFIT), "{schema}: {error}");
@@ -526,16 +522,16 @@ wire = { format = "com.acme.fast@1" }
     }
 
     #[test]
-    fn a_datagram_takes_any_format() {
+    fn a_call_envelope_takes_any_format() {
         let protocol = "protocol P {\n    function f();\n}\n";
-        for format in ["packed@1", "msgpack@1", "json@1"] {
+        for format in ["comline.packed@1", "msgpack@1", "json@1"] {
             compile_one(&format!("wire = {{ format = \"{format}\" }}\n"), protocol, &[]).unwrap();
         }
     }
 
     #[test]
     fn a_third_party_format_is_judged_by_what_it_writes() {
-        let schema = "@framing = \"jsonrpc\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
+        let schema = "@envelope = \"jsonrpc\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
         let json = format_profile("json");
         compile_one(DECLARES_FAST, schema, &[("profiles/fast.json", &json)]).unwrap();
         let bytes = format_profile("bytes");
@@ -544,11 +540,11 @@ wire = { format = "com.acme.fast@1" }
     }
 
     #[test]
-    fn a_third_party_framing_is_judged_by_what_it_carries() {
-        let config = format!("{DECLARES_LINES}wire = {{ format = \"packed@1\" }}\n");
-        let opaque = framing_profile("opaque");
+    fn a_third_party_envelope_is_judged_by_what_it_carries() {
+        let config = format!("{DECLARES_LINES}wire = {{ format = \"comline.packed@1\" }}\n");
+        let opaque = envelope_profile("opaque");
         compile_one(&config, LINES_PROTOCOL, &[("profiles/lines.json", &opaque)]).unwrap();
-        let json = framing_profile("json");
+        let json = envelope_profile("json");
         let error = error_of(&config, LINES_PROTOCOL, &[("profiles/lines.json", &json)]);
         assert!(error.contains(MISFIT), "{error}");
         let config = format!("{DECLARES_LINES}wire = {{ format = \"json@1\" }}\n");
@@ -557,32 +553,32 @@ wire = { format = "com.acme.fast@1" }
 
     #[test]
     fn a_profile_has_to_state_them() {
-        let missing = r#"{ "name": "com.acme.lines@1", "kind": "framing", "facts": {
+        let missing = r#"{ "name": "com.acme.lines@1", "kind": "envelope", "facts": {
             "calls": { "value": "by_name", "proven_by": [] },
             "directions": { "value": "both", "proven_by": [] },
             "errors": { "value": "by_ordinal", "proven_by": [] }
         } }"#;
         let error = error_of(DECLARES_LINES, PLAIN, &[("profiles/lines.json", missing)]);
         assert!(error.contains("doesn't state `payload`"), "{error}");
-        let wrong = framing_profile("cbor");
+        let wrong = envelope_profile("cbor");
         let error = error_of(DECLARES_LINES, PLAIN, &[("profiles/lines.json", &wrong)]);
         assert!(error.contains("its `payload` is `cbor`"), "{error}");
     }
 }
 
-/// What a schema may ask of a framing, by its facts: a third party's is held
+/// What a schema may ask of an envelope, by its facts: a third party's is held
 /// to the same rules as the official ones.
-mod framing_facts {
+mod envelope_facts {
     use super::*;
 
-    const DECLARES_LINES: &str = r#"encodings = {
-    "com.acme.lines@1" = { kind = "framing" profile = "profiles/lines.json" map = { } }
-}
+    const DECLARES_LINES: &str = r#"wire = { declares = {
+    "com.acme.lines@1" = { kind = "envelope" profile = "profiles/lines.json" map = { } }
+} }
 "#;
 
     fn profile(calls: &str, directions: &str) -> String {
         format!(
-            r#"{{ "name": "com.acme.lines@1", "kind": "framing", "facts": {{
+            r#"{{ "name": "com.acme.lines@1", "kind": "envelope", "facts": {{
                 "calls": {{ "value": "{calls}", "proven_by": [] }},
                 "directions": {{ "value": "{directions}", "proven_by": [] }},
                 "errors": {{ "value": "by_ordinal", "proven_by": [] }},
@@ -592,12 +588,12 @@ mod framing_facts {
         )
     }
 
-    fn schema(framing: &str, more: &str) -> String {
-        format!("@framing = {framing}\n{more}@unverified = \"a test\"\nprotocol P {{\n    function f();\n}}\n")
+    fn schema(envelope: &str, more: &str) -> String {
+        format!("@envelope = {envelope}\n{more}@unverified = \"a test\"\nprotocol P {{\n    function f();\n}}\n")
     }
 
     const LINES: &str = "\"com.acme.lines@1\"";
-    const REVERSE: &str = "validation::reverse-calls-need-framing";
+    const REVERSE: &str = "validation::reverse-calls-need-envelope";
 
     #[test]
     fn every_fact_the_profile_states_is_frozen() {
@@ -606,7 +602,7 @@ mod framing_facts {
         let facts = config
             .iter()
             .find_map(|unit| match unit {
-                ConfigUnit::Encoding { name, facts, .. } if name == "com.acme.lines@1" => Some(facts),
+                ConfigUnit::WireDeclaration { name, facts, .. } if name == "com.acme.lines@1" => Some(facts),
                 _ => None,
             })
             .expect("the declaration is frozen");
@@ -643,7 +639,7 @@ mod framing_facts {
 
         let by_index = profile("by_index", "both");
         let error = error_of(DECLARES_LINES, &schema(named, ""), &[("profiles/lines.json", &by_index)]);
-        assert!(error.contains("`method_names` applies to a framing that names its calls"), "{error}");
+        assert!(error.contains("`method_names` applies to an envelope that names its calls"), "{error}");
         assert!(error.contains("com.acme.lines@1"), "{error}");
 
         let loud = "{ name = \"com.acme.lines@1\", method_names = loud }";

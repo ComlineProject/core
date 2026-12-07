@@ -17,7 +17,7 @@
 //! one (settings' `bounds.depth.max` isn't in the grammar), so its maximum is
 //! unbounded.
 //!
-//! The format's rules are [`rules`]: `rules("packed@1")`. A caller shows one
+//! The format's rules are [`rules`]: `rules("comline.packed@1")`. A caller shows one
 //! range per format, each `None` as "unknown".
 
 use std::borrow::Cow;
@@ -232,7 +232,7 @@ mod tests {
     }
 
     fn packed() -> &'static Sizes {
-        rules("packed@1").unwrap()
+        rules("comline.packed@1").unwrap()
     }
 
     fn msgpack() -> &'static Sizes {
@@ -262,7 +262,7 @@ mod tests {
     }
 
     /// Binds `vocabulary` and the sizer: a primitive's declared bit width is
-    /// what `packed@1` writes for it, and one without (`string`) has no bound.
+    /// what `comline.packed@1` writes for it, and one without (`string`) has no bound.
     #[test]
     fn primitive_bits_agree_with_packed() {
         for p in super::super::vocabulary::PRIMITIVES {
@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn an_optional_field_is_absent_or_the_type() {
-        // `packed@1`: a tag byte, then the value.
+        // `comline.packed@1`: a tag byte, then the value.
         assert_eq!(field_range("struct S { optional field: u32 }", packed()), range(1, Some(5)));
     }
 
