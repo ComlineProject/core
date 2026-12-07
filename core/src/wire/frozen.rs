@@ -39,11 +39,13 @@
 //! catalog's `frozen_as`, so it freezes to that and thaws from it
 //! (`comline_catalog::thaw`). A *written* one (an annotation's value, frozen
 //! as the schema says it) kept the spelling written; so only the names 0.17
-//! introduced freeze (to their `frozen_as`), and only the spellings 0.17
-//! retired thaw. A retired spelling other than `frozen_as` (`datagram@1`,
-//! `comline.datagram`) thaws to its new name and would freeze back as
-//! `frozen_as` (`datagram`): only a unit re-encoded from a store an older core
-//! wrote with that spelling would differ, which no build does.
+//! introduced swap with their `frozen_as`. A retired spelling other than
+//! `frozen_as` (`datagram@1`, `comline.datagram`) reads as itself.
+//!
+//! Every mapping is a swap of the two spellings (see `swap`), so freezing and
+//! thawing are the same function and any unit round-trips: one that holds an
+//! old spelling in memory (a source that writes `encoding_agreement`) is stored
+//! under the new one, which no store written before the rename holds.
 
 // Standard Uses
 use std::borrow::Cow;
@@ -69,25 +71,13 @@ const INTRODUCED: [(&str, &str); 6] = [
 
 /// The wire names 0.17 replaced, each with the name it is now: what a
 /// declaration (the official package's) was named before.
-const REPLACED: [(&str, &str); 6] = [
-    ("packed@1", wire::COMLINE_PACKED_1),
-    ("datagram@1", wire::COMLINE_CALL_1),
-    ("datagram@2", wire::COMLINE_CALL_2),
-    ("datagram@3", wire::COMLINE_CALL_3),
-    ("comline@1", wire::COMLINE_HANDSHAKE_1),
-    ("comline@2", wire::COMLINE_HANDSHAKE_2),
-];
-
-/// The spellings 0.17 retired, each with the name it is now.
-const RETIRED: [(&str, &str); 8] = [
-    ("packed@1", wire::COMLINE_PACKED_1),
-    ("datagram", wire::COMLINE_CALL_1),
-    ("datagram@1", wire::COMLINE_CALL_1),
-    ("comline.datagram", wire::COMLINE_CALL_1),
-    ("datagram@2", wire::COMLINE_CALL_2),
-    ("datagram@3", wire::COMLINE_CALL_3),
-    ("comline@1", wire::COMLINE_HANDSHAKE_1),
-    ("comline@2", wire::COMLINE_HANDSHAKE_2),
+const REPLACED_PAIRS: [(&str, &str); 6] = [
+    (wire::COMLINE_PACKED_1, "packed@1"),
+    (wire::COMLINE_CALL_1, "datagram@1"),
+    (wire::COMLINE_CALL_2, "datagram@2"),
+    (wire::COMLINE_CALL_3, "datagram@3"),
+    (wire::COMLINE_HANDSHAKE_1, "comline@1"),
+    (wire::COMLINE_HANDSHAKE_2, "comline@2"),
 ];
 
 /// Words renamed by 0.17 that are stored as keys or names: the annotation and
@@ -99,44 +89,73 @@ const WORDS: [(&str, &str); 3] = [
     ("wire_conformance", "encoding_conformance"),
 ];
 
+/// `word` with each pair's two spellings swapped: the new for the old and the
+/// old for the new. Freezing and thawing are both this swap, so a unit
+/// round-trips whatever it holds: a source that writes an old spelling
+/// (`@framing`, `encoding_agreement`, which today's core doesn't know) keeps
+/// it through the store, stored under the new spelling, which no store
+/// written before the rename holds.
+fn swap<'a>(pairs: &[(&'static str, &'static str)], word: &'a str) -> &'a str {
+    for (new, old) in pairs {
+        if *new == word {
+            return old;
+        }
+        if *old == word {
+            return new;
+        }
+    }
+    word
+}
+
 fn word_frozen(word: &str) -> &str {
-    WORDS.iter().find(|(new, _)| *new == word).map_or(word, |(_, old)| old)
+    swap(&WORDS, word)
 }
 
 fn word_thawed(word: &str) -> &str {
-    WORDS.iter().find(|(_, old)| *old == word).map_or(word, |(new, _)| new)
+    swap(&WORDS, word)
 }
 
-/// The stored spelling of a canonical name: the catalog's `frozen_as`.
+/// The stored spelling of a canonical name: the catalog's `frozen_as`. And,
+/// to keep the swap whole, a frozen spelling held in memory is stored as its
+/// wire name.
 pub fn freeze_name(name: &str) -> &str {
-    comline_catalog::wire(name).map_or(name, |entry| entry.frozen())
+    match comline_catalog::wire(name) {
+        Some(entry) if entry.frozen() != name => entry.frozen(),
+        _ => match comline_catalog::thaw(name) {
+            Some(entry) if entry.id != name => entry.id,
+            _ => name,
+        },
+    }
 }
 
-/// The name a stored canonical spelling stands for.
+/// The name a stored canonical spelling stands for: the same swap.
 pub fn thaw_name(stored: &str) -> &str {
-    comline_catalog::thaw(stored).map_or(stored, |entry| entry.id)
+    freeze_name(stored)
 }
 
-/// The stored spelling of a name as written.
+/// The stored spelling of a name as written: the names 0.17 introduced swap
+/// with their `frozen_as`. A retired spelling that isn't one (`datagram@1`,
+/// `comline.datagram`) is stored and read as itself, a name today's core
+/// doesn't know.
 pub fn freeze_written(written: &str) -> &str {
-    INTRODUCED.iter().find(|(new, _)| *new == written).map_or(written, |(_, old)| old)
+    swap(&INTRODUCED, written)
 }
 
-/// The name a spelling stored as written stands for.
+/// The name a spelling stored as written stands for: the same swap.
 pub fn thaw_written(stored: &str) -> &str {
-    RETIRED.iter().find(|(old, _)| *old == stored).map_or(stored, |(_, new)| new)
+    swap(&INTRODUCED, stored)
 }
 
 /// The stored spelling of a declared name: the wire name it replaced, for
 /// the official package's declarations (`comline.call@1` was declared as
 /// `datagram@1`); any other is its own.
 pub fn freeze_declared(name: &str) -> &str {
-    REPLACED.iter().find(|(_, new)| *new == name).map_or(name, |(old, _)| old)
+    swap(&REPLACED_PAIRS, name)
 }
 
-/// The name a stored declaration's name stands for.
+/// The name a stored declaration's name stands for: the same swap.
 pub fn thaw_declared(stored: &str) -> &str {
-    REPLACED.iter().find(|(old, _)| *old == stored).map_or(stored, |(_, new)| new)
+    swap(&REPLACED_PAIRS, stored)
 }
 
 /// The stored spelling of a kind (`envelope` is `framing`).
@@ -183,7 +202,8 @@ pub fn thaw_property(name: &mut String, value: &mut ConfigValue) {
 
 /// `value` of the annotation `name` (in memory's spelling) with its names
 /// mapped: `@envelope`'s and `@handshake`'s name, bare or as `name` in the
-/// dictionary form, and `@unverified`'s keys (and `unverified_scopes`').
+/// dictionary form, and `@unverified`'s keys (and `unverified_package`' and
+/// `unverified_scopes`').
 fn map_property_value(
     name: &str,
     value: &ConfigValue,
@@ -212,9 +232,17 @@ fn map_property_value(
                 .collect();
             changed.then_some(ConfigValue::Dict(mapped))
         }
-        // `@unverified`'s keys, and those of what core freezes beside it, the
-        // reasons by scope (`unverified::SCOPES_KEY`).
-        ConfigValue::Dict(entries) if name == "unverified" || name == crate::schema::ir::unverified::SCOPES_KEY => {
+        // `@unverified`'s keys, and those of what core freezes beside it: the
+        // package's reasons (`unverified::PACKAGE_KEY`) and the reasons by
+        // scope (`unverified::SCOPES_KEY`).
+        ConfigValue::Dict(entries)
+            if [
+                crate::schema::ir::unverified::KEY,
+                crate::schema::ir::unverified::PACKAGE_KEY,
+                crate::schema::ir::unverified::SCOPES_KEY,
+            ]
+            .contains(&name) =>
+        {
             map_dict_keys(entries, keys)
         }
         _ => None,
@@ -465,8 +493,8 @@ mod tests {
             assert_eq!(freeze_written(written), written);
             assert_eq!(thaw_written(written), written);
         }
-        assert_eq!(thaw_written("datagram@1"), wire::COMLINE_CALL_1);
-        assert_eq!(thaw_written("comline.datagram"), wire::COMLINE_CALL_1);
+        assert_eq!(thaw_written("datagram@1"), "datagram@1");
+        assert_eq!(thaw_written("comline.datagram"), "comline.datagram");
     }
 
     #[test]

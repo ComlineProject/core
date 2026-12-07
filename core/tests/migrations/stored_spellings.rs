@@ -160,3 +160,45 @@ fn a_fresh_build_writes_the_old_spellings() {
     // And reads back as it was written.
     assert!(config_of(&built.store, &tree).contains(&ConfigUnit::Handshake("comline.handshake@2".into())));
 }
+
+/// Every unit round-trips through the store with its annotations, at every
+/// depth that carries them (an alias, a struct and its fields, a protocol, a
+/// function and its arguments; the grammar takes none on an enum), whether they are written in
+/// today's names or in the old ones a source may still write: the boundary
+/// swaps the two spellings, so neither is lost.
+#[test]
+fn annotations_round_trip_at_every_depth_in_either_spelling() {
+    use comline_core::schema::idl::parse::parse_schema;
+    use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
+    use comline_core::schema::ir::frozen::cas::blob::frozen_unit_to_blob;
+
+    for (envelope, handshake, guarantee) in [
+        ("envelope", "comline.handshake@2", "wire_agreement"),
+        ("framing", "comline@2", "encoding_agreement"),
+    ] {
+        let source = format!(
+            "@unverified({guarantee} = \"a\", bounded_size = \"b\")\ntype Blob = string\n\n\
+             @unverified({guarantee} = \"a\")\nstruct Message {{\n    \
+             @unverified({guarantee} = \"a\", bounded_size = \"b\")\n    body: string\n}}\n\n\
+             enum Color {{\n    Red\n}}\n\n\
+             @{envelope} = {{ name = \"comline.call@3\" }}\n@handshake = {{ name = \"{handshake}\", scope = \"package\" }}\n\
+             @unverified = {{ schema_agreement = \"a\", {guarantee} = \"b\" }}\nprotocol Mail {{\n    \
+             @unverified({guarantee} = \"a\")\n    \
+             function send(@unverified({guarantee} = \"a\", bounded_size = \"b\") note: string, m: Message);\n}}\n"
+        );
+        let document = parse_schema(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let units = IncrementalInterpreter::check_and_from_declarations(document.0, None)
+            .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        assert!(units.len() >= 4, "{units:?}");
+        for unit in &units {
+            let blob = frozen_unit_to_blob(unit).unwrap();
+            assert_eq!(&blob_to_frozen_unit(&blob).unwrap(), unit, "{envelope}");
+        }
+        // Today's names are stored as before the rename.
+        if envelope == "envelope" {
+            let raw: Vec<u8> = units.iter().flat_map(|u| frozen_unit_to_blob(u).unwrap().content).collect();
+            assert!(contains(&raw, "framing") && contains(&raw, "encoding_agreement") && contains(&raw, "comline@2"));
+            assert!(!contains(&raw, "wire_agreement") && !contains(&raw, "comline.handshake"));
+        }
+    }
+}
