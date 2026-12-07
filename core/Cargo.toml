@@ -27,7 +27,7 @@ comline-ir-formats = { path = "formats" }
 # The specification's catalog of shared names: guarantees, facts and their
 # values, the official wire entries' aliases and frozen spellings. no_std and
 # dependency-free, so the IR-only build has it too.
-comline-catalog = { git = "https://github.com/ComlineProject/specification", rev = "dd9d1bf0a56f44b35dc6b9e7ef121350e7a63c72" }
+comline-catalog = { git = "https://github.com/ComlineProject/specification", rev = "14b33618fccc9fa0115584756cab8a2a21223c85" }
 
 # General
 eyre = "0.6.8"
