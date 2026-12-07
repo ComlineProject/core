@@ -172,7 +172,7 @@ fn a_wrongly_typed_annotation_value_fails_the_build() {
     // clean and were then silently dropped by whichever generator read
     // them.
     for (source, expected) in [
-        ("@framing = \"nonsense\"\nprotocol P {\n    function f();\n}\n", "jsonrpc"),
+        ("@envelope = \"nonsense\"\nprotocol P {\n    function f();\n}\n", "jsonrpc"),
         (
             "protocol P {\n    @timeout_ms = \"abc\"\n    function f();\n}\n",
             "an integer",
@@ -189,16 +189,16 @@ fn a_wrongly_typed_annotation_value_fails_the_build() {
 }
 
 #[test]
-fn a_framing_alias_is_accepted_everywhere_the_generators_accept_one() {
+fn an_envelope_alias_is_accepted_everywhere_the_generators_accept_one() {
     // The alias set lives in core now, so every consumer agrees. The
     // playground's own copy was missing `json-rpc`.
-    for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0", "datagram"] {
+    for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0", "comline.call@1"] {
         PackageSources::new()
             .schema(
                 ["chat"],
                 &format!(
-                    "@framing = \"{spelling}\"\nprotocol P {{\n    function f();\n}}\n\
-                     settings {{\n    annotations.framing.allowed = true\n}}\n"
+                    "@envelope = \"{spelling}\"\nprotocol P {{\n    function f();\n}}\n\
+                     settings {{\n    annotations.envelope.allowed = true\n}}\n"
                 ),
             )
             .compile()
@@ -226,14 +226,14 @@ fn a_misspelled_settings_key_fails_the_build_with_a_suggestion() {
         .schema(
             ["chat"],
             "struct Message {\n    body: char[max 64]\n}\n\n\
-             settings {\n    annotations.framing.alowed = true\n}\n",
+             settings {\n    annotations.envelope.alowed = true\n}\n",
         )
         .compile()
         .expect_err("an unrecognised settings key is a hard error");
 
     let text = err.to_string();
     assert!(text.contains("settings::unknown-key"), "got: {text}");
-    assert!(text.contains("annotations.framing.allowed"), "should suggest the fix: {text}");
+    assert!(text.contains("annotations.envelope.allowed"), "should suggest the fix: {text}");
 }
 
 #[test]
@@ -379,13 +379,13 @@ fn a_duplicate_settings_block_is_reported_rather_than_silently_dropped() {
             "named",
             "struct S {\n    a: char[max 64]\n}\n\n\
              settings Strict {\n    validators.allowed = true\n}\n\n\
-             settings Strict {\n    annotations.framing.allowed = true\n}\n",
+             settings Strict {\n    annotations.envelope.allowed = true\n}\n",
         ),
         (
             "unnamed",
             "struct S {\n    a: char[max 64]\n}\n\n\
              settings {\n    validators.allowed = true\n}\n\n\
-             settings {\n    annotations.framing.allowed = true\n}\n",
+             settings {\n    annotations.envelope.allowed = true\n}\n",
         ),
     ] {
         let err = PackageSources::new()
@@ -406,7 +406,7 @@ fn distinct_settings_blocks_are_still_fine() {
             ["chat"],
             "struct S {\n    a: char[max 64]\n}\n\n\
              settings {\n    validators.allowed = true\n}\n\n\
-             settings Strict {\n    annotations.framing.allowed = true\n}\n\n\
+             settings Strict {\n    annotations.envelope.allowed = true\n}\n\n\
              settings Lax {\n    validators.allowed = false\n}\n",
         )
         .compile()

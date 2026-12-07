@@ -94,11 +94,11 @@ mod vocabulary_tests {
     }
 
     /// Binds `vocabulary` and `size` without refactoring either: a
-    /// primitive's declared bit width must agree with what `packed@1`, the
+    /// primitive's declared bit width must agree with what `comline.packed@1`, the
     /// format that writes each at its own width, says for it.
     #[test]
     fn primitive_bits_agree_with_packed() {
-        let packed = size::rules("packed@1").expect("packed@1 has size rules");
+        let packed = size::rules("comline.packed@1").expect("comline.packed@1 has size rules");
         for p in vocabulary::PRIMITIVES {
             let ty = first_field_type(&format!("struct S {{ f: {} }}", p.name));
             let got = size::range_of_type(&ty, packed, &NoLookup, &|_| None).expect(p.name);

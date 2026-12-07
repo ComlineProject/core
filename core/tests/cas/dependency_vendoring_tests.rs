@@ -273,7 +273,7 @@ fn a_dependency_keeps_its_own_settings_and_default_handshake() {
     // protocols run no handshake unless they say otherwise.
     fs::write(
         dependency.join("config.idp"),
-        "congregation shared_types\nspecification_version = 1\nhandshake = \"none\"\n\
+        "congregation shared_types\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
          settings = { annotations = { unverified = { allowed = true } } }\n",
     )
     .unwrap();
@@ -287,7 +287,7 @@ fn a_dependency_keeps_its_own_settings_and_default_handshake() {
     // The consumer allows neither, and accepts what `Legacy` gives up.
     let manifest = fs::read_to_string(consumer.join("config.idp")).unwrap().replace(
         "path = \"../shared-types\"",
-        "path = \"../shared-types\"\n        accept_unverified = { Legacy = [\"schema_agreement\", \"encoding_agreement\"] }",
+        "path = \"../shared-types\"\n        accept_unverified = { Legacy = [\"schema_agreement\", \"wire_agreement\"] }",
     );
     fs::write(consumer.join("config.idp"), manifest).unwrap();
 

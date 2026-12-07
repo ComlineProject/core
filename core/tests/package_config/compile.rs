@@ -119,9 +119,9 @@ specification_version = 1
 
     let dict = settings(&frozen).expect("a default Settings unit should still be synthesised");
     assert_eq!(
-        dict.get_path("annotations.framing.allowed"),
+        dict.get_path("annotations.envelope.allowed"),
         Some(&SettingsValue::Bool(false)),
-        "framing is forbidden by Comline's built-in default"
+        "envelope is forbidden by Comline's built-in default"
     );
 }
 
@@ -132,7 +132,7 @@ fn a_written_settings_block_still_gets_the_built_in_default_underneath() {
 
     // Regression: the built-in default used to be installed only when a
     // package wrote no `settings` key at all, so writing any unrelated
-    // setting silently dropped the framing protection entirely.
+    // setting silently dropped the envelope protection entirely.
     let source = r#"congregation writes_unrelated_settings
 specification_version = 1
 
@@ -151,7 +151,7 @@ settings = {
 
     let dict = settings(&frozen).expect("a Settings unit should be frozen");
     assert_eq!(
-        dict.get_path("annotations.framing.allowed"),
+        dict.get_path("annotations.envelope.allowed"),
         Some(&SettingsValue::Bool(false)),
         "the built-in default must survive a package writing its own unrelated settings"
     );
@@ -171,7 +171,7 @@ specification_version = 1
 
 settings = {
     annotations = {
-        framing = {
+        envelope = {
             alowed = true
         }
     }
@@ -230,7 +230,7 @@ settings = {
 
     let dict = settings(&frozen).expect("a Settings unit should be frozen");
     assert_eq!(
-        dict.get_path("annotations.framing.allowed"),
+        dict.get_path("annotations.envelope.allowed"),
         None,
         "`mode = replace` at the root drops the built-in layer"
     );

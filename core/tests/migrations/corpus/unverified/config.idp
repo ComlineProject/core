@@ -3,8 +3,7 @@ specification_version = 1
 
 settings = { annotations = { unverified = { allowed = true } } }
 
-handshake = "none"
-wire = { format = "json@1" framing = "datagram@3" }
+wire = { handshake = "none" format = "json@1" envelope = "comline.call@3" }
 
 code_generation = {
     languages = {

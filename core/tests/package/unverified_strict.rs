@@ -159,7 +159,7 @@ fn strict_a_plain_marker_on_a_protocol_is_an_error_with_the_keyed_rewrite() {
     // The help names what the plain marker covers at that spot.
     assert!(
         err.contains(
-            "@unverified(schema_agreement = \"the gateway predates Comline\", encoding_agreement = \"the gateway predates Comline\")"
+            "@unverified(schema_agreement = \"the gateway predates Comline\", wire_agreement = \"the gateway predates Comline\")"
         ),
         "{err}"
     );
@@ -358,12 +358,12 @@ fn strict_keyed_handshake_guarantees_on_the_protocol_pass() {
         STRICT,
         "@handshake = \"none\"\n\
          @unverified = {\n    schema_agreement = \"the gateway pins schemas\",\n    \
-         encoding_agreement = \"the gateway speaks one encoding\"\n}\n\
+         wire_agreement = \"the gateway speaks one wire entry\"\n}\n\
          protocol P {\n    function f();\n}\n",
     );
     assert_eq!(
         unverified::frozen_set(params(&b.units, "P")),
-        [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]
+        [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
     assert!(b.hints.is_empty(), "{:?}", b.hints);
 }
@@ -382,8 +382,8 @@ fn strict_keeps_the_guarantees_each_marker_names_exact() {
 // (f) Package-default acknowledgements.
 
 const PACKAGE_KEYED: &str =
-    "handshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
-     encoding_agreement = \"the gateway pins schemas by contract\"\n}\n";
+    "wire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
+     wire_agreement = \"the gateway pins schemas by contract\"\n}\n";
 
 const BARE: &str = "protocol P {\n    function f();\n}\n";
 
@@ -392,14 +392,14 @@ fn strict_package_default_keyed_acknowledgements_pass() {
     let b = built(&format!("{PACKAGE_KEYED}{STRICT}"), BARE);
     assert_eq!(
         unverified::frozen_set(params(&b.units, "P")),
-        [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]
+        [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
     assert!(unverified::package_scope(params(&b.units, "P")).is_some());
 }
 
 #[test]
 fn strict_a_plain_package_reason_is_an_error_with_the_keyed_rewrite() {
-    let plain = "handshake = \"none\"\nunverified = \"the gateway pins schemas by contract\"\n";
+    let plain = "wire = { handshake = \"none\" }\nunverified = \"the gateway pins schemas by contract\"\n";
     let err = error(&format!("{plain}{STRICT}"), BARE);
     assert!(has(&err, "unverified::strict-keyed"), "{err}");
     assert!(
@@ -407,7 +407,7 @@ fn strict_a_plain_package_reason_is_an_error_with_the_keyed_rewrite() {
         "{err}"
     );
     assert!(
-        err.contains("unverified = { schema_agreement = \"the gateway pins schemas by contract\", encoding_agreement = \"the gateway pins schemas by contract\" }"),
+        err.contains("unverified = { schema_agreement = \"the gateway pins schemas by contract\", wire_agreement = \"the gateway pins schemas by contract\" }"),
         "{err}"
     );
     // Off, it builds.
@@ -419,23 +419,23 @@ fn strict_what_a_package_setting_gives_up_is_acknowledged_beside_the_setting() {
     // The protocol takes the package's `none` handshake, and says why itself:
     // the innermost scope of that cause is the package.
     let schema =
-        "@unverified = {\n    schema_agreement = \"x\",\n    encoding_agreement = \"y\"\n}\n\
+        "@unverified = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
                   protocol P {\n    function f();\n}\n";
-    let err = error(&format!("handshake = \"none\"\n{STRICT}"), schema);
+    let err = error(&format!("wire = {{ handshake = \"none\" }}\n{STRICT}"), schema);
     assert!(has(&err, "unverified::strict-scope"), "{err}");
     assert!(
-        err.contains("`schema_agreement`, `encoding_agreement`"),
+        err.contains("`schema_agreement`, `wire_agreement`"),
         "{err}"
     );
     assert!(err.contains("config.idp"), "{err}");
     // Off, it builds, as it always did.
-    built(&format!("handshake = \"none\"\n{ALLOW}"), schema);
+    built(&format!("wire = {{ handshake = \"none\" }}\n{ALLOW}"), schema);
 
     // A protocol that writes its own handshake is the cause itself: the
     // protocol is where it sits, so the protocol's is innermost.
     built(
-        &format!("handshake = \"none\"\n{STRICT}"),
-        "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"x\",\n    encoding_agreement = \"y\"\n}\n\
+        &format!("wire = {{ handshake = \"none\" }}\n{STRICT}"),
+        "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
          protocol P {\n    function f();\n}\n",
     );
 }
@@ -551,7 +551,7 @@ fn an_unknown_sibling_key_is_still_an_unknown_key() {
 
 #[test]
 fn only_unverified_has_a_strict_key() {
-    let settings = "settings = {\n    annotations = {\n        framing = {\n            strict = true\n        }\n    }\n}\n";
+    let settings = "settings = {\n    annotations = {\n        envelope = {\n            strict = true\n        }\n    }\n}\n";
     let err = error(settings, BARE);
     assert!(has(&err, "settings::unknown-key"), "{err}");
 }

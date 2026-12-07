@@ -1,4 +1,4 @@
-// `T[]` of a type that carries no data is refused: packed@1 writes the
+// `T[]` of a type that carries no data is refused: comline.packed@1 writes the
 // count and nothing per element, and its decoder refuses a count larger
 // than the bytes left, so such an array can't be decoded.
 

@@ -1,6 +1,6 @@
-// What each version provides for `comline@2`: the package id, each
+// What each version provides for `comline.handshake@2`: the package id, each
 // protocol's line and wire-shape hash, each function's "since", and the
-// encodings' parameter hashes (`comline_core::compat`).
+// wire entries' parameter hashes (`comline_core::compat`).
 
 use std::fs;
 use comline_core::schema::ir::frozen::unit_items;
@@ -182,7 +182,7 @@ fn a_package_wire_change_moves_every_line() {
     assert_eq!(line(&after, "Users"), "0.2.0");
     assert_eq!(line(&after, "Health"), "0.2.0");
     assert_ne!(shape(&before, "Health"), shape(&after, "Health"));
-    assert!(after.encodings.iter().any(|e| e.kind == "format" && e.name == "msgpack@1"));
+    assert!(after.wire_entries.iter().any(|e| e.kind == "format" && e.name == "msgpack@1"));
     assert_reproducible(dir.path());
 }
 
@@ -264,12 +264,12 @@ fn the_shape_hash_sees_bounds() {
 }
 
 #[test]
-fn encodings_carry_a_hash_of_their_parameters() {
+fn wire_carry_a_hash_of_their_parameters() {
     use std::collections::BTreeMap;
-    let a = compat::encoding("framing", "jsonrpc", BTreeMap::new());
-    let b = compat::encoding("framing", "jsonrpc", BTreeMap::from([("method_names".to_string(), "qualified".to_string())]));
+    let a = compat::wire_facts("envelope", "jsonrpc", BTreeMap::new());
+    let b = compat::wire_facts("envelope", "jsonrpc", BTreeMap::from([("method_names".to_string(), "qualified".to_string())]));
     assert_ne!(a.param_hash, b.param_hash);
-    assert_eq!(a, compat::encoding("framing", "jsonrpc", BTreeMap::new()));
+    assert_eq!(a, compat::wire_facts("envelope", "jsonrpc", BTreeMap::new()));
 }
 
 #[test]
@@ -319,9 +319,9 @@ fn function_order_counts_only_where_calls_go_by_index() {
         "    function count() -> u32;\n    function get(id: u64) -> User;\n",
     );
     // JSON-RPC calls by name: a reorder is no change on the wire.
-    let jsonrpc = "wire = { framing = \"jsonrpc\" }\n";
+    let jsonrpc = "wire = { envelope = \"jsonrpc\" }\n";
     assert_eq!(shape_under(jsonrpc, TWO), shape_under(jsonrpc, &reordered));
-    // `datagram@2` calls by index: it is.
+    // `comline.call@2` calls by index: it is.
     assert_ne!(shape_under("", TWO), shape_under("", &reordered));
 }
 
@@ -331,7 +331,7 @@ fn field_order_counts_only_where_fields_go_by_position() {
     // `json@1` keys fields by name.
     let json = "wire = { format = \"json@1\" }\n";
     assert_eq!(shape_under(json, TWO), shape_under(json, &reordered));
-    // `packed@1` by position.
+    // `comline.packed@1` by position.
     assert_ne!(shape_under("", TWO), shape_under("", &reordered));
 }
 
@@ -611,14 +611,14 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
     assert_eq!(number(&facts(dir.path()), "Admin"), 2);
 }
 
-// ---------- `comline@2`'s parameters ----------
+// ---------- `comline.handshake@2`'s parameters ----------
 
 /// A package with `handshake = <written>`, whose protocol says why where it
 /// gives something up.
 fn handshake_config(dir: &Path, written: &str) {
     fs::write(
         dir.join("config.idp"),
-        format!("congregation test\nid = \"{ID}\"\nspecification_version = 1\nhandshake = {written}\nsettings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n"),
+        format!("congregation test\nid = \"{ID}\"\nspecification_version = 1\nwire = {{ handshake = {written} }}\nsettings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n"),
     )
     .unwrap();
 }
@@ -626,41 +626,41 @@ fn handshake_config(dir: &Path, written: &str) {
 const MARKED: &str = "@unverified = \"rolling out\"\nprotocol P {\n    function f();\n}\n";
 const UNMARKED: &str = "protocol P {\n    function f();\n}\n";
 
-fn handshake_facts(written: &str) -> compat::EncodingFacts {
+fn handshake_facts(written: &str) -> compat::WireEntryFacts {
     let dir = package(MARKED);
     handshake_config(dir.path(), written);
     build(dir.path()).unwrap();
-    facts(dir.path()).encodings.into_iter().find(|e| e.kind == "handshake").unwrap()
+    facts(dir.path()).wire_entries.into_iter().find(|e| e.kind == "handshake").unwrap()
 }
 
 #[test]
 fn only_a_changed_exchange_moves_the_handshakes_parameter_hash() {
-    let plain = handshake_facts("\"comline@2\"");
+    let plain = handshake_facts("\"comline.handshake@2\"");
     assert!(plain.params.is_empty());
 
     // A default written out hashes as leaving it out.
     for written in [
-        "{ name = \"comline@2\" }",
-        "{ name = \"comline@2\" exchange = \"offer\" }",
-        "{ name = \"comline@2\" scope = \"protocol\" newer_consumer = \"degrade\" same_version_differs = \"refuse\" exchange = \"offer\" }",
+        "{ name = \"comline.handshake@2\" }",
+        "{ name = \"comline.handshake@2\" exchange = \"offer\" }",
+        "{ name = \"comline.handshake@2\" scope = \"protocol\" newer_consumer = \"degrade\" same_version_differs = \"refuse\" exchange = \"offer\" }",
     ] {
         assert_eq!(handshake_facts(written), plain, "{written}");
     }
     // A policy isn't in it.
     for written in [
-        "{ name = \"comline@2\" scope = \"package\" }",
-        "{ name = \"comline@2\" newer_consumer = \"refuse\" }",
-        "{ name = \"comline@2\" same_version_differs = \"warn\" }",
+        "{ name = \"comline.handshake@2\" scope = \"package\" }",
+        "{ name = \"comline.handshake@2\" newer_consumer = \"refuse\" }",
+        "{ name = \"comline.handshake@2\" same_version_differs = \"warn\" }",
     ] {
         assert_eq!(handshake_facts(written).param_hash, plain.param_hash, "{written}");
     }
     // `exchange` is.
-    let symmetric = handshake_facts("{ name = \"comline@2\" exchange = \"symmetric\" }");
+    let symmetric = handshake_facts("{ name = \"comline.handshake@2\" exchange = \"symmetric\" }");
     assert_ne!(symmetric.param_hash, plain.param_hash);
     assert_eq!(symmetric.params.get("exchange").map(String::as_str), Some("symmetric"));
-    assert_eq!(symmetric, compat::encoding("handshake", "comline@2", symmetric.params.clone()));
+    assert_eq!(symmetric, compat::wire_facts("handshake", "comline.handshake@2", symmetric.params.clone()));
     // A policy written with it still isn't in it.
-    let both = handshake_facts("{ name = \"comline@2\" exchange = \"symmetric\" scope = \"package\" }");
+    let both = handshake_facts("{ name = \"comline.handshake@2\" exchange = \"symmetric\" scope = \"package\" }");
     assert_eq!(both.param_hash, symmetric.param_hash);
 }
 
@@ -682,7 +682,7 @@ fn step(from: (&str, &str), to: (&str, &str)) -> (VersionBump, String, PackageFa
 #[test]
 fn changing_exchange_is_a_wire_break_and_moves_the_line() {
     let (bump, line, before, after) =
-        step(("\"comline@2\"", UNMARKED), ("{ name = \"comline@2\" exchange = \"symmetric\" }", UNMARKED));
+        step(("\"comline.handshake@2\"", UNMARKED), ("{ name = \"comline.handshake@2\" exchange = \"symmetric\" }", UNMARKED));
     assert_eq!(bump, VersionBump::Major);
     assert_eq!(line, "0.2.0");
     assert_ne!(shape(&before, "P"), shape(&after, "P"));
@@ -691,9 +691,9 @@ fn changing_exchange_is_a_wire_break_and_moves_the_line() {
 #[test]
 fn a_stricter_or_neutral_policy_is_a_patch_and_moves_no_line() {
     for (from, to) in [
-        ("\"comline@2\"", "{ name = \"comline@2\" scope = \"package\" }"),
-        ("\"comline@2\"", "{ name = \"comline@2\" newer_consumer = \"refuse\" }"),
-        ("{ name = \"comline@2\" newer_consumer = \"refuse\" }", "\"comline@2\""),
+        ("\"comline.handshake@2\"", "{ name = \"comline.handshake@2\" scope = \"package\" }"),
+        ("\"comline.handshake@2\"", "{ name = \"comline.handshake@2\" newer_consumer = \"refuse\" }"),
+        ("{ name = \"comline.handshake@2\" newer_consumer = \"refuse\" }", "\"comline.handshake@2\""),
     ] {
         let (bump, line, before, after) = step((from, UNMARKED), (to, UNMARKED));
         assert_eq!(bump, VersionBump::Patch, "{from} -> {to}");
@@ -701,8 +701,8 @@ fn a_stricter_or_neutral_policy_is_a_patch_and_moves_no_line() {
         assert_eq!(shape(&before, "P"), shape(&after, "P"), "{from} -> {to}");
     }
     // Back from `warn`: the guarantee returns, and that's a patch too.
-    let warn = "{ name = \"comline@2\" same_version_differs = \"warn\" }";
-    let (bump, line, ..) = step((warn, MARKED), ("\"comline@2\"", MARKED));
+    let warn = "{ name = \"comline.handshake@2\" same_version_differs = \"warn\" }";
+    let (bump, line, ..) = step((warn, MARKED), ("\"comline.handshake@2\"", MARKED));
     assert_eq!(bump, VersionBump::Patch);
     assert_eq!(line, "0.1.0");
 }
@@ -711,8 +711,8 @@ fn a_stricter_or_neutral_policy_is_a_patch_and_moves_no_line() {
 /// any guarantee is, but no wire change, so peers on the line stay.
 #[test]
 fn giving_up_version_honesty_is_major_and_moves_no_line() {
-    let warn = "{ name = \"comline@2\" same_version_differs = \"warn\" }";
-    let (bump, line, before, after) = step(("\"comline@2\"", MARKED), (warn, MARKED));
+    let warn = "{ name = \"comline.handshake@2\" same_version_differs = \"warn\" }";
+    let (bump, line, before, after) = step(("\"comline.handshake@2\"", MARKED), (warn, MARKED));
     assert_eq!(bump, VersionBump::Major);
     assert_eq!(line, "0.1.0");
     assert_eq!(shape(&before, "P"), shape(&after, "P"));
@@ -721,7 +721,7 @@ fn giving_up_version_honesty_is_major_and_moves_no_line() {
 #[test]
 fn writing_a_default_out_changes_nothing() {
     let (bump, line, before, after) =
-        step(("\"comline@2\"", UNMARKED), ("{ name = \"comline@2\" exchange = \"offer\" scope = \"protocol\" }", UNMARKED));
+        step(("\"comline.handshake@2\"", UNMARKED), ("{ name = \"comline.handshake@2\" exchange = \"offer\" scope = \"protocol\" }", UNMARKED));
     assert_eq!(bump, VersionBump::None);
     assert_eq!(line, "0.1.0");
     assert_eq!(shape(&before, "P"), shape(&after, "P"));
@@ -730,8 +730,8 @@ fn writing_a_default_out_changes_nothing() {
 /// What the step that flips core's defaults reads old versions from: what
 /// was in effect is stored, whoever chose it.
 #[test]
-fn the_stored_history_records_the_effective_encodings() {
-    use comline_core::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_FRAMING, DEFAULT_HANDSHAKE};
+fn the_stored_history_records_the_effective_wire() {
+    use comline_core::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE};
 
     let stored = |dir: &Path, protocol: &str| {
         let store = ObjectStore::new(dir);
@@ -739,12 +739,12 @@ fn the_stored_history_records_the_effective_encodings() {
         let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
         let history = compat::read_history(&store, &tree).unwrap().unwrap();
         let protocol = history.protocols.iter().find(|p| p.path.ends_with(protocol)).unwrap();
-        protocol.encodings.iter().map(|e| (e.kind.clone(), e.name.clone())).collect::<Vec<_>>()
+        protocol.wire_entries.iter().map(|e| (e.kind.clone(), e.name.clone())).collect::<Vec<_>>()
     };
-    let named = |format: &str, framing: &str, handshake: &str| {
+    let named = |format: &str, envelope: &str, handshake: &str| {
         vec![
             ("format".to_string(), format.to_string()),
-            ("framing".to_string(), framing.to_string()),
+            ("envelope".to_string(), envelope.to_string()),
             ("handshake".to_string(), handshake.to_string()),
         ]
     };
@@ -752,34 +752,34 @@ fn the_stored_history_records_the_effective_encodings() {
     // The implicit default: nothing in the IR says which, the facts do.
     let dir = package(V1);
     build(dir.path()).unwrap();
-    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, DEFAULT_FRAMING, DEFAULT_HANDSHAKE));
+    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE));
 
     // And kept at a release, whatever the defaults are later.
     release(dir.path(), &ReleaseRequest::default()).unwrap();
-    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, DEFAULT_FRAMING, DEFAULT_HANDSHAKE));
+    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE));
 
     // A package's choice and a protocol's own, per protocol.
-    let dir = package("@handshake = \"comline@1\"\nprotocol Own {\n    function f();\n}\n\nprotocol P {\n    function f();\n}\n");
-    config(dir.path(), "wire = { framing = \"jsonrpc\" }\nhandshake = \"comline@2\"\n");
+    let dir = package("@handshake = \"comline.handshake@1\"\nprotocol Own {\n    function f();\n}\n\nprotocol P {\n    function f();\n}\n");
+    config(dir.path(), "wire = { envelope = \"jsonrpc\" handshake = \"comline.handshake@2\" }\n");
     build(dir.path()).unwrap();
-    assert_eq!(stored(dir.path(), "Own"), named("json@1", "jsonrpc", "comline@1"));
-    assert_eq!(stored(dir.path(), "P"), named("json@1", "jsonrpc", "comline@2"));
+    assert_eq!(stored(dir.path(), "Own"), named("json@1", "jsonrpc@1", "comline.handshake@1"));
+    assert_eq!(stored(dir.path(), "P"), named("json@1", "jsonrpc@1", "comline.handshake@2"));
 
-    // Writing the default framing out changes nothing; any other framing
-    // keeps `comline@1`, which needs no connection.
+    // Writing the default envelope out changes nothing; any other envelope
+    // keeps `comline.handshake@1`, which needs no connection.
     let dir = package(V1);
-    config(dir.path(), "wire = { framing = \"datagram@3\" }\n");
+    config(dir.path(), "wire = { envelope = \"comline.call@3\" }\n");
     build(dir.path()).unwrap();
-    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, "datagram@3", DEFAULT_HANDSHAKE));
+    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, "comline.call@3", DEFAULT_HANDSHAKE));
     let dir = package(V1);
-    config(dir.path(), "wire = { framing = \"datagram@2\" }\n");
+    config(dir.path(), "wire = { envelope = \"comline.call@2\" }\n");
     build(dir.path()).unwrap();
-    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, "datagram@2", "comline@1"));
+    assert_eq!(stored(dir.path(), "Users"), named(DEFAULT_FORMAT, "comline.call@2", "comline.handshake@1"));
 }
 
 /// What's read back is what's recorded, not what today's defaults would say.
 #[test]
-fn the_facts_read_the_recorded_encodings() {
+fn the_facts_read_the_recorded_wire() {
     use comline_core::package::build::cas::objects::{Blob, EntryMode};
     use comline_core::package::build::cas::storage::to_cbor;
     use comline_core::package::build::cas::update_ref;
@@ -792,9 +792,9 @@ fn the_facts_read_the_recorded_encodings() {
     let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
     let mut history = compat::read_history(&store, &tree).unwrap().unwrap();
     for p in &mut history.protocols {
-        for e in &mut p.encodings {
+        for e in &mut p.wire_entries {
             if e.kind == "handshake" {
-                *e = compat::encoding("handshake", "an-older-default", Default::default());
+                *e = compat::wire_facts("handshake", "an-older-default", Default::default());
             }
         }
     }
@@ -806,16 +806,16 @@ fn the_facts_read_the_recorded_encodings() {
     update_ref(dir.path(), REF_HEAD_MAIN_FILENAME, &new_hash).unwrap();
 
     let read = facts(dir.path());
-    assert!(read.encodings.iter().any(|e| e.kind == "handshake" && e.name == "an-older-default"), "{:?}", read.encodings);
+    assert!(read.wire_entries.iter().any(|e| e.kind == "handshake" && e.name == "an-older-default"), "{:?}", read.wire_entries);
 }
 
-// ---------- core's defaults moving to `datagram@3` and `comline@2` ----------
+// ---------- core's defaults moving to `comline.call@3` and `comline.handshake@2` ----------
 
-const OLD_DEFAULTS: &str = "wire = { framing = \"datagram@2\" }\nhandshake = \"comline@1\"\n";
+const OLD_DEFAULTS: &str = "wire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\n";
 
 /// A package built and released before core's defaults moved, taking them:
 /// built here stating them, then its head rewritten as an older core stored
-/// it, with no `wire` or `handshake` in its config and no encodings in its
+/// it, with no `wire` or `handshake` in its config and no wire entries in its
 /// facts. Its schema IR is the same either way, since neither is frozen in.
 fn released_before_the_flip() -> TempDir {
     use comline_core::package::build::cas::objects::{Blob, EntryMode};
@@ -835,7 +835,7 @@ fn released_before_the_flip() -> TempDir {
     let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
     let mut history = compat::read_history(&store, &tree).unwrap().unwrap();
     for p in &mut history.protocols {
-        p.encodings.clear();
+        p.wire_entries.clear();
     }
     let config_entry = tree.entries.iter().find(|e| e.name == "config").unwrap();
     let stored_config: Vec<ConfigUnit> = read_config(&store, &config_entry.hash)
@@ -855,11 +855,11 @@ fn released_before_the_flip() -> TempDir {
     dir
 }
 
-fn encodings_of(facts: &PackageFacts) -> Vec<(String, String)> {
-    facts.encodings.iter().map(|e| (e.kind.clone(), e.name.clone())).collect()
+fn wire_of(facts: &PackageFacts) -> Vec<(String, String)> {
+    facts.wire_entries.iter().map(|e| (e.kind.clone(), e.name.clone())).collect()
 }
 
-/// A version that recorded no encodings reads under the defaults it was
+/// A version that recorded no wire entries reads under the defaults it was
 /// built with, and the package's next release takes a breaking bump (a
 /// minor one in 0.x), the wire change reported per protocol.
 #[test]
@@ -870,8 +870,8 @@ fn a_release_before_the_flip_reads_as_built_and_the_next_one_breaks() {
     let old = facts(dir.path());
     assert_eq!(old.version, "0.1.0");
     assert_eq!(
-        encodings_of(&old),
-        [("format", "packed@1"), ("framing", "datagram@2"), ("handshake", "comline@1")]
+        wire_of(&old),
+        [("format", "comline.packed@1"), ("envelope", "comline.call@2"), ("handshake", "comline.handshake@1")]
             .map(|(k, n)| (k.to_string(), n.to_string()))
     );
 
@@ -879,7 +879,7 @@ fn a_release_before_the_flip_reads_as_built_and_the_next_one_breaks() {
     let built = build(dir.path()).unwrap();
     assert_eq!(built.release_bump, VersionBump::Major);
     let changes = built.schema_changes.expect("the wire changed");
-    for (protocol, key) in [("Users", "framing"), ("Users", "handshake"), ("Health", "framing"), ("Health", "handshake")] {
+    for (protocol, key) in [("Users", "envelope"), ("Users", "handshake"), ("Health", "envelope"), ("Health", "handshake")] {
         assert!(
             changes.breaking_changes.iter().any(|c| matches!(c,
                 BreakingChange::ChangedWireAnnotation { target, key: k, .. } if target.contains(protocol) && k == key)),
@@ -889,8 +889,8 @@ fn a_release_before_the_flip_reads_as_built_and_the_next_one_breaks() {
     let new = facts(dir.path());
     assert_eq!(new.version, "0.2.0-dev.1");
     assert_eq!(
-        encodings_of(&new),
-        [("format", "packed@1"), ("framing", "datagram@3"), ("handshake", "comline@2")]
+        wire_of(&new),
+        [("format", "comline.packed@1"), ("envelope", "comline.call@3"), ("handshake", "comline.handshake@2")]
             .map(|(k, n)| (k.to_string(), n.to_string()))
     );
     for protocol in ["Users", "Health"] {
@@ -914,24 +914,24 @@ fn stating_the_old_defaults_keeps_the_wire() {
     assert!(built.release_bump <= VersionBump::Patch, "{:?}", built.release_bump);
     assert!(built.schema_changes.is_none(), "{:?}", built.schema_changes);
     let new = facts(dir.path());
-    assert_eq!(encodings_of(&new), encodings_of(&old));
+    assert_eq!(wire_of(&new), wire_of(&old));
     for protocol in ["Users", "Health"] {
         assert_eq!(line(&new, protocol), "0.1.0");
         assert_eq!(shape(&old, protocol), shape(&new, protocol));
     }
 }
 
-/// A package stating its encodings sees nothing of the flip: its IR and
+/// A package stating its wire sees nothing of the flip: its IR and
 /// its facts are what they were.
 #[test]
-fn a_package_stating_its_encodings_sees_no_change() {
+fn a_package_stating_its_wire_sees_no_change() {
     let dir = package(V1);
     config(dir.path(), OLD_DEFAULTS);
     build(dir.path()).unwrap();
     let f = facts(dir.path());
     assert_eq!(
-        encodings_of(&f),
-        [("format", "packed@1"), ("framing", "datagram@2"), ("handshake", "comline@1")]
+        wire_of(&f),
+        [("format", "comline.packed@1"), ("envelope", "comline.call@2"), ("handshake", "comline.handshake@1")]
             .map(|(k, n)| (k.to_string(), n.to_string()))
     );
     // Its schema IR has neither frozen in: what a package taking the old

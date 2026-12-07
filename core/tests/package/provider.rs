@@ -1,11 +1,11 @@
 //! `@provider` / `@consumer`: which side implements a protocol, and the
-//! framing calls the server starts need.
+//! envelope calls the server starts need.
 
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 use comline_core::schema::ir::frozen::unit_items;
 
-const ALLOW_FRAMING: &str = "settings = { annotations = { framing = { allowed = true } } }\n";
+const ALLOW_ENVELOPE: &str = "settings = { annotations = { envelope = { allowed = true } } }\n";
 
 fn config(extra: &str) -> String {
     format!(
@@ -26,10 +26,10 @@ fn protocol(annotations: &str) -> String {
 }
 
 #[test]
-fn a_client_provided_protocol_over_datagram2_is_frozen_with_its_side() {
+fn a_client_provided_protocol_over_call2_is_frozen_with_its_side() {
     let units = compile(
-        &config(ALLOW_FRAMING),
-        &protocol("@provider = Client\n@framing = \"datagram@2\"\n"),
+        &config(ALLOW_ENVELOPE),
+        &protocol("@provider = Client\n@envelope = \"comline.call@2\"\n"),
     )
     .unwrap();
     let parameters = units
@@ -47,7 +47,7 @@ fn a_client_provided_protocol_over_datagram2_is_frozen_with_its_side() {
 
 #[test]
 fn jsonrpc_carries_calls_both_ways_too() {
-    compile(&config(ALLOW_FRAMING), &protocol("@provider = Multiple\n@framing = \"jsonrpc\"\n")).unwrap();
+    compile(&config(ALLOW_ENVELOPE), &protocol("@provider = Multiple\n@envelope = \"jsonrpc\"\n")).unwrap();
 }
 
 #[test]
@@ -57,21 +57,21 @@ fn a_server_provided_protocol_needs_nothing() {
 
 #[test]
 fn a_client_provided_protocol_is_on_a_connection_by_default() {
-    // No `@framing` means `datagram@3`, which marks requests and replies.
+    // No `@envelope` means `comline.call@3`, which marks requests and replies.
     compile(&config(""), &protocol("@provider = Client\n")).unwrap();
 }
 
 #[test]
-fn calls_the_server_starts_need_a_framing_that_marks_them() {
+fn calls_the_server_starts_need_a_envelope_that_marks_them() {
     for (config, annotations) in [
-        (config(ALLOW_FRAMING), "@provider = Multiple\n@framing = \"datagram\"\n"),
-        (config(ALLOW_FRAMING), "@provider = Client\n@framing = \"datagram@1\"\n"),
-        // The package's framing reaches the protocol like its own would.
-        (config("wire = { framing = \"datagram@1\" }\n"), "@provider = Client\n"),
+        (config(ALLOW_ENVELOPE), "@provider = Multiple\n@envelope = \"comline.call@1\"\n"),
+        (config(ALLOW_ENVELOPE), "@provider = Client\n@envelope = \"comline.call@1\"\n"),
+        // The package's envelope reaches the protocol like its own would.
+        (config("wire = { envelope = \"comline.call@1\" }\n"), "@provider = Client\n"),
     ] {
         let err = compile(&config, &protocol(annotations)).unwrap_err().to_string();
-        assert!(err.contains("validation::reverse-calls-need-framing"), "{annotations}: {err}");
-        assert!(err.contains("datagram@3"), "{err}");
+        assert!(err.contains("validation::reverse-calls-need-envelope"), "{annotations}: {err}");
+        assert!(err.contains("comline.call@3"), "{err}");
     }
 }
 
@@ -95,10 +95,10 @@ fn only_the_three_sides_are_accepted() {
 }
 
 #[test]
-fn a_framing_can_be_a_dictionary_naming_it() {
+fn an_envelope_can_be_a_dictionary_naming_it() {
     let units = compile(
-        &config(ALLOW_FRAMING),
-        &protocol("@provider = Client\n@framing = { name = \"jsonrpc\", method_names = qualified }\n"),
+        &config(ALLOW_ENVELOPE),
+        &protocol("@provider = Client\n@envelope = { name = \"jsonrpc\", method_names = qualified }\n"),
     )
     .unwrap();
     let parameters = units
@@ -109,7 +109,7 @@ fn a_framing_can_be_a_dictionary_naming_it() {
         })
         .unwrap();
     assert!(parameters.contains(&FrozenUnit::Property {
-        name: "framing".to_string(),
+        name: "envelope".to_string(),
         value: ConfigValue::Dict(vec![
             ("name".to_string(), ConfigValue::Str("jsonrpc".to_string())),
             ("method_names".to_string(), ConfigValue::Name("qualified".to_string())),
@@ -117,36 +117,36 @@ fn a_framing_can_be_a_dictionary_naming_it() {
     }));
 
     // `method_names` as a string works too, and so does the dictionary for
-    // the check that calls the server starts need a framing that marks them.
+    // the check that calls the server starts need an envelope that marks them.
     compile(
-        &config(ALLOW_FRAMING),
-        &protocol("@provider = Multiple\n@framing = { name = \"datagram@2\" }\n"),
+        &config(ALLOW_ENVELOPE),
+        &protocol("@provider = Multiple\n@envelope = { name = \"comline.call@2\" }\n"),
     )
     .unwrap();
     compile(
-        &config(ALLOW_FRAMING),
-        &protocol("@provider = Client\n@framing = { name = \"jsonrpc\", method_names = \"bare\" }\n"),
+        &config(ALLOW_ENVELOPE),
+        &protocol("@provider = Client\n@envelope = { name = \"jsonrpc\", method_names = \"bare\" }\n"),
     )
     .unwrap();
-    let err = compile(&config(ALLOW_FRAMING), &protocol("@provider = Client\n@framing = { name = \"datagram\" }\n"))
+    let err = compile(&config(ALLOW_ENVELOPE), &protocol("@provider = Client\n@envelope = { name = \"comline.call@1\" }\n"))
         .unwrap_err()
         .to_string();
-    assert!(err.contains("validation::reverse-calls-need-framing"), "{err}");
+    assert!(err.contains("validation::reverse-calls-need-envelope"), "{err}");
 }
 
 #[test]
-fn a_framing_dictionary_is_checked_key_by_key() {
-    for (framing, expected) in [
+fn an_envelope_dictionary_is_checked_key_by_key() {
+    for (envelope, expected) in [
         ("{ method_names = qualified }", "`name` is missing"),
         ("{ name = \"jsonrpc\", method_names = loud }", "'method_names' must be"),
         ("{ name = \"jsonrpc\", colour = \"red\" }", "there's no key `colour`"),
         ("{ name = \"carrier-pigeon\" }", "'name' must be one of"),
-        ("{ name = \"datagram@2\", method_names = qualified }", "`method_names` applies to a framing that names its calls (`calls = by_name`), not `datagram@2`"),
+        ("{ name = \"comline.call@2\", method_names = qualified }", "`method_names` applies to an envelope that names its calls (`calls = by_name`), not `comline.call@2`"),
     ] {
-        let err = compile(&config(ALLOW_FRAMING), &protocol(&format!("@framing = {framing}\n")))
+        let err = compile(&config(ALLOW_ENVELOPE), &protocol(&format!("@envelope = {envelope}\n")))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("validation::annotation-value-mismatch"), "{framing}: {err}");
-        assert!(err.contains(expected), "{framing}: {err}");
+        assert!(err.contains("validation::annotation-value-mismatch"), "{envelope}: {err}");
+        assert!(err.contains(expected), "{envelope}: {err}");
     }
 }

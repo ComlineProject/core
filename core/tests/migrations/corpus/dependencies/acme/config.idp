@@ -1,9 +1,11 @@
 congregation acme
 specification_version = 1
-settings = { annotations = { framing = { allowed = true } unverified = { allowed = true } } }
+settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }
 dependencies = {
     base = { path = "../base" }
 }
-encodings = {
-    "com.acme.lines@1" = { kind = "framing" profile = "profiles/lines.json" }
+wire = {
+    declares = {
+        "com.acme.lines@1" = { kind = "envelope" profile = "profiles/lines.json" }
+    }
 }

@@ -58,7 +58,7 @@ fn test_struct_add_optional_field() {
     write_schema(&package_path, "ping", "struct Foo { a: s32 }");
     build_and_release(&package_path);
     
-    // Add optional field: under the default `packed@1` fields travel by
+    // Add optional field: under the default `comline.packed@1` fields travel by
     // position and an unknown one is rejected, so it's breaking.
     write_schema(&package_path, "ping", "struct Foo { a: s32\n  optional b: string }");
     

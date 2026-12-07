@@ -1,7 +1,7 @@
 //! Named connection sets (core#301): what the conformance cases (`connection`
 //! group, run by `compiler_cases`) don't say. `@connection` is read from the
 //! source and never frozen, every error is collected, and each message says
-//! which part of an encoding a set can't have.
+//! which part of a wire entry a set can't have.
 
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
@@ -30,7 +30,7 @@ fn connection_is_not_frozen_and_the_protocols_parameters_are_as_without_it() {
     let schema = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n\
                   @connection = [admin, public]\nprotocol Health {\n    function ping();\n}\n\n\
                   @connection = public\nprotocol Chat {\n    function send();\n}\n";
-    write(tmp.path(), "handshake = \"comline@2\"\n", schema);
+    write(tmp.path(), "wire = { handshake = \"comline.handshake@2\" }\n", schema);
     let context = compile_package(tmp.path()).unwrap();
 
     let mut protocols = 0;
@@ -64,7 +64,7 @@ fn every_error_is_reported_not_the_first() {
                   @connection = []\nprotocol Health {\n    function ping();\n}\n\n\
                   @connection = [public, public]\nprotocol Chat {\n    function send();\n}\n\n\
                   protocol Left {\n    function out();\n}\n";
-    let config = "handshake = \"comline@2\"\nconnections = { reports = { wire = { framing = \"datagram@3\" } } }\n";
+    let config = "wire = { handshake = \"comline.handshake@2\" }\nconnections = { reports = { wire = { envelope = \"comline.call@3\" } } }\n";
     let error = error_of(config, schema).expect("the package has errors");
     for code in [
         "connection::bad-set-name",
@@ -78,27 +78,27 @@ fn every_error_is_reported_not_the_first() {
 }
 
 #[test]
-fn a_refused_encoding_says_whether_it_is_the_handshake_or_the_framing() {
+fn a_refused_wire_says_whether_it_is_the_handshake_or_the_envelope() {
     let schema = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
 
-    let error = error_of("handshake = \"comline@1\"\n", schema).unwrap();
+    let error = error_of("wire = { handshake = \"comline.handshake@1\" }\n", schema).unwrap();
     assert!(
-        error.contains("connection::unsupported-encoding"),
+        error.contains("connection::unsupported-wire"),
         "{error}"
     );
-    assert!(error.contains("handshake `comline@1`"), "{error}");
+    assert!(error.contains("handshake `comline.handshake@1`"), "{error}");
     assert!(error.contains("whole_schema"), "{error}");
 
     let error = error_of(
-        "handshake = \"comline@2\"\nwire = { framing = \"datagram@2\" }\n",
+        "wire = { handshake = \"comline.handshake@2\" envelope = \"comline.call@2\" }\n",
         schema,
     )
     .unwrap();
     assert!(
-        error.contains("connection::unsupported-encoding"),
+        error.contains("connection::unsupported-wire"),
         "{error}"
     );
-    assert!(error.contains("framing `datagram@2`"), "{error}");
+    assert!(error.contains("envelope `comline.call@2`"), "{error}");
     assert!(error.contains("by_index"), "{error}");
 }
 
@@ -107,7 +107,7 @@ fn a_bad_set_name_is_only_one_that_is_not_snake_case() {
     let named = |name: &str| {
         let schema =
             format!("@connection = {name}\nprotocol Ops {{\n    function restart();\n}}\n");
-        error_of("handshake = \"comline@2\"\n", &schema)
+        error_of("wire = { handshake = \"comline.handshake@2\" }\n", &schema)
     };
     assert!(named("Admin").unwrap().contains("snake_case"));
     // No keyword list: a set is `<set>_connection` in generated code.
@@ -118,7 +118,7 @@ fn a_bad_set_name_is_only_one_that_is_not_snake_case() {
 
 #[test]
 fn a_set_whose_generated_name_is_taken_says_by_what() {
-    let config = "handshake = \"comline@2\"\n";
+    let config = "wire = { handshake = \"comline.handshake@2\" }\n";
     let protocol = "@connection = public\nprotocol PublicConnection {\n    function send();\n}\n";
     let error = error_of(config, protocol).unwrap();
     assert!(error.contains("connection::name-taken"), "{error}");
@@ -143,7 +143,7 @@ fn a_set_whose_generated_name_is_taken_says_by_what() {
 #[test]
 fn a_quoted_name_is_the_annotation_value_error_and_says_to_drop_the_quotes() {
     let schema = "@connection = \"admin\"\nprotocol Ops {\n    function restart();\n}\n";
-    let error = error_of("handshake = \"comline@2\"\n", schema).unwrap();
+    let error = error_of("wire = { handshake = \"comline.handshake@2\" }\n", schema).unwrap();
     assert!(
         error.contains("validation::annotation-value-mismatch"),
         "{error}"
@@ -155,7 +155,7 @@ fn a_quoted_name_is_the_annotation_value_error_and_says_to_drop_the_quotes() {
 fn a_package_that_never_writes_it_builds_as_before() {
     let schema = "protocol Ops {\n    function restart();\n}\n";
     assert!(error_of(
-        "handshake = \"comline@1\"\nwire = { framing = \"datagram@2\" }\n",
+        "wire = { handshake = \"comline.handshake@1\" envelope = \"comline.call@2\" }\n",
         schema
     )
     .is_none());
@@ -164,7 +164,7 @@ fn a_package_that_never_writes_it_builds_as_before() {
 #[test]
 fn a_forbidden_annotation_is_the_settings_error() {
     let schema = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
-    let config = "handshake = \"comline@2\"\nsettings = { annotations = { connection = { allowed = false } } }\n";
+    let config = "wire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { connection = { allowed = false } } }\n";
     let error = error_of(config, schema).unwrap();
     assert!(error.contains("settings::forbidden"), "{error}");
 }

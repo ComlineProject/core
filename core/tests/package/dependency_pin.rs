@@ -1,6 +1,6 @@
 //! A dependency's pinned `hash` covers its config as well as its schemas
 //! (core#252): what its `config.idp` says about the wire format, the
-//! encodings it declares and what it leaves unverified is read by whoever
+//! wire entries it declares and what it leaves unverified is read by whoever
 //! depends on it, so a change to any of it has to fail the pin.
 
 use std::path::Path;
@@ -8,9 +8,9 @@ use std::path::Path;
 use comline_core::package::config::dependency::{DependencyConfig, DependencySource};
 use comline_core::package::deps::resolve;
 
-const FRAMING: &str = r#"{
+const ENVELOPE: &str = r#"{
   "name": "com.acme.lines@1",
-  "kind": "framing",
+  "kind": "envelope",
   "facts": {
     "calls": { "value": "by_name", "proven_by": ["lines/request"] },
     "directions": { "value": "both", "proven_by": ["lines/request"] },
@@ -22,18 +22,18 @@ const FRAMING: &str = r#"{
 
 const HANDSHAKE: &str = r#"{ "name": "com.acme.hello@1", "kind": "handshake", "facts": {
   "schema_agreement": { "value": true, "proven_by": ["hello/agree"] },
-  "encoding_agreement": { "value": true, "proven_by": ["hello/agree"] }
+  "wire_agreement": { "value": true, "proven_by": ["hello/agree"] }
 } }"#;
 
 const SCHEMA: &str = "struct Thing {\n    id: u64\n}\n";
 
 const SETTINGS: &str =
-    "settings = { annotations = { framing = { allowed = true } unverified = { allowed = true } } }\n";
+    "settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }\n";
 
-const ENCODINGS: &str = r#"encodings = {
-    "com.acme.lines@1" = { kind = "framing" profile = "profiles/lines.json" }
+const ENCODINGS: &str = r#"wire = { declares = {
+    "com.acme.lines@1" = { kind = "envelope" profile = "profiles/lines.json" }
     "com.acme.hello@1" = { kind = "handshake" profile = "profiles/hello.json" }
-}
+} }
 "#;
 
 /// What a dependency's `config.idp` says besides its header, the parts a
@@ -76,7 +76,7 @@ fn write(dir: &Path, config: &Config, handshake: &str, vectors: bool) {
     std::fs::create_dir_all(dir.join("profiles")).unwrap();
     std::fs::write(dir.join("config.idp"), config.text()).unwrap();
     std::fs::write(dir.join("src/api.ids"), SCHEMA).unwrap();
-    std::fs::write(dir.join("profiles/lines.json"), FRAMING).unwrap();
+    std::fs::write(dir.join("profiles/lines.json"), ENVELOPE).unwrap();
     std::fs::write(dir.join("profiles/hello.json"), handshake).unwrap();
     let vectors_file = dir.join("profiles/lines.vectors.json");
     if vectors {
@@ -117,19 +117,22 @@ const OLD_PIN: &str = "blake3:728e1b2153908105259b94a8d35e91ddf4e589253c8f8c44a1
 /// If this moves while that input stays the same, the hash scheme changed:
 /// every pin made before is wrong, so it's a new `CONTENT_HASH_SCHEME` and a
 /// breaking change, not a fix to this line. It moves legitimately only when
-/// the input does: spec 0.11 made `FRAMING` state `protocol`, which changes
-/// its frozen `Encoding` unit (was `blake3:634d212c…`). Scheme v3 left the
+/// the input does: spec 0.11 made `ENVELOPE` state `protocol`, which changes
+/// its frozen declaration (was `blake3:634d212c…`), and spec 0.17 renamed the
+/// profiles' `kind = "framing"` and `encoding_agreement` (core#341), which
+/// changes both profiles' bytes and so their `profile_hash` (was
+/// `blake3:ac47639a…`; the other pins below moved with it). Scheme v3 left the
 /// schemas' spans out ([`V2_PIN`] before it), and format row 3.24 froze every
-/// fact a declared encoding's profile states ([`BEFORE_FACTS_PIN`] before it).
-const GOLDEN_PIN: &str = "blake3:ac47639a5804be45e469d7465afdc3ab6dfeaf0f04e05b3b48b37d8f8024674c";
+/// fact a declared wire entry's profile states ([`BEFORE_FACTS_PIN`] before it).
+const GOLDEN_PIN: &str = "blake3:fc3d2370f687b38e4730cea4acf3ddf671fe7829b0e5f7f834ee3222bcf47c04";
 
 /// The same dependency's pin under scheme v2, which hashed the schemas'
 /// spans, and before `facts` were frozen.
-const V2_PIN: &str = "blake3:85584227b207edb2e099f073aef9ce7c76315d3319e6e99769e69c007f4fb4af";
+const V2_PIN: &str = "blake3:32acb6e6f2b37e740be6b9ecf95942ded59cc2b525548c9c403ba232508c5c5b";
 
-/// The same dependency's pin under scheme v3, before declared encodings froze
+/// The same dependency's pin under scheme v3, before declared wire entries froze
 /// their profile's `facts` (format row 3.24).
-const BEFORE_FACTS_PIN: &str = "blake3:ac51f495e7382140ba08ebbe912fb1a940423e3e4bbe1050d0fd163ff6408996";
+const BEFORE_FACTS_PIN: &str = "blake3:b9fb42b439824ccabb88c0773b9cc569f3943fa3bc4f7cfd82dfdee14b533c95";
 
 /// Pin the base dependency, change it with `change`, and it no longer
 /// verifies, and as a plain mismatch rather than an old pin.
@@ -162,8 +165,8 @@ fn a_changed_wire_format_fails_the_pin() {
 }
 
 #[test]
-fn a_changed_encoding_profile_fails_the_pin() {
-    // What the handshake establishes drops to encoding agreement alone.
+fn a_changed_wire_profile_fails_the_pin() {
+    // What the handshake establishes drops to wire agreement alone.
     let weaker = HANDSHAKE.replace(
         r#""schema_agreement": { "value": true, "proven_by": ["hello/agree"] },"#,
         "",
@@ -312,18 +315,18 @@ fn a_pin_from_before_spans_were_left_out_says_so() {
     let err = resolve_pinned(tmp.path(), "acme", V2_PIN).expect_err("a v2 pin can't verify");
     assert!(err.contains("this pin was made by an older comline"), "{err}");
     assert!(err.contains("how the dependency's schemas are laid out"), "{err}");
-    assert!(err.contains("facts its declared encodings' profiles state"), "{err}");
+    assert!(err.contains("facts its declared wire entries' profiles state"), "{err}");
     assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
     assert!(!err.contains("tampered"), "{err}");
 }
 
 #[test]
-fn a_pin_from_before_encoding_facts_were_covered_says_so() {
+fn a_pin_from_before_wire_facts_were_covered_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
     let err = resolve_pinned(tmp.path(), "acme", BEFORE_FACTS_PIN).expect_err("an old pin can't verify");
     assert!(err.contains("this pin was made by an older comline"), "{err}");
-    assert!(err.contains("facts its declared encodings' profiles state"), "{err}");
+    assert!(err.contains("facts its declared wire entries' profiles state"), "{err}");
     assert!(!err.contains("laid out"), "only the facts are new to it: {err}");
     assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
     assert!(!err.contains("tampered"), "{err}");

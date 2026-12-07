@@ -12,6 +12,7 @@ mod engine_formats;
 mod golden;
 mod histories;
 mod live_frozen;
+mod stored_spellings;
 mod proof;
 mod support;
 

@@ -295,7 +295,7 @@ fn a_hop_nests_inside_a_dictionary_among_other_assignments() {
     let code = "congregation T\n\
                 dependencies = {\n    shop = {\n        path = \"../shop\"\n        \
                 accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob]] } }\n    }\n}\n\
-                handshake = \"none\"\n";
+                wire = { handshake = \"none\" }\n";
     let congregation = grammar::parse(code).expect("should parse");
     assert_eq!(congregation.assignments.len(), 2);
 }

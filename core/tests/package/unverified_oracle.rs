@@ -163,7 +163,7 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
                 "nothing refused for {kind}: {stats:#?}"
             );
         }
-        for guarantee in ["schema_agreement", "encoding_agreement", "bounded_size"] {
+        for guarantee in ["schema_agreement", "wire_agreement", "bounded_size"] {
             assert!(
                 stats.frozen.get(guarantee).copied().unwrap_or(0) >= 1,
                 "nothing froze {guarantee}: {stats:#?}"
