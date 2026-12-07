@@ -184,3 +184,10 @@ commit = "core#340"
 date = "2026-12-06"
 added = "`Encoding.facts`: every fact the declared encoding's profile states"
 absent = "none: only `grammar`, `calls` and `directions` are known"
+
+[[row]]
+id = "3.25"
+commit = "core#341"
+date = "2026-12-07"
+added = "no field: spec 0.17's envelope rename. A declared profile's `kind` is `envelope` and a handshake's fact `wire_agreement`, so the profile file's bytes, the `Encoding.profile_hash` frozen from them and its dependants' pins move. Every stored spelling stays (`framing`, `datagram@3`, `encoding_agreement`, ...), read as the new names"
+absent = "the same: a version written before it holds the old profile's hash, which it keeps"
