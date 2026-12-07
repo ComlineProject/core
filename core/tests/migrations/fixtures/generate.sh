@@ -45,6 +45,14 @@
 # committed. CI's weekly run doesn't restore the cache of installs, so a
 # yanked crate or a vanished revision can't hide behind it.
 #
+# A history's `from` sources are read from git, at the core revision
+# SOURCES_REV records for the format (the commit that committed its stores),
+# not from the working tree: the corpus sources follow core's current syntax,
+# which the format's CLI may not parse (core#341 renamed the wire keys), and
+# at that revision they are what it read. The revision is fetched when the
+# checkout doesn't have it (CI's is shallow). A format with no line there, one
+# being written now, reads the working tree.
+#
 # Core's only inputs besides the sources are the commit's author and its
 # timestamp: the author is set here (USER) and the timestamp is
 # SOURCE_DATE_EPOCH, one hour later for every action of a history, so a
@@ -148,6 +156,38 @@ core_rev() {
   "$1" --version | sed -n 's/^core-rev: //p'
 }
 
+# Where a history's `from` sources are read: core/tests at the revision
+# SOURCES_REV records for the format, from git, and not the working tree. The
+# corpus sources follow core's current syntax, which an older CLI can't parse;
+# at that revision they are what it read when the committed stores were
+# written. A format SOURCES_REV has no line for reads the working tree, as do
+# runs with COMLINE_BIN (a binary built from a branch, --self-check only).
+# Sets `sources`.
+use_sources_of() {
+  local format="$1" rev repo
+  rev="$(grep -v '^[[:space:]]*\(#\|$\)' "$here/SOURCES_REV" 2>/dev/null | awk -v f="$format" '$1 == f { print $2 }')"
+  if [[ -n "${COMLINE_BIN:-}" || -z "$rev" ]]; then
+    sources="$tests"
+    return
+  fi
+  [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || die "SOURCES_REV: '$rev' is not a full commit hash"
+  sources="$scratch/sources-$rev/core/tests"
+  [[ -d "$sources" ]] && return
+  repo="$(git -C "$here" rev-parse --show-toplevel)"
+  if ! git -C "$repo" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    echo "fetching core $rev for the sources format $format's histories read" >&2
+    git -C "$repo" fetch --quiet --no-tags --depth=1 origin "$rev" \
+      || die "core $rev (SOURCES_REV, format $format) can't be fetched: the histories' sources are read from it"
+  fi
+  mkdir -p "$scratch/sources-$rev"
+  git -C "$repo" archive "$rev" core/tests | tar -x -C "$scratch/sources-$rev"
+}
+
+# The directory a `from` reads.
+source_dir() {
+  echo "$sources/$1"
+}
+
 # Add `id = "<id>"` after the `congregation` line of a package's config.idp.
 add_id() {
   local config="$1" id="$2"
@@ -204,8 +244,8 @@ run_history() {
     case "$verb" in
       from)
         inside "$arg"
-        [[ -d "$tests/$arg" ]] || die "history $name: from $arg: no such directory under core/tests"
-        cp -R "$tests/$arg/." "$work/"
+        [[ -d "$(source_dir "$arg")" ]] || die "history $name: from $arg: no such directory under core/tests"
+        cp -R "$(source_dir "$arg")/." "$work/"
         ;;
       package) inside "$arg"; package="$arg" ;;
       id) inside "$arg"; add_id "$work/$arg/config.idp" "$rest" ;;
@@ -281,8 +321,8 @@ start_tree() {
       '' | '#'*) continue ;;
       from)
         inside "$arg"
-        [[ -d "$tests/$arg" ]] || die "history $(basename "$dir"): from $arg: no such directory under core/tests"
-        cp -R "$tests/$arg/." "$work/"
+        [[ -d "$(source_dir "$arg")" ]] || die "history $(basename "$dir"): from $arg: no such directory under core/tests"
+        cp -R "$(source_dir "$arg")/." "$work/"
         ;;
       id) inside "$arg"; add_id "$work/$arg/config.idp" "$rest" ;;
       package) ;;
@@ -320,6 +360,7 @@ write_pins() {
   local format="$1" out="$2" scratch="$3"; shift 3
   local bin dir name config dependant dep path hash pin lines="$scratch/pins.tsv"
   bin="$(cli_binary "$format")"
+  use_sources_of "$format"
   : > "$lines"
   for dir in "$@"; do
     name="$(basename "$dir")"
@@ -360,6 +401,7 @@ generate_into() {
   local format="$1" out="$2" scratch="$3"; shift 3
   local bin dir
   bin="$(cli_binary "$format")"
+  use_sources_of "$format"
   mkdir -p "$out"
   for dir in "$@"; do
     run_history "$bin" "$dir" "$out" "$scratch"

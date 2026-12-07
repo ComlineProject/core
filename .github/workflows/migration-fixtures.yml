@@ -4,7 +4,9 @@ name: Migration fixtures
 # "Regenerating") are built by the CLI, by core/tests/migrations/fixtures/
 # generate.sh, which installs `comline` at the revision CLI_REV records for
 # each format and runs the scripted histories of corpus/histories as real
-# commands. This is the one place that script runs.
+# commands, over the corpus sources at the core revision SOURCES_REV records
+# for the format (fetched by the script into the shallow checkout). This is
+# the one place that script runs.
 #
 # - Weekly (and by hand), `--check`: the CLI of every format CLI_REV records
 #   is installed, and every committed store is regenerated and compared,
