@@ -8,7 +8,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -25,7 +25,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -34,7 +34,7 @@
                                 "reason": "the gateway pins schemas by contract"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "package",
                                 "reason": "the gateway pins schemas by contract"
                             }
@@ -48,7 +48,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -60,7 +60,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = \"the gateway pins schemas by contract\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = \"the gateway pins schemas by contract\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -77,7 +77,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -86,7 +86,7 @@
                                 "reason": "the gateway pins schemas by contract"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "package",
                                 "reason": "the gateway pins schemas by contract"
                             }
@@ -100,7 +100,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -112,7 +112,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -139,7 +139,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -156,7 +156,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -165,7 +165,7 @@
                                 "reason": "the gateway pins schemas by contract"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "package",
                                 "reason": "the gateway pins schemas by contract"
                             }
@@ -175,7 +175,7 @@
                         "name": "Q",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement"
+                            "wire_agreement"
                         ],
                         "acknowledged": [
                             {
@@ -184,7 +184,7 @@
                                 "reason": "Q talks to the gateway directly"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "protocol",
                                 "reason": "Q talks to the gateway directly"
                             }
@@ -198,7 +198,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -237,7 +237,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -270,7 +270,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -297,7 +297,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -314,7 +314,7 @@
                         "name": "P",
                         "given_up": [
                             "schema_agreement",
-                            "encoding_agreement",
+                            "wire_agreement",
                             "bounded_size"
                         ],
                         "acknowledged": [
@@ -324,7 +324,7 @@
                                 "reason": "the gateway pins schemas by contract"
                             },
                             {
-                                "guarantee": "encoding_agreement",
+                                "guarantee": "wire_agreement",
                                 "scope": "package",
                                 "reason": "the gateway pins schemas by contract"
                             },
@@ -343,7 +343,7 @@
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::encoding-agreement",
+                        "code": "unverified::wire-agreement",
                         "severity": "warning"
                     },
                     {
@@ -359,7 +359,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",

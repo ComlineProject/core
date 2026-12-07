@@ -8,7 +8,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -36,11 +36,11 @@
         },
         {
             "id": "connection/old-wire-no-annotation",
-            "description": "a package on comline@1 and datagram@2 with no @connection is unchanged and builds",
+            "description": "a package on comline.handshake@1 and comline.call@2 with no @connection is unchanged and builds",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { framing = \"datagram@2\" }\nhandshake = \"comline@1\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -72,7 +72,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -104,7 +104,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -140,7 +140,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -172,7 +172,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -199,7 +199,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/admin.ids",
@@ -230,7 +230,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -257,7 +257,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -284,7 +284,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -311,7 +311,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -334,15 +334,15 @@
         },
         {
             "id": "connection/lockstep-left-out",
-            "description": "a lockstep datagram protocol runs on no connection, so it needn't be annotated once others are",
+            "description": "a lockstep comline.call@1 protocol runs on no connection, so it needn't be annotated once others are",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { framing = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { envelope = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@framing = \"datagram\"\n@handshake = \"comline@1\"\nprotocol Dump {\n    function put();\n}\n"
+                            "text": "@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@envelope = \"comline.call@1\"\n@handshake = \"comline.handshake@1\"\nprotocol Dump {\n    function put();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -366,15 +366,15 @@
         },
         {
             "id": "connection/not-on-a-connection",
-            "description": "@connection on a protocol that runs on no connection (the lockstep datagram) is refused",
+            "description": "@connection on a protocol that runs on no connection (the lockstep `comline.call@1`) is refused",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { framing = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { envelope = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = admin\n@framing = \"datagram\"\n@handshake = \"comline@1\"\nprotocol Dump {\n    function put();\n}\n"
+                            "text": "@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = admin\n@envelope = \"comline.call@1\"\n@handshake = \"comline.handshake@1\"\nprotocol Dump {\n    function put();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -397,7 +397,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -424,7 +424,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -451,7 +451,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -478,7 +478,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -510,7 +510,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -542,7 +542,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -574,7 +574,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -606,7 +606,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -638,7 +638,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -670,7 +670,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -701,7 +701,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -728,7 +728,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -760,11 +760,11 @@
         },
         {
             "id": "connection/old-wire-refused",
-            "description": "a set on comline@1 with datagram@2 is refused: the handshake hashes the whole schema and the framing numbers by position (the message says both)",
+            "description": "a set on comline.handshake@1 with comline.call@2 is refused: the handshake hashes the whole schema and the envelope numbers by position (the message says both)",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { framing = \"datagram@2\" }\nhandshake = \"comline@1\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -779,19 +779,19 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
             }
         },
         {
-            "id": "connection/comline1-datagram3-refused",
-            "description": "a set on comline@1 is refused with any framing, here datagram@3: the handshake hashes the whole schema, so a change in one set would refuse every set (fix: comline@2)",
+            "id": "connection/handshake1-call3-refused",
+            "description": "a set on comline.handshake@1 is refused with any envelope, here comline.call@3: the handshake hashes the whole schema, so a change in one set would refuse every set (fix: comline.handshake@2)",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@1\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@1\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -806,19 +806,19 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
             }
         },
         {
-            "id": "connection/comline2-datagram2-refused",
-            "description": "a set on datagram@2 is refused with any handshake, here comline@2: the framing numbers protocols by position (fix: datagram@3)",
+            "id": "connection/handshake2-call2-refused",
+            "description": "a set on comline.call@2 is refused with any handshake, here comline.handshake@2: the envelope numbers protocols by position (fix: comline.call@3)",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { framing = \"datagram@2\" }\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -833,7 +833,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
@@ -845,7 +845,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -860,7 +860,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
@@ -868,11 +868,11 @@
         },
         {
             "id": "connection/table-overrides-old-wire",
-            "description": "the check is per set: a package on the old wire can give its sets comline@2 and datagram@3 in the connections table, and is no error once every protocol is in a set",
+            "description": "the check is per set: a package on the old wire can give its sets comline.handshake@2 and comline.call@3 in the connections table, and is no error once every protocol is in a set",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { framing = \"datagram@2\" }\nhandshake = \"comline@1\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n    public = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n    public = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -904,7 +904,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { framing = \"datagram@2\" }\nhandshake = \"comline@1\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -919,7 +919,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
@@ -927,11 +927,11 @@
         },
         {
             "id": "connection/table-states-old-wire",
-            "description": "a set that states comline@1 with datagram@2 in the table is refused, whatever the package says",
+            "description": "a set that states comline.handshake@1 with comline.call@2 in the table is refused, whatever the package says",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { framing = \"datagram@2\" } handshake = { name = \"comline@1\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@2\" handshake = { name = \"comline.handshake@1\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -946,23 +946,23 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::unsupported-encoding",
+                        "code": "connection::unsupported-wire",
                         "severity": "error"
                     }
                 ]
             }
         },
         {
-            "id": "connection/member-framing-agrees",
-            "description": "a member that pins the framing its set has is fine",
+            "id": "connection/member-envelope-agrees",
+            "description": "a member that pins the envelope its set has is fine",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { framing = { allowed = true } } }\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { envelope = { allowed = true } } }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@framing = \"datagram@3\"\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@envelope = \"comline.call@3\"\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -990,11 +990,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = { name = \"comline@2\" , exchange = \"offer\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = { name = \"comline.handshake@2\" , exchange = \"offer\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1022,11 +1022,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = { name = \"comline@2\" , scope = \"package\" , newer_consumer = \"refuse\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = { name = \"comline.handshake@2\" , scope = \"package\" , newer_consumer = \"refuse\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1054,11 +1054,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = { name = \"comline@2\" , exchange = \"symmetric\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = { name = \"comline.handshake@2\" , exchange = \"symmetric\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1069,7 +1069,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::encoding-mismatch",
+                        "code": "connection::wire-mismatch",
                         "severity": "error"
                     }
                 ]
@@ -1081,7 +1081,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" exchange = \"offer\" } }\n    public = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" exchange = \"symmetric\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" exchange = \"offer\" } } }\n    public = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -1117,11 +1117,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" exchange = \"offer\" } }\n    public = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" exchange = \"symmetric\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" exchange = \"offer\" } } }\n    public = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = { name = \"comline@2\" , exchange = \"offer\" }\n@connection = [admin, public]\nprotocol Health {\n    function ping();\n}\n\n@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@handshake = { name = \"comline.handshake@2\" , exchange = \"offer\" }\n@connection = [admin, public]\nprotocol Health {\n    function ping();\n}\n\n@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1132,7 +1132,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::encoding-mismatch",
+                        "code": "connection::wire-mismatch",
                         "severity": "error"
                     }
                 ]
@@ -1144,11 +1144,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n    public = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n    public = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"comline@2\"\n@connection = [admin, public]\nprotocol Health {\n    function ping();\n}\n\n@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@handshake = \"comline.handshake@2\"\n@connection = [admin, public]\nprotocol Health {\n    function ping();\n}\n\n@connection = admin\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1180,7 +1180,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    reports = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    reports = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -1207,7 +1207,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -1234,11 +1234,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = { name = \"comline@2\" exchange = \"symmetric\" }\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } }\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = { name = \"comline@2\" , exchange = \"symmetric\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = { name = \"comline.handshake@2\" , exchange = \"symmetric\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1266,11 +1266,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = { name = \"comline@2\" exchange = \"symmetric\" }\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } }\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = { name = \"comline@2\" , exchange = \"offer\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = { name = \"comline.handshake@2\" , exchange = \"offer\" }\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1281,7 +1281,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "connection::encoding-mismatch",
+                        "code": "connection::wire-mismatch",
                         "severity": "error"
                     }
                 ]
@@ -1293,7 +1293,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n    public = { wire = { format = \"msgpack@1\" } }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nconnections = {\n    admin = { wire = { format = \"json@1\" } }\n    public = { wire = { format = \"msgpack@1\" } }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -1325,7 +1325,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { connection = { allowed = false } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { connection = { allowed = false } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -1352,7 +1352,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nhandshake = \"comline@2\"\nsettings = { annotations = { connection = { allowed = false } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { connection = { allowed = false } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",

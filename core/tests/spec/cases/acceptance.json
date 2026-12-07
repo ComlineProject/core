@@ -38,7 +38,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` is unverified, giving up schema agreement and encoding agreement",
+                    "protocol `Billing` is unverified, giving up schema agreement and wire agreement",
                     "the 2009 gateway"
                 ]
             }
@@ -60,7 +60,7 @@
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"encoding_agreement\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -73,7 +73,7 @@
                             "accept_unverified": {
                                 "Billing": [
                                     "schema_agreement",
-                                    "encoding_agreement"
+                                    "wire_agreement"
                                 ]
                             }
                         }
@@ -128,7 +128,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` now gives up schema agreement and encoding agreement",
+                    "protocol `Billing` now gives up schema agreement and wire agreement",
                     "it was accepted for schema agreement"
                 ]
             }
@@ -150,7 +150,7 @@
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"encoding_agreement\", \"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\", \"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -163,7 +163,7 @@
                             "accept_unverified": {
                                 "Billing": [
                                     "schema_agreement",
-                                    "encoding_agreement",
+                                    "wire_agreement",
                                     "bounded_size"
                                 ]
                             }
@@ -176,7 +176,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` now gives up schema agreement and encoding agreement"
+                    "protocol `Billing` now gives up schema agreement and wire agreement"
                 ]
             }
         },
@@ -186,7 +186,7 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nhandshake = \"none\"\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    encoding_agreement = \"the gateway only speaks one encoding\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -216,9 +216,9 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` is unverified, giving up schema agreement and encoding agreement",
+                    "protocol `Billing` is unverified, giving up schema agreement and wire agreement",
                     "schema agreement \"the gateway pins schemas by contract\"",
-                    "encoding agreement \"the gateway only speaks one encoding\""
+                    "wire agreement \"the gateway only speaks one encoding\""
                 ]
             }
         },
@@ -228,7 +228,7 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nhandshake = \"none\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -239,7 +239,7 @@
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"encoding_agreement\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -252,7 +252,7 @@
                             "accept_unverified": {
                                 "Billing": [
                                     "schema_agreement",
-                                    "encoding_agreement"
+                                    "wire_agreement"
                                 ]
                             }
                         }
