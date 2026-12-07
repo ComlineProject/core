@@ -19,7 +19,7 @@
 // - If both sides released since they split, it refuses: two releases
 //   can't both keep their version.
 //
-// Wire numbers (`comline@2`, runtime#15, core#127) need nothing extra
+// Wire numbers (`comline.handshake@2`, runtime#15, core#127) need nothing extra
 // here: like a protocol's line and its functions' "since", they're
 // assigned against the last release on the first-parent line
 // (`crate::compat::history`), so the reconciling build renumbers the ones

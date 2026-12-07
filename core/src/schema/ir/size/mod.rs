@@ -105,9 +105,9 @@ pub struct Witnesses {
 }
 
 /// The size rules of the official format named `format` (its wire name or an
-/// alias: `packed@1`, `json@1`); `None` for any other, which has none.
+/// alias: `comline.packed@1`, `json@1`); `None` for any other, which has none.
 pub fn rules(format: &str) -> Option<&'static Sizes> {
-    comline_catalog::resolve(format).and_then(|encoding| encoding.sizes)
+    comline_catalog::resolve(format).and_then(|wire_entry| wire_entry.sizes)
 }
 
 /// The range of `ty`, written in `scope`.

@@ -39,8 +39,8 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     let own_config = project_context.config_frozen.as_deref().unwrap_or(&[]);
     let (own_format, _) = crate::package::config::ir::frozen::wire(own_config);
     let own_format = own_format.map(str::to_string);
-    // The package's framing, and its handshake: with none stated, one for
-    // all the package's protocols, as they share a connection: `comline@2`
+    // The package's envelope, and its handshake: with none stated, one for
+    // all the package's protocols, as they share a connection: `comline.handshake@2`
     // where they all can run it.
     let own_protocols: Vec<Vec<FrozenUnit>> = project_context
         .schema_contexts
@@ -60,9 +60,9 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         })
         .collect();
     let wire = PackageWire::of(own_config, own_protocols.iter().map(Vec::as_slice));
-    check_package_encodings(project_context, own_format.as_deref(), &wire.framing, &wire.handshake)?;
+    check_package_wire(project_context, own_format.as_deref(), &wire.envelope, &wire.handshake)?;
     // Named connection sets (core#301): what the protocols write, what
-    // `connections` says and each set's encodings, every error collected. Not
+    // `connections` says and each set's wire entries, every error collected. Not
     // in the frozen IR (core#302).
     let own_schemas: Vec<Rc<RefCell<SchemaContext>>> = project_context
         .schema_contexts
@@ -86,14 +86,14 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             }
         }
     }
-    check_connection_encodings_declared(project_context, &connection_table)?;
+    check_connection_wire_declared(project_context, &connection_table)?;
     let connection_findings = connection_sets::check(
         &connection_protocols,
         &connection_sets::Package {
             wire: &wire,
             table: &connection_table,
             schemas: &own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect::<Vec<_>>(),
-            encodings: &crate::schema::ir::unverified::Encodings::of(project_context),
+            wire_entries: &crate::schema::ir::unverified::WireEntries::of(project_context),
         },
     );
     for (schema, findings) in connection_findings_by_schema(&connection_findings) {
@@ -264,12 +264,12 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         wire.freeze_handshake(&mut frozen_units);
         crate::schema::ir::unverified::freeze_with(
             &mut frozen_units,
-            &crate::schema::ir::unverified::Encodings::of(project_context),
+            &crate::schema::ir::unverified::WireEntries::of(project_context),
             package_unverified,
             &inherits,
         );
         package_covered.extend(crate::schema::ir::unverified::package_covered_by(&frozen_units));
-        // What the package's settings and encodings give each protocol up,
+        // What the package's settings and wire entries give each protocol up,
         // as chains (core#314), now that what acknowledges it is frozen.
         let mut protocol_chains = setting_chains(&frozen_units, &inherits, project_context);
         // Strict mode (`annotations.unverified.strict`): where it applies, what
@@ -278,14 +278,14 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         let mut strict_errors = crate::schema::ir::compiler::strict::check_package_default(
             &frozen_units,
             &strict,
-            &crate::schema::ir::unverified::Encodings::of(project_context),
+            &crate::schema::ir::unverified::WireEntries::of(project_context),
             &inherits,
         );
         // Settings gate what the schema's author wrote; the package's
-        // framing is the package's choice, so it's added after the snapshot
+        // envelope is the package's choice, so it's added after the snapshot
         // enforcement checks.
         let written_units = frozen_units.clone();
-        wire.freeze_framing(&mut frozen_units);
+        wire.freeze_envelope(&mut frozen_units);
         // Default bounds, from the package's settings and the schema's
         // (core#98), stored resolved at each position.
         crate::schema::ir::compiler::bounds::apply_default_bounds(&mut frozen_units, &own_settings);
@@ -525,18 +525,18 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
 /// The package's own `wire` and `handshake` names, once its dependencies
 /// are known: a namespaced one has to be declared, by this package or a
 /// dependency. Official ones were checked when the config froze.
-fn check_package_encodings(
+fn check_package_wire(
     project_context: &ProjectContext,
     format: Option<&str>,
-    framing: &str,
+    envelope: &str,
     handshake: &str,
 ) -> Result<()> {
-    use crate::encodings::{is_declared, undeclared, EncodingKind};
+    use crate::wire::{is_declared, undeclared, WireKind};
 
     let names = [
-        (EncodingKind::Format, format, "wire.format"),
-        (EncodingKind::Framing, Some(framing), "wire.framing"),
-        (EncodingKind::Handshake, Some(handshake), "handshake"),
+        (WireKind::Format, format, "wire.format"),
+        (WireKind::Envelope, Some(envelope), "wire.envelope"),
+        (WireKind::Handshake, Some(handshake), "handshake"),
     ];
     for (kind, name, key) in names {
         let Some(name) = name else { continue };
@@ -549,10 +549,10 @@ fn check_package_encodings(
 
 /// The package's `connections` table, as `config.idp` states it. Its entries
 /// were read when the config froze, which refused a malformed one; this reads
-/// them again for the sets' own encodings.
+/// them again for the sets' own wire.
 fn package_connections(
     project_context: &ProjectContext,
-) -> Result<Vec<(String, crate::package::config::ir::interpreter::freezing::SetEncodings)>> {
+) -> Result<Vec<(String, crate::package::config::ir::interpreter::freezing::SetWire)>> {
     use crate::package::config::idl::grammar::Value;
 
     let Some(assignment) = project_context
@@ -570,19 +570,19 @@ fn package_connections(
         .map_err(|e| eyre::eyre!("config.idp's `connections`: {e}"))
 }
 
-/// The encodings each set of `connections` states, held to the names a package
-/// can declare, as the package's own are ([`check_package_encodings`]).
-fn check_connection_encodings_declared(
+/// The wire entries each set of `connections` states, held to the names a package
+/// can declare, as the package's own are ([`check_package_wire`]).
+fn check_connection_wire_declared(
     project_context: &ProjectContext,
-    table: &[(String, crate::package::config::ir::interpreter::freezing::SetEncodings)],
+    table: &[(String, crate::package::config::ir::interpreter::freezing::SetWire)],
 ) -> Result<()> {
-    use crate::encodings::{is_declared, undeclared, EncodingKind};
+    use crate::wire::{is_declared, undeclared, WireKind};
 
-    for (set, encodings) in table {
+    for (set, wire_entries) in table {
         let names = [
-            (EncodingKind::Format, encodings.format.as_deref(), "wire.format"),
-            (EncodingKind::Framing, encodings.framing.as_deref(), "wire.framing"),
-            (EncodingKind::Handshake, encodings.handshake.as_ref().map(|(name, _)| name.as_str()), "handshake"),
+            (WireKind::Format, wire_entries.format.as_deref(), "wire.format"),
+            (WireKind::Envelope, wire_entries.envelope.as_deref(), "wire.envelope"),
+            (WireKind::Handshake, wire_entries.handshake.as_ref().map(|(name, _)| name.as_str()), "handshake"),
         ];
         for (kind, name, key) in names {
             let Some(name) = name else { continue };
@@ -991,9 +991,9 @@ fn ask_packages(own: &[Rc<RefCell<SchemaContext>>]) {
     }
 }
 
-/// The chains to the causes each protocol's package settings and encodings
+/// The chains to the causes each protocol's package settings and wire entries
 /// give it (core#314), by protocol name: what `unverified::chains` says of
-/// each, with the package that declared an encoding named.
+/// each, with the package that declared a wire entry named.
 fn setting_chains(
     units: &[FrozenUnit],
     inherits: &[crate::schema::ir::unverified::Inherits],
@@ -1005,16 +1005,16 @@ fn setting_chains(
     if !units.iter().any(|unit| matches!(unit, FrozenUnit::Protocol(_))) {
         return found;
     }
-    let encodings = unverified::Encodings::of(project_context);
+    let wire_entries = unverified::WireEntries::of(project_context);
     let own_config = project_context.config_frozen.as_deref().unwrap_or(&[]);
     let declares = |units: &[crate::package::config::ir::frozen::FrozenUnit],
-                    kind: crate::encodings::EncodingKind,
+                    kind: crate::wire::WireKind,
                     name: &str| {
         units.iter().any(|unit| {
-            matches!(unit, crate::package::config::ir::frozen::FrozenUnit::Encoding { name: n, kind: k, .. } if n == name && *k == kind)
+            matches!(unit, crate::package::config::ir::frozen::FrozenUnit::WireDeclaration { name: n, kind: k, .. } if n == name && *k == kind)
         })
     };
-    let declared_in = |kind: crate::encodings::EncodingKind, name: &str| -> Option<PackageRef> {
+    let declared_in = |kind: crate::wire::WireKind, name: &str| -> Option<PackageRef> {
         if declares(own_config, kind, name) {
             return Some(PackageRef::own());
         }
@@ -1027,7 +1027,7 @@ fn setting_chains(
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
         let inherited = inherits.next().copied().unwrap_or_default();
         let mut chains = Chains::default();
-        for chain in unverified::chains(parameters, &encodings, inherited, &declared_in) {
+        for chain in unverified::chains(parameters, &wire_entries, inherited, &declared_in) {
             chains.add(chain);
         }
         if !chains.chains.is_empty() {

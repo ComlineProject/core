@@ -2,7 +2,7 @@
 //! (`@connection = [admin, public]`), puts a protocol in a set that runs on a
 //! connection of its own (core#300, core#301). This reads the annotation from
 //! the parsed schema and checks it, the package's `connections` table and the
-//! encodings of every set, collecting every error.
+//! wire entries of every set, collecting every error.
 //!
 //! **Not frozen.** `@connection` is read here, from the source, and
 //! `annotation_units` leaves it out of the frozen IR, so a package hashes the
@@ -11,20 +11,20 @@
 //! (`annotations.connection.allowed`) is still the settings gate's:
 //! [`with_gate_units`] hands it the annotation without freezing it.
 //!
-//! **What a set needs of its encodings is read from their facts**, never from
+//! **What a set needs of its wire is read from its facts**, never from
 //! their names. A handshake has to state `schema_comparison = per_protocol`
 //! (a handshake that doesn't state it is `whole_schema`, the catalog's default
 //! for the fact, and one with no profile at all, `none`, sends no Hello that
-//! could enforce anything), and a framing `protocol = named`,
+//! could enforce anything), and an envelope `protocol = named`,
 //! `directions = both` and `calls = by_id`: its frames say which protocol a
 //! call is for, and a protocol's number doesn't depend on its position. Today
-//! that is `comline@2` with `datagram@3`; a handshake or framing that states
+//! that is `comline.handshake@2` with `comline.call@3`; a handshake or envelope that states
 //! the same facts is as good, and one that doesn't isn't, whatever it is
 //! called.
 //!
 //! **Which protocols run on a connection** is read the same way: one whose
-//! framing says whether a frame is a request or a reply (`directions = both`)
-//! can share a transport with others; lockstep `datagram@1` can't.
+//! envelope says whether a frame is a request or a reply (`directions = both`)
+//! can share a transport with others; lockstep `comline.call@1` can't.
 
 use std::collections::BTreeSet;
 
@@ -32,34 +32,34 @@ use comline_catalog::fact;
 
 use crate::config_value;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
-use crate::encodings::{official, EncodingKind};
-use crate::package::config::ir::interpreter::freezing::SetEncodings;
-use crate::schema::idl::annotations::{self, FramingValue, HandshakeValue, CONNECTION};
+use crate::wire::{official, WireKind};
+use crate::package::config::ir::interpreter::freezing::SetWire;
+use crate::schema::idl::annotations::{self, EnvelopeValue, HandshakeValue, CONNECTION};
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
 use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
-use crate::schema::ir::unverified::{framing_fact, Encodings};
+use crate::schema::ir::unverified::{envelope_fact, WireEntries};
 
 const UNASSIGNED: DiagnosticCode = DiagnosticCode::error("connection::unassigned");
 const NOT_ON_A_CONNECTION: DiagnosticCode =
     DiagnosticCode::error("connection::not-on-a-connection");
 const NAME_TAKEN: DiagnosticCode = DiagnosticCode::error("connection::name-taken");
 const BAD_SET_NAME: DiagnosticCode = DiagnosticCode::error("connection::bad-set-name");
-const UNSUPPORTED_ENCODING: DiagnosticCode =
-    DiagnosticCode::error("connection::unsupported-encoding");
-const ENCODING_MISMATCH: DiagnosticCode = DiagnosticCode::error("connection::encoding-mismatch");
+const UNSUPPORTED_WIRE: DiagnosticCode =
+    DiagnosticCode::error("connection::unsupported-wire");
+const WIRE_MISMATCH: DiagnosticCode = DiagnosticCode::error("connection::wire-mismatch");
 const UNKNOWN_SET: DiagnosticCode = DiagnosticCode::error("connection::unknown-set");
 const DUPLICATE_SET: DiagnosticCode = DiagnosticCode::error("connection::duplicate-set");
 const EMPTY_LIST: DiagnosticCode = DiagnosticCode::error("connection::empty-list");
 const ANNOTATION_VALUE_MISMATCH: DiagnosticCode =
     DiagnosticCode::error("validation::annotation-value-mismatch");
 
-/// What a framing has to state for a set's protocols to share a connection
+/// What an envelope has to state for a set's protocols to share a connection
 /// and be numbered by what they are, not where they stand: the fact, the value
 /// and why.
-const FRAMING_NEEDS: &[(&str, &str, &str)] = &[
+const ENVELOPE_NEEDS: &[(&str, &str, &str)] = &[
     (
         fact::PROTOCOL,
         "named",
@@ -107,7 +107,7 @@ pub struct Protocol {
     pub span: (usize, usize),
     /// `@connection`, where the protocol writes one.
     pub connection: Option<Reading>,
-    /// What the protocol writes itself of its framing and handshake: its
+    /// What the protocol writes itself of its envelope and handshake: its
     /// frozen parameters before the package's are added.
     pub parameters: Vec<FrozenUnit>,
 }
@@ -144,16 +144,16 @@ pub struct Finding {
 
 /// What the checks read of the package besides its protocols.
 pub struct Package<'a> {
-    /// The package's framing and handshake, which a set takes where it states
+    /// The package's envelope and handshake, which a set takes where it states
     /// none.
     pub wire: &'a PackageWire,
     /// `connections` in `config.idp`: each set that states its own.
-    pub table: &'a [(String, SetEncodings)],
+    pub table: &'a [(String, SetWire)],
     /// The namespaces of the package's own schemas (`src/shop_connection.ids`
     /// is `shop_connection`), which a set's generated name can't be.
     pub schemas: &'a [Vec<String>],
-    /// The encodings a name can be declared by.
-    pub encodings: &'a Encodings<'a>,
+    /// The wire entries a name can be declared by.
+    pub wire_entries: &'a WireEntries<'a>,
 }
 
 /// `@connection`'s value: a bare name, or a list of bare names.
@@ -265,11 +265,11 @@ pub fn with_gate_units(
     gated
 }
 
-/// A set's encodings as the checks compare them: its framing and handshake,
+/// A set's wire entries as the checks compare them: its envelope and handshake,
 /// and where each came from.
 struct Effective {
-    framing: String,
-    framing_from: Source,
+    envelope: String,
+    envelope_from: Source,
     handshake: HandshakeValue,
     handshake_from: Source,
 }
@@ -296,10 +296,10 @@ fn effective(set: &str, package: &Package) -> Effective {
         .table
         .iter()
         .find(|(name, _)| name == set)
-        .map(|(_, encodings)| encodings);
-    let (framing, framing_from) = match stated.and_then(|s| s.framing.clone()) {
-        Some(framing) => (framing, Source::Set),
-        None => (package.wire.framing.clone(), Source::Package),
+        .map(|(_, wire_entries)| wire_entries);
+    let (envelope, envelope_from) = match stated.and_then(|s| s.envelope.clone()) {
+        Some(envelope) => (envelope, Source::Set),
+        None => (package.wire.envelope.clone(), Source::Package),
     };
     let (handshake, handshake_from) = match stated.and_then(|s| s.handshake.as_ref()) {
         Some((name, params)) => (
@@ -319,18 +319,18 @@ fn effective(set: &str, package: &Package) -> Effective {
         ),
     };
     Effective {
-        framing,
-        framing_from,
+        envelope,
+        envelope_from,
         handshake,
         handshake_from,
     }
 }
 
-/// Why `name` can't be a set's framing, from its facts, or `None` if it can.
-fn framing_problem(name: &str, encodings: &Encodings) -> Option<String> {
+/// Why `name` can't be a set's envelope, from its facts, or `None` if it can.
+fn envelope_problem(name: &str, wire_entries: &WireEntries) -> Option<String> {
     let mut reasons = vec![];
-    for (id, wanted, why) in FRAMING_NEEDS {
-        match framing_fact(name, id, encodings) {
+    for (id, wanted, why) in ENVELOPE_NEEDS {
+        match envelope_fact(name, id, wire_entries) {
             Some(value) if value == *wanted => {}
             Some(value) => reasons.push(format!(
                 "its `{id}` is `{value}`, and a set needs `{wanted}`: {why}"
@@ -346,11 +346,11 @@ fn framing_problem(name: &str, encodings: &Encodings) -> Option<String> {
 /// What the handshake `name` states as its `schema_comparison`: the profile's,
 /// else the fact's default for a declared handshake that doesn't state it.
 /// `None` for one with no profile.
-fn schema_comparison(name: &str, encodings: &Encodings) -> Option<String> {
-    if let Some(profile) = official::profile(EncodingKind::Handshake, name) {
+fn schema_comparison(name: &str, wire_entries: &WireEntries) -> Option<String> {
+    if let Some(profile) = official::profile(WireKind::Handshake, name) {
         return profile.schema_comparison();
     }
-    encodings.find(EncodingKind::Handshake, name).and_then(|_| {
+    wire_entries.find(WireKind::Handshake, name).and_then(|_| {
         comline_catalog::fact(fact::SCHEMA_COMPARISON)?
             .default
             .map(String::from)
@@ -358,8 +358,8 @@ fn schema_comparison(name: &str, encodings: &Encodings) -> Option<String> {
 }
 
 /// Why `name` can't be a set's handshake, from its facts, or `None` if it can.
-fn handshake_problem(name: &str, encodings: &Encodings) -> Option<String> {
-    match schema_comparison(name, encodings).as_deref() {
+fn handshake_problem(name: &str, wire_entries: &WireEntries) -> Option<String> {
+    match schema_comparison(name, wire_entries).as_deref() {
         Some("per_protocol") => None,
         Some(other) => Some(format!(
             "its `schema_comparison` is `{other}`, so it judges the whole schema at once and a change in \
@@ -373,20 +373,20 @@ fn handshake_problem(name: &str, encodings: &Encodings) -> Option<String> {
     }
 }
 
-/// The official encodings of `kind` a set can have, by the same facts, for a
+/// The official wire entries of `kind` a set can have, by the same facts, for a
 /// fix to name.
-fn supported(kind: EncodingKind, encodings: &Encodings) -> Vec<&'static str> {
+fn supported(kind: WireKind, wire_entries: &WireEntries) -> Vec<&'static str> {
     official::names(kind)
         .into_iter()
         .filter(|name| match kind {
-            EncodingKind::Framing => framing_problem(name, encodings).is_none(),
-            EncodingKind::Handshake => handshake_problem(name, encodings).is_none(),
-            EncodingKind::Format => false,
+            WireKind::Envelope => envelope_problem(name, wire_entries).is_none(),
+            WireKind::Handshake => handshake_problem(name, wire_entries).is_none(),
+            WireKind::Format => false,
         })
         .collect()
 }
 
-fn fix_with_supported(encodings: &Encodings) -> String {
+fn fix_with_supported(wire_entries: &WireEntries) -> String {
     let join = |names: Vec<&str>| {
         names
             .iter()
@@ -395,11 +395,11 @@ fn fix_with_supported(encodings: &Encodings) -> String {
             .join(" or ")
     };
     format!(
-        "give the set a handshake that compares protocol by protocol ({}) and a framing whose protocol \
+        "give the set a handshake that compares protocol by protocol ({}) and an envelope whose protocol \
          numbers don't depend on position ({}) in `connections`, or in the package's `handshake` and \
          `wire`",
-        join(supported(EncodingKind::Handshake, encodings)),
-        join(supported(EncodingKind::Framing, encodings)),
+        join(supported(WireKind::Handshake, wire_entries)),
+        join(supported(WireKind::Envelope, wire_entries)),
     )
 }
 
@@ -453,16 +453,16 @@ fn taken_by(set: &str, protocols: &[Protocol], package: &Package) -> Option<Stri
         .map(|p| format!("the protocol `{}`", p.name))
 }
 
-/// Whether `protocol` runs on a connection: its framing, its own or the
+/// Whether `protocol` runs on a connection: its envelope, its own or the
 /// package's, says whether a frame is a request or a reply, so it can share
-/// a transport. Lockstep `datagram@1` doesn't (`directions = one`).
+/// a transport. Lockstep `comline.call@1` doesn't (`directions = one`).
 fn runs_on_a_connection(protocol: &Protocol, package: &Package) -> bool {
-    let framing = own_framing(protocol).unwrap_or_else(|| package.wire.framing.clone());
-    framing_fact(&framing, fact::DIRECTIONS, package.encodings).as_deref() != Some("one")
+    let envelope = own_envelope(protocol).unwrap_or_else(|| package.wire.envelope.clone());
+    envelope_fact(&envelope, fact::DIRECTIONS, package.wire_entries).as_deref() != Some("one")
 }
 
-fn own_framing(protocol: &Protocol) -> Option<String> {
-    FramingValue::of_protocol(&protocol.parameters).map(|framing| framing.name.to_string())
+fn own_envelope(protocol: &Protocol) -> Option<String> {
+    EnvelopeValue::of_protocol(&protocol.parameters).map(|envelope| envelope.name.to_string())
 }
 
 fn own_handshake(protocol: &Protocol) -> Option<HandshakeValue> {
@@ -488,7 +488,7 @@ fn describe_handshake(handshake: &HandshakeValue) -> String {
 }
 
 /// Every error of the package's connection sets, none stopping the rest:
-/// what its protocols write, what `connections` says, and the encodings of
+/// what its protocols write, what `connections` says, and the wire entries of
 /// each set. A package with no `@connection` has no sets, so nothing is
 /// checked but a `connections` table, whose every entry names a set no
 /// protocol is in.
@@ -547,16 +547,16 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         // is said of it.
         if !runs_on_a_connection(protocol, package) {
             used.extend(names.iter().map(|n| n.text.clone()));
-            let framing = own_framing(protocol).unwrap_or_else(|| package.wire.framing.clone());
-            let title = official::title(EncodingKind::Framing, &framing)
-                .unwrap_or(&framing)
+            let envelope = own_envelope(protocol).unwrap_or_else(|| package.wire.envelope.clone());
+            let title = official::title(WireKind::Envelope, &envelope)
+                .unwrap_or(&envelope)
                 .to_string();
             push(
                 Some(protocol.schema),
                 Diagnostic::new(
                     NOT_ON_A_CONNECTION,
                     format!(
-                        "protocol `{}` runs on no connection (its framing, {title}, carries one protocol \
+                        "protocol `{}` runs on no connection (its envelope, {title}, carries one protocol \
                          per transport), so it can't be in a set",
                         protocol.name
                     ),
@@ -627,42 +627,42 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
                     );
                 }
             }
-            // The encodings are the set's, so each set is judged once.
+            // The wire entries are the set's, so each set is judged once.
             if set_checked.insert(set.text.clone()) {
-                let set_encodings = effective(&set.text, package);
-                if let Some(why) = framing_problem(&set_encodings.framing, package.encodings) {
+                let set_wire = effective(&set.text, package);
+                if let Some(why) = envelope_problem(&set_wire.envelope, package.wire_entries) {
                     push(
                         Some(protocol.schema),
                         Diagnostic::new(
-                            UNSUPPORTED_ENCODING,
+                            UNSUPPORTED_WIRE,
                             format!(
-                                "set `{}` can't have the framing `{}` ({}): {why}",
+                                "set `{}` can't have the envelope `{}` ({}): {why}",
                                 set.text,
-                                set_encodings.framing,
-                                set_encodings.framing_from.whose()
+                                set_wire.envelope,
+                                set_wire.envelope_from.whose()
                             ),
                         )
                         .with_context(context.clone())
-                        .with_help(fix_with_supported(package.encodings))
+                        .with_help(fix_with_supported(package.wire_entries))
                         .with_span(set.span),
                     );
                 }
                 if let Some(why) =
-                    handshake_problem(&set_encodings.handshake.name, package.encodings)
+                    handshake_problem(&set_wire.handshake.name, package.wire_entries)
                 {
                     push(
                         Some(protocol.schema),
                         Diagnostic::new(
-                            UNSUPPORTED_ENCODING,
+                            UNSUPPORTED_WIRE,
                             format!(
                                 "set `{}` can't have the handshake `{}` ({}): {why}",
                                 set.text,
-                                set_encodings.handshake.name,
-                                set_encodings.handshake_from.whose()
+                                set_wire.handshake.name,
+                                set_wire.handshake_from.whose()
                             ),
                         )
                         .with_context(context.clone())
-                        .with_help(fix_with_supported(package.encodings))
+                        .with_help(fix_with_supported(package.wire_entries))
                         .with_span(set.span),
                     );
                 }
@@ -670,69 +670,69 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         }
 
         // What the protocol pins of its own has to be a set's too: a
-        // framing or handshake no set can have is refused as that, and one a
+        // envelope or handshake no set can have is refused as that, and one a
         // set can have has to be the set's.
         let effectives: Vec<(&SetName, Effective)> = sets
             .iter()
             .map(|s| (*s, effective(&s.text, package)))
             .collect();
 
-        if let Some(framing) = own_framing(protocol) {
-            if let Some(why) = framing_problem(&framing, package.encodings) {
+        if let Some(envelope) = own_envelope(protocol) {
+            if let Some(why) = envelope_problem(&envelope, package.wire_entries) {
                 push(
                     Some(protocol.schema),
                     Diagnostic::new(
-                        UNSUPPORTED_ENCODING,
+                        UNSUPPORTED_WIRE,
                         format!(
-                            "protocol `{}` writes the framing `{framing}` in `@framing`, which a set can't have: {why}",
+                            "protocol `{}` writes the envelope `{envelope}` in `@envelope`, which a set can't have: {why}",
                             protocol.name
                         ),
                     )
                     .with_context(context.clone())
                     .with_help(format!(
-                        "remove `@framing` so the protocol takes its set's, or give it a framing a set can have. {}",
-                        fix_with_supported(package.encodings)
+                        "remove `@envelope` so the protocol takes its set's, or give it an envelope a set can have. {}",
+                        fix_with_supported(package.wire_entries)
                     ))
                     .with_span(protocol.span),
                 );
             } else {
-                // Sets whose framing is one a set can have, which it is held to.
+                // Sets whose envelope is one a set can have, which it is held to.
                 let comparable: Vec<&(&SetName, Effective)> = effectives
                     .iter()
-                    .filter(|(_, e)| framing_problem(&e.framing, package.encodings).is_none())
+                    .filter(|(_, e)| envelope_problem(&e.envelope, package.wire_entries).is_none())
                     .collect();
                 let differing: Vec<&str> = comparable
                     .iter()
-                    .filter(|(_, e)| e.framing != framing)
+                    .filter(|(_, e)| e.envelope != envelope)
                     .map(|(s, _)| s.text.as_str())
                     .collect();
                 if !differing.is_empty() {
                     let own_sets_differ = comparable
                         .windows(2)
-                        .any(|pair| pair[0].1.framing != pair[1].1.framing);
+                        .any(|pair| pair[0].1.envelope != pair[1].1.envelope);
                     push(
                         Some(protocol.schema),
                         mismatch(
                             protocol,
                             if own_sets_differ {
                                 format!(
-                                    "protocol `{}` is in sets whose framings differ, so it can't write its own \
-                                     `@framing`",
+                                    "protocol `{}` is in sets whose envelopes differ, so it can't write its own \
+                                     `@envelope`",
                                     protocol.name
                                 )
                             } else {
                                 format!(
-                                    "protocol `{}` writes the framing `{framing}`, which isn't its set's: {}",
+                                    "protocol `{}` writes the envelope `{envelope}`, which isn't its set's: {}",
                                     protocol.name,
                                     comparable
                                         .iter()
                                         .filter(|(s, _)| differing.contains(&s.text.as_str()))
-                                        .map(|(s, e)| format!("set `{}` has `{}`", s.text, e.framing))
+                                        .map(|(s, e)| format!("set `{}` has `{}`", s.text, e.envelope))
                                         .collect::<Vec<_>>()
                                         .join(", ")
                                 )
                             },
-                            "framing",
+                            "envelope",
                         ),
                     );
                 }
@@ -740,11 +740,11 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         }
 
         if let Some(handshake) = own_handshake(protocol) {
-            if let Some(why) = handshake_problem(&handshake.name, package.encodings) {
+            if let Some(why) = handshake_problem(&handshake.name, package.wire_entries) {
                 push(
                     Some(protocol.schema),
                     Diagnostic::new(
-                        UNSUPPORTED_ENCODING,
+                        UNSUPPORTED_WIRE,
                         format!(
                             "protocol `{}` writes the handshake {} in `@handshake`, which a set can't have: {why}",
                             protocol.name,
@@ -754,7 +754,7 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
                     .with_context(context.clone())
                     .with_help(format!(
                         "remove `@handshake` so the protocol takes its set's, or give it a handshake a set can have. {}",
-                        fix_with_supported(package.encodings)
+                        fix_with_supported(package.wire_entries)
                     ))
                     .with_span(protocol.span),
                 );
@@ -764,7 +764,7 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
                 let comparable: Vec<&(&SetName, Effective)> = effectives
                     .iter()
                     .filter(|(_, e)| {
-                        handshake_problem(&e.handshake.name, package.encodings).is_none()
+                        handshake_problem(&e.handshake.name, package.wire_entries).is_none()
                     })
                     .collect();
                 let differing: Vec<&&(&SetName, Effective)> = comparable
@@ -835,7 +835,7 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
 }
 
 fn mismatch(protocol: &Protocol, message: String, part: &str) -> Diagnostic {
-    Diagnostic::new(ENCODING_MISMATCH, message)
+    Diagnostic::new(WIRE_MISMATCH, message)
         .with_context(format!("protocol '{}'", protocol.name))
         .with_help(format!(
             "remove the protocol's own `@{part}`, which its set's applies to it, or change the set's `{part}` in \
@@ -892,29 +892,29 @@ mod tests {
         assert_eq!(pascal_case("admin_api2"), "AdminApi2");
     }
 
-    /// The rule is the facts': it holds today's encodings to what the
+    /// The rule is the facts': it holds today's wire entries to what the
     /// specification's profiles state, and no name decides it.
     #[test]
-    fn what_a_set_needs_is_read_from_the_facts_of_the_official_encodings() {
-        let encodings = Encodings::default();
+    fn what_a_set_needs_is_read_from_the_facts_of_the_official_wire() {
+        let wire_entries = WireEntries::default();
         assert_eq!(
-            supported(EncodingKind::Handshake, &encodings),
-            ["comline@2"]
+            supported(WireKind::Handshake, &wire_entries),
+            ["comline.handshake@2"]
         );
-        assert_eq!(supported(EncodingKind::Framing, &encodings), ["datagram@3"]);
-        assert!(handshake_problem("comline@1", &encodings)
+        assert_eq!(supported(WireKind::Envelope, &wire_entries), ["comline.call@3"]);
+        assert!(handshake_problem("comline.handshake@1", &wire_entries)
             .unwrap()
             .contains("whole_schema"));
-        assert!(handshake_problem("none", &encodings)
+        assert!(handshake_problem("none", &wire_entries)
             .unwrap()
             .contains("no profile"));
-        assert!(framing_problem("datagram@2", &encodings)
+        assert!(envelope_problem("comline.call@2", &wire_entries)
             .unwrap()
             .contains("`calls` is `by_index`"));
-        assert!(framing_problem("datagram", &encodings)
+        assert!(envelope_problem("comline.call@1", &wire_entries)
             .unwrap()
             .contains("`directions` is `one`"));
-        assert!(framing_problem("jsonrpc", &encodings)
+        assert!(envelope_problem("jsonrpc", &wire_entries)
             .unwrap()
             .contains("`protocol` is `unnamed`"));
     }

@@ -25,7 +25,7 @@ comline-core-stdlib = { path = "../core_stdlib", version = "0.1.0" }
 # decoded with, and what the live types are held to. In the IR-only build too.
 comline-ir-formats = { path = "formats" }
 # The specification's catalog of shared names: guarantees, facts and their
-# values, the official encodings' aliases and frozen spellings. no_std and
+# values, the official wire entries' aliases and frozen spellings. no_std and
 # dependency-free, so the IR-only build has it too.
 comline-catalog = { git = "https://github.com/ComlineProject/specification", rev = "dd9d1bf0a56f44b35dc6b9e7ef121350e7a63c72" }
 
@@ -50,7 +50,7 @@ serde_derive = "1.0.164"
 rust-sitter = { version = "0.4.5", optional = true }                       # Pure Rust incremental parser with tree-sitter
 chumsky = { version = "0.9.2", optional = true }                           # Kept for potential error recovery helpers
 ariadne = { version = "0.3.0", features = ["auto-color"], optional = true } # Error reporting
-serde_json = "1"                                            # Encoding profiles (JSON)
+serde_json = "1"                                            # Wire entry profiles (JSON)
 ciborium = "0.2"                                            # Name-tagged binary serialization for CAS (not position-based like bincode)
 
 toml_edit = { version = "0.21.0", optional = true }

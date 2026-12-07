@@ -4,13 +4,13 @@ use super::value::{SettingsDict, SettingsValue};
 
 /// The annotation Comline forbids out of the box, and why.
 ///
-/// `@framing` changes a protocol's wire-level framing (`jsonrpc` vs
-/// `datagram`), which an organization should opt into deliberately rather
+/// `@envelope` changes a protocol's wire-level envelope (`jsonrpc` vs
+/// `comline.call`), which an organization should opt into deliberately rather
 /// than have any protocol silently flip on its own. `@unverified` gives up
 /// guarantees peers rely on, which is the same kind of deliberate choice.
-const FORBIDDEN_BY_DEFAULT: &[&str] = &["framing", "unverified"];
+const FORBIDDEN_BY_DEFAULT: &[&str] = &["envelope", "unverified"];
 
-/// Comline's built-in default policy: `@framing` and `@unverified` are
+/// Comline's built-in default policy: `@envelope` and `@unverified` are
 /// forbidden until some level explicitly sets
 /// `annotations.<key>.allowed = true`. Every other annotation and validator
 /// stays allowed by default.
@@ -34,10 +34,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn framing_is_forbidden_by_default() {
+    fn envelope_is_forbidden_by_default() {
         let dict = built_in();
         assert_eq!(
-            dict.get_path("annotations.framing.allowed"),
+            dict.get_path("annotations.envelope.allowed"),
             Some(&SettingsValue::Bool(false))
         );
     }

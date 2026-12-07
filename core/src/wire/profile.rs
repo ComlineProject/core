@@ -1,4 +1,4 @@
-//! The profile schema: what an encoding's `profile` file says about how it
+//! The profile schema: what a wire entry's `profile` file says about how it
 //! encodes, as facts the version comparison turns into bumps.
 //!
 //! A pinned copy of `Profile`, `ProfileKind`, `Fact` and the fact list from
@@ -9,10 +9,10 @@
 //! checks that a declared profile is one. When the profile format moves, this
 //! copy moves with it, and the rev above changes. The fact list isn't part of
 //! that copy: it's the catalog's (`comline-catalog`), so a fact the
-//! specification adds, like 0.11's framing fact `protocol`, is known here once
+//! specification adds, like 0.11's envelope fact `protocol`, is known here once
 //! the catalog is pinned at it.
 //!
-//! A handshake's facts, `schema_agreement` and `encoding_agreement`, are
+//! A handshake's facts, `schema_agreement` and `wire_agreement`, are
 //! what it establishes; one it doesn't state as `true` is given up
 //! ([`Profile::establishes`]).
 
@@ -27,7 +27,7 @@ use comline_catalog::fact;
 use serde_derive::{Deserialize, Serialize};
 
 
-/// An encoding's profile (`profiles/<name>.json`): facts about how it
+/// A wire entry's profile (`profiles/<name>.json`): facts about how it
 /// encodes, which the version comparison turns into bumps. Each fact names
 /// the vector cases that prove it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,7 +45,7 @@ pub struct Profile {
 #[serde(rename_all = "snake_case")]
 pub enum ProfileKind {
     Format,
-    Framing,
+    Envelope,
     /// A handshake: what it establishes between the two ends. A fact it
     /// leaves out, or states `false`, isn't established.
     Handshake,
@@ -104,7 +104,7 @@ impl ProfileKind {
     pub fn catalog_kind(self) -> comline_catalog::Kind {
         match self {
             ProfileKind::Format => comline_catalog::Kind::Format,
-            ProfileKind::Framing => comline_catalog::Kind::Framing,
+            ProfileKind::Envelope => comline_catalog::Kind::Envelope,
             ProfileKind::Handshake => comline_catalog::Kind::Handshake,
         }
     }
@@ -128,10 +128,9 @@ impl Profile {
             serde_json::from_slice(bytes).map_err(|e| format!("it isn't a profile: {e}"))?;
         for (fact, stated) in &profile.facts {
             let Some(known) = profile.kind.facts().find(|known| known.id == fact) else {
-                return Err(format!(
-                    "it states `{fact}`, which isn't a fact of a {} profile",
-                    profile.kind.as_str()
-                ));
+                let kind = profile.kind.as_str();
+                let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                return Err(format!("it states `{fact}`, which isn't a fact of {article} {kind} profile"));
             };
             if !known.allows(&stated.value) {
                 return Err(format!(
@@ -149,31 +148,31 @@ impl Profile {
         Ok(profile)
     }
 
-    /// The grammar a framing writes a payload into (`payload`) or a format
-    /// writes in (`output`), if any: `None` for a framing that carries a
+    /// The grammar an envelope writes a payload into (`payload`) or a format
+    /// writes in (`output`), if any: `None` for an envelope that carries a
     /// payload as bytes, and for a format that writes bytes.
     pub fn grammar(&self) -> Option<String> {
         let (fact, none) = match self.kind {
             ProfileKind::Format => (fact::OUTPUT, "bytes"),
-            ProfileKind::Framing => (fact::PAYLOAD, "opaque"),
+            ProfileKind::Envelope => (fact::PAYLOAD, "opaque"),
             ProfileKind::Handshake => return None,
         };
         self.facts.get(fact).map(|f| f.value.clone()).filter(|value| value != none)
     }
 
-    /// Whether a framing's request frame names the protocol it calls into
+    /// Whether an envelope's request frame names the protocol it calls into
     /// (`protocol`): `Some(true)` for `named`, `Some(false)` for `unnamed`,
-    /// and `None` for a profile that isn't a framing's, or states some other
+    /// and `None` for a profile that isn't an envelope's, or states some other
     /// value. A connection may carry several protocols only where it does.
     pub fn names_protocol(&self) -> Option<bool> {
-        self.framing_fact_is(fact::PROTOCOL, "named", "unnamed")
+        self.envelope_fact_is(fact::PROTOCOL, "named", "unnamed")
     }
 
-    /// Whether a framing carries calls both ways on one transport
+    /// Whether an envelope carries calls both ways on one transport
     /// (`directions`): `Some(true)` for `both`, `Some(false)` for `one`, and
-    /// `None` for a profile that isn't a framing's, or states some other value.
+    /// `None` for a profile that isn't an envelope's, or states some other value.
     pub fn both_directions(&self) -> Option<bool> {
-        self.framing_fact_is(fact::DIRECTIONS, "both", "one")
+        self.envelope_fact_is(fact::DIRECTIONS, "both", "one")
     }
 
     /// What a handshake compares to judge two ends' schemas
@@ -200,10 +199,10 @@ impl Profile {
         self.schema_comparison().map(|value| value == "per_protocol")
     }
 
-    /// A framing's two-valued `fact`: `Some(true)` when it states `yes`,
+    /// An envelope's two-valued `fact`: `Some(true)` when it states `yes`,
     /// `Some(false)` when it states `no`, else `None`.
-    fn framing_fact_is(&self, fact: &str, yes: &str, no: &str) -> Option<bool> {
-        if self.kind != ProfileKind::Framing {
+    fn envelope_fact_is(&self, fact: &str, yes: &str, no: &str) -> Option<bool> {
+        if self.kind != ProfileKind::Envelope {
             return None;
         }
         match self.facts.get(fact)?.value.as_str() {
@@ -213,14 +212,14 @@ impl Profile {
         }
     }
 
-    /// What a framing states as `fact`; `None` for one this kind doesn't state.
+    /// What an envelope states as `fact`; `None` for one this kind doesn't state.
     pub fn stated(&self, fact: &str) -> Option<String> {
         self.facts.get(fact).map(|f| f.value.clone())
     }
 
     /// The guarantees a handshake's profile states as established (its
     /// facts that are `true`, each establishing the guarantee the catalog
-    /// names), sorted. Empty for a format or framing.
+    /// names), sorted. Empty for a format or envelope.
     pub fn establishes(&self) -> Vec<Guarantee> {
         if self.kind != ProfileKind::Handshake {
             return vec![];
@@ -265,7 +264,7 @@ mod tests {
             (fact::PAYLOAD, "opaque"),
             (fact::PAYLOAD, "json"),
             (fact::SCHEMA_AGREEMENT, "true"),
-            (fact::ENCODING_AGREEMENT, "true"),
+            (fact::WIRE_AGREEMENT, "true"),
             (fact::SCHEMA_COMPARISON, "per_protocol"),
             (fact::SCHEMA_COMPARISON, "whole_schema"),
         ];
@@ -277,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_profile_is_held_to_the_catalogs_facts() {
-        let profile = |facts: &str| format!(r#"{{ "name": "x@1", "kind": "framing", "facts": {{ {facts} }} }}"#);
+        let profile = |facts: &str| format!(r#"{{ "name": "x@1", "kind": "envelope", "facts": {{ {facts} }} }}"#);
         let fact = |name: &str, value: &str| format!(r#""{name}": {{ "value": "{value}", "proven_by": ["x/a"] }}"#);
         let all = [
             fact("calls", "by_name"),
@@ -300,6 +299,6 @@ mod tests {
 
         let extra = [all.join(", "), fact("struct_fields", "by_name")];
         let error = Profile::parse(profile(&extra.join(", ")).as_bytes()).unwrap_err();
-        assert_eq!(error, "it states `struct_fields`, which isn't a fact of a framing profile");
+        assert_eq!(error, "it states `struct_fields`, which isn't a fact of an envelope profile");
     }
 }

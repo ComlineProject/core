@@ -176,6 +176,17 @@ A `config` blob is a list of `ConfigUnit`, in the order the config was frozen:
 | `Encoding` | `name`, `kind` (`format`, `framing` or `handshake`), `profile_hash`, `map: { name: { type, package?, version? } }`, `establishes: [Guarantee]` and `has_vectors` (*defaults*), `grammar?`, `calls?`, `directions?` (*defaults, skipped when absent*), `facts: { name: value }` (*default, skipped when empty*) |
 | `Unverified(ConfigValue)` | |
 
+The names in this format are the ones stored, from before specification
+0.17's envelope rename (core#341): `Wire.framing`, `Encoding` and its kind
+`framing`, the guarantees `EncodingAgreement` and `EncodingConformance` (and
+`encoding_agreement`, `encoding_conformance` as keys), the annotation
+`framing` and `settings.annotations.framing`, and the wire names `datagram`,
+`datagram@2`, `datagram@3`, `comline@1`, `comline@2`, `packed@1` and
+`jsonrpc` (the catalog's `frozen_as`). Core reads them as the new names
+(`envelope`, `WireDeclaration`, `wire_agreement`, `comline.call@3`, ...) and
+writes them back as these: `core/src/wire/frozen.rs` is that boundary, and
+format 4 (core#319) stores the new names.
+
 ### How deep a value nests
 
 Every blob is CBOR, and a reader of this format reads at most **256 arrays and maps nested in one

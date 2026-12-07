@@ -1,0 +1,42 @@
+{
+  "name": "comline.call@3",
+  "kind": "envelope",
+  "facts": {
+    "calls": {
+      "value": "by_id",
+      "proven_by": [
+        "envelope-call3/request",
+        "envelope-call3/request-two-byte-numbers",
+        "envelope-call3/request-large-ids"
+      ]
+    },
+    "directions": {
+      "value": "both",
+      "proven_by": [
+        "envelope-call3/request",
+        "envelope-call3/response-ok",
+        "envelope-call3/reject-response-as-request",
+        "envelope-call3/reject-request-as-response"
+      ]
+    },
+    "errors": {
+      "value": "by_ordinal",
+      "proven_by": [
+        "envelope-call3/response-err"
+      ]
+    },
+    "payload": {
+      "value": "opaque",
+      "proven_by": [
+        "envelope-call3/request-params-msgpack",
+        "envelope-call3/request-params-packed"
+      ]
+    },
+    "protocol": {
+      "value": "named",
+      "proven_by": [
+        "envelope-call3/request-two-byte-protocol"
+      ]
+    }
+  }
+}

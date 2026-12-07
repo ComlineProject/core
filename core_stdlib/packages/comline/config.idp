@@ -1,5 +1,5 @@
-//! Comline's official encodings: the formats, framings and handshakes every
-//! package can use by their bare names (`packed@1`, `datagram@2`, ...).
+//! Comline's official wire entries: the formats, envelopes and handshakes every
+//! package can use by their bare or `comline.` names (`comline.packed@1`, `comline.call@2`, ...).
 //!
 //! Built into the toolchain like `std`: every package sees these declarations
 //! with no entry in `config.idp`, and only this package may declare a bare
@@ -7,91 +7,93 @@
 //!
 //! The profiles under `profiles/` are copied, without their `$schema`, from
 //! ComlineProject/specification `profiles/` at rev
-//! 3583aaa321aafc74a06e91cc059f4f71e4b30895 (spec 0.10), whose vectors prove
-//! them. `comline@1`'s and `comline@2`'s state that they establish
-//! schema and encoding agreement. `none` isn't declared: it's the absence of a handshake, not
+//! dd9d1bf0a56f44b35dc6b9e7ef121350e7a63c72 (spec 0.17), whose vectors prove
+//! them, keeping only their `name`, `kind` and `facts`. `comline.handshake@1`'s and `comline.handshake@2`'s state that they establish
+//! schema and wire agreement. `none` isn't declared: it's the absence of a handshake, not
 //! one, and establishes neither.
 //!
 //! The mappings are what the official generators emit today: comline-rust's
-//! `framing_for`/`format_type` and comline-typescript's `framing_for`/
+//! `envelope_for`/`format_type` and comline-typescript's `envelope_for`/
 //! `codec_class`. Rust's `comline-runtime` is pinned by git rev, not by a
 //! version, so its mappings name no version. TypeScript has no MessagePack
-//! codec, so `msgpack@1` has no TypeScript mapping. `datagram@3` and
-//! `comline@2` are available, not defaults, and comline-typescript has neither
+//! codec, so `msgpack@1` has no TypeScript mapping. `comline.call@3` and
+//! `comline.handshake@2` are available, not defaults, and comline-typescript has neither
 //! yet: their TypeScript mappings name the types it will add.
 congregation comline
 specification_version = 1
 
-encodings = {
-    "packed@1" = {
-        kind = "format"
-        profile = "profiles/packed@1.json"
-        map = {
-            rust = { type = "comline_runtime::format::Packed" package = "comline-runtime" }
-            typescript = { type = "PackedCodec" package = "@comline/runtime" version = "^0.1.0" }
+wire = {
+    declares = {
+        "comline.packed@1" = {
+            kind = "format"
+            profile = "profiles/comline.packed@1.json"
+            map = {
+                rust = { type = "comline_runtime::format::Packed" package = "comline-runtime" }
+                typescript = { type = "PackedCodec" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "json@1" = {
-        kind = "format"
-        profile = "profiles/json@1.json"
-        map = {
-            rust = { type = "comline_runtime::format::Json" package = "comline-runtime" }
-            typescript = { type = "JsonCodec" package = "@comline/runtime" version = "^0.1.0" }
+        "json@1" = {
+            kind = "format"
+            profile = "profiles/json@1.json"
+            map = {
+                rust = { type = "comline_runtime::format::Json" package = "comline-runtime" }
+                typescript = { type = "JsonCodec" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "msgpack@1" = {
-        kind = "format"
-        profile = "profiles/msgpack@1.json"
-        map = {
-            rust = { type = "comline_runtime::format::MsgPack" package = "comline-runtime" }
+        "msgpack@1" = {
+            kind = "format"
+            profile = "profiles/msgpack@1.json"
+            map = {
+                rust = { type = "comline_runtime::format::MsgPack" package = "comline-runtime" }
+            }
         }
-    }
-    "jsonrpc@1" = {
-        kind = "framing"
-        profile = "profiles/jsonrpc@1.json"
-        map = {
-            rust = { type = "comline_runtime::framing::JsonRpcFraming" package = "comline-runtime" }
-            typescript = { type = "JsonRpcFraming" package = "@comline/runtime" version = "^0.1.0" }
+        "jsonrpc@1" = {
+            kind = "envelope"
+            profile = "profiles/jsonrpc@1.json"
+            map = {
+                rust = { type = "comline_runtime::envelope::JsonRpcEnvelope" package = "comline-runtime" }
+                typescript = { type = "JsonRpcEnvelope" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "datagram@1" = {
-        kind = "framing"
-        profile = "profiles/datagram@1.json"
-        map = {
-            rust = { type = "comline_runtime::contract::DatagramFraming" package = "comline-runtime" }
-            typescript = { type = "DatagramFraming" package = "@comline/runtime" version = "^0.1.0" }
+        "comline.call@1" = {
+            kind = "envelope"
+            profile = "profiles/comline.call@1.json"
+            map = {
+                rust = { type = "comline_runtime::contract::Call1Envelope" package = "comline-runtime" }
+                typescript = { type = "Call1Envelope" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "datagram@2" = {
-        kind = "framing"
-        profile = "profiles/datagram@2.json"
-        map = {
-            rust = { type = "comline_runtime::contract::Datagram2Framing" package = "comline-runtime" }
-            typescript = { type = "Datagram2Framing" package = "@comline/runtime" version = "^0.1.0" }
+        "comline.call@2" = {
+            kind = "envelope"
+            profile = "profiles/comline.call@2.json"
+            map = {
+                rust = { type = "comline_runtime::contract::Call2Envelope" package = "comline-runtime" }
+                typescript = { type = "Call2Envelope" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "datagram@3" = {
-        kind = "framing"
-        profile = "profiles/datagram@3.json"
-        map = {
-            rust = { type = "comline_runtime::contract::Datagram3Framing" package = "comline-runtime" }
-            typescript = { type = "Datagram3Framing" package = "@comline/runtime" version = "^0.1.0" }
+        "comline.call@3" = {
+            kind = "envelope"
+            profile = "profiles/comline.call@3.json"
+            map = {
+                rust = { type = "comline_runtime::contract::Call3Envelope" package = "comline-runtime" }
+                typescript = { type = "Call3Envelope" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "comline@1" = {
-        kind = "handshake"
-        profile = "profiles/comline@1.json"
-        map = {
-            rust = { type = "comline_runtime::handshake::ComlineHandshake" package = "comline-runtime" }
-            typescript = { type = "ComlineHandshake" package = "@comline/runtime" version = "^0.1.0" }
+        "comline.handshake@1" = {
+            kind = "handshake"
+            profile = "profiles/comline.handshake@1.json"
+            map = {
+                rust = { type = "comline_runtime::handshake::Handshake1" package = "comline-runtime" }
+                typescript = { type = "Handshake1" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
-    }
-    "comline@2" = {
-        kind = "handshake"
-        profile = "profiles/comline@2.json"
-        map = {
-            rust = { type = "comline_runtime::handshake::comline2::Comline2Handshake" package = "comline-runtime" }
-            typescript = { type = "Comline2Handshake" package = "@comline/runtime" version = "^0.1.0" }
+        "comline.handshake@2" = {
+            kind = "handshake"
+            profile = "profiles/comline.handshake@2.json"
+            map = {
+                rust = { type = "comline_runtime::handshake::v2::Handshake2" package = "comline-runtime" }
+                typescript = { type = "Handshake2" package = "@comline/runtime" version = "^0.1.0" }
+            }
         }
     }
 }

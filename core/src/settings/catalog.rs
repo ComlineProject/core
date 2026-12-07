@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn hover_on_a_written_key_still_resolves_to_its_prose() {
-        let segments = ["annotations", "framing", "allowed"];
+        let segments = ["annotations", "envelope", "allowed"];
         let m = match_path(&segments).unwrap();
         let doc = doc_for(&m);
         assert_eq!(doc.key_pattern, "annotations.<name>.allowed");

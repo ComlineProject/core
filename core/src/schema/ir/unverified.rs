@@ -4,16 +4,16 @@
 //! The author writes only the marker and the reason; core works out which
 //! [`Guarantee`]s are given up, from what it already knows ([`given_up`]):
 //!
-//! - **The handshake** establishes schema and encoding agreement only where
-//!   its profile states them (`schema_agreement`, `encoding_agreement`,
-//!   frozen on its declaration as `establishes`). `comline@1`'s states both;
+//! - **The handshake** establishes schema and wire agreement only where
+//!   its profile states them (`schema_agreement`, `wire_agreement`,
+//!   frozen on its declaration as `establishes`). `comline.handshake@1`'s states both;
 //!   `none` establishes neither; a custom handshake establishes what its
 //!   profile states, and an undeclared one nothing.
-//! - **The format and framing** keep encoding conformance only when they
+//! - **The format and envelope** keep wire conformance only when they
 //!   ship conformance vectors (`has_vectors` on the declaration). Official
-//!   encodings always do.
+//!   wire entries always do.
 //!
-//! - **`comline@2`'s `same_version_differs = warn`** connects to a peer of the
+//! - **`comline.handshake@2`'s `same_version_differs = warn`** connects to a peer of the
 //!   same version with another shape, so it gives up version honesty. Its other
 //!   policies only choose what happens to a difference both ends can see, and
 //!   give up nothing.
@@ -35,7 +35,7 @@
 //! (`unverified = { schema_agreement = "..." }`), under the same gate as the
 //! annotation. It covers only a cause that comes from a package setting, and
 //! only for a protocol that takes that setting rather than writing its own
-//! (`@handshake`, `@framing`): [`Inherits`]. A guarantee the catalog doesn't
+//! (`@handshake`, `@envelope`): [`Inherits`]. A guarantee the catalog doesn't
 //! give package scope (`bounded_size`) is never covered. A protocol is
 //! acknowledged for what its own marker covers and what the package covers
 //! for it; the latter is frozen with it, restricted to those guarantees
@@ -54,10 +54,10 @@
 pub mod chain;
 pub mod pin;
 
-use crate::encodings::{official, EncodingKind};
+use crate::wire::{official, WireKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::idl::annotations::{self, DEFAULT_FORMAT, DEFAULT_FRAMING, FORMAT_JSON, HANDSHAKE_NONE, IMPLICIT_FRAMING, IMPLICIT_HANDSHAKE};
+use crate::schema::idl::annotations::{self, DEFAULT_FORMAT, DEFAULT_ENVELOPE, FORMAT_JSON, HANDSHAKE_NONE, IMPLICIT_ENVELOPE, IMPLICIT_HANDSHAKE};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use comline_catalog::fact;
 
@@ -165,56 +165,56 @@ pub fn acknowledge(parameters: &mut Vec<FrozenUnit>, more: impl IntoIterator<Ite
 }
 
 /// What a protocol takes from the package's settings rather than writing
-/// itself, decided before the package's handshake and framing are frozen into
+/// itself, decided before the package's handshake and envelope are frozen into
 /// it ([`inherits`]): once they are, they read as the protocol's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Inherits {
     /// It writes no `@handshake`: the package's, or its default, applies.
     pub handshake: bool,
-    /// It writes no `@framing`: the package's, or its default, applies.
-    pub framing: bool,
+    /// It writes no `@envelope`: the package's, or its default, applies.
+    pub envelope: bool,
 }
 
 /// What the guarantee check reads besides a protocol's own parameters: the
-/// encoding declarations it can see (the package's own and its
+/// wire entry declarations it can see (the package's own and its
 /// dependencies'; the official ones are always seen), and the package's
 /// `wire` defaults for a protocol that doesn't name its own.
 ///
-/// [`Encodings::of`] a package is complete: a name it can't find is
+/// [`WireEntries::of`] a package is complete: a name it can't find is
 /// undeclared, which establishes nothing and has no vectors. The default
-/// knows only the official encodings and is incomplete: a name it can't
+/// knows only the official wire entries and is incomplete: a name it can't
 /// find is skipped, since it can't say (an editor's view, or the IR on its
 /// own). The build always judges with a complete one.
 #[derive(Debug, Clone, Default)]
-pub struct Encodings<'a> {
-    /// `FrozenUnit::Encoding` declarations, own and dependencies'.
+pub struct WireEntries<'a> {
+    /// `FrozenUnit::Wire entry` declarations, own and dependencies'.
     pub declared: Vec<&'a ConfigUnit>,
     /// The package's `wire.format`, if it declares one.
     pub format: Option<&'a str>,
-    /// The package's `wire.framing`, if it declares one.
-    pub framing: Option<&'a str>,
+    /// The package's `wire.envelope`, if it declares one.
+    pub envelope: Option<&'a str>,
     /// Whether `declared` holds every declaration the package can see.
     pub complete: bool,
 }
 
-impl<'a> Encodings<'a> {
+impl<'a> WireEntries<'a> {
     /// What the frozen configs say: `own`'s declarations and wire, and the
     /// declarations of `dependencies`' (each one's whole frozen config).
     /// `complete` is whether those are every config the package has: pass
     /// `false` where one couldn't be had (a stored version that didn't keep
     /// it, core#251), and a name that isn't found reads as unknown, never as
-    /// undeclared. `framing` is `own`'s `wire.framing` as written, `None`
+    /// undeclared. `envelope` is `own`'s `wire.envelope` as written, `None`
     /// where it states none.
     pub fn from_config(
         own: &'a [ConfigUnit],
         dependencies: impl IntoIterator<Item = &'a [ConfigUnit]>,
         complete: bool,
     ) -> Self {
-        let (format, framing) = crate::package::config::ir::frozen::wire(own);
-        Encodings {
+        let (format, envelope) = crate::package::config::ir::frozen::wire(own);
+        WireEntries {
             declared: own.iter().chain(dependencies.into_iter().flatten()).collect(),
             format,
-            framing,
+            envelope,
             complete,
         }
     }
@@ -225,17 +225,17 @@ impl<'a> Encodings<'a> {
     pub fn of(context: &'a crate::package::config::ir::context::ProjectContext) -> Self {
         let own = context.config_frozen.as_deref().unwrap_or(&[]);
         let dependencies = context.dependency_configs.iter().map(|(_, units)| units.as_slice());
-        let mut encodings = Self::from_config(own, dependencies, true);
+        let mut wire_entries = Self::from_config(own, dependencies, true);
         // What the package compiles to: core's default where it states none.
-        encodings.framing = Some(encodings.framing.unwrap_or(DEFAULT_FRAMING));
-        encodings
+        wire_entries.envelope = Some(wire_entries.envelope.unwrap_or(DEFAULT_ENVELOPE));
+        wire_entries
     }
 
     /// The declaration of `name` as a `kind`: the package's, a
     /// dependency's, or an official one.
-    pub fn find(&self, kind: EncodingKind, name: &str) -> Option<&'a ConfigUnit> {
+    pub fn find(&self, kind: WireKind, name: &str) -> Option<&'a ConfigUnit> {
         let declares = |unit: &&ConfigUnit| {
-            matches!(unit, ConfigUnit::Encoding { name: n, kind: k, .. } if n == name && *k == kind)
+            matches!(unit, ConfigUnit::WireDeclaration { name: n, kind: k, .. } if n == name && *k == kind)
         };
         self.declared
             .iter()
@@ -248,26 +248,26 @@ impl<'a> Encodings<'a> {
 /// The grammar `name` writes in or into ([`Profile::grammar`]), or `None` if it
 /// has none or isn't known here.
 ///
-/// [`Profile::grammar`]: crate::encodings::Profile::grammar
-fn grammar(kind: EncodingKind, name: &str, encodings: &Encodings) -> Option<String> {
+/// [`Profile::grammar`]: crate::wire::Profile::grammar
+fn grammar(kind: WireKind, name: &str, wire_entries: &WireEntries) -> Option<String> {
     if let Some(profile) = official::profile(kind, name) {
         return profile.grammar();
     }
-    match encodings.find(kind, name) {
-        Some(ConfigUnit::Encoding { grammar, .. }) => grammar.clone(),
+    match wire_entries.find(kind, name) {
+        Some(ConfigUnit::WireDeclaration { grammar, .. }) => grammar.clone(),
         _ => None,
     }
 }
 
-/// What the framing `name` states as `fact`, or `None` if it isn't known here.
-pub(crate) fn framing_fact(name: &str, fact: &str, encodings: &Encodings) -> Option<String> {
-    if let Some(profile) = official::profile(EncodingKind::Framing, name) {
+/// What the envelope `name` states as `fact`, or `None` if it isn't known here.
+pub(crate) fn envelope_fact(name: &str, fact: &str, wire_entries: &WireEntries) -> Option<String> {
+    if let Some(profile) = official::profile(WireKind::Envelope, name) {
         return profile.stated(fact);
     }
-    match encodings.find(EncodingKind::Framing, name) {
-        Some(ConfigUnit::Encoding { facts, .. }) if !facts.is_empty() => facts.get(fact).cloned(),
+    match wire_entries.find(WireKind::Envelope, name) {
+        Some(ConfigUnit::WireDeclaration { facts, .. }) if !facts.is_empty() => facts.get(fact).cloned(),
         // Frozen before `facts`: only these two were.
-        Some(ConfigUnit::Encoding { calls, directions, .. }) => match fact {
+        Some(ConfigUnit::WireDeclaration { calls, directions, .. }) => match fact {
             fact::CALLS => calls.clone(),
             fact::DIRECTIONS => directions.clone(),
             _ => None,
@@ -276,55 +276,55 @@ pub(crate) fn framing_fact(name: &str, fact: &str, encodings: &Encodings) -> Opt
     }
 }
 
-/// Whether the framing `name` names its calls (`calls = by_name`), which is
+/// Whether the envelope `name` names its calls (`calls = by_name`), which is
 /// what `method_names` chooses how to do. One that isn't known counts only when
-/// these encodings can't say.
-pub fn names_calls(name: &str, encodings: &Encodings) -> bool {
-    match framing_fact(name, fact::CALLS, encodings) {
+/// these wire entries can't say.
+pub fn names_calls(name: &str, wire_entries: &WireEntries) -> bool {
+    match envelope_fact(name, fact::CALLS, wire_entries) {
         Some(calls) => calls == "by_name",
-        None => !encodings.complete,
+        None => !wire_entries.complete,
     }
 }
 
-/// Whether the framing `name` carries calls one way only (`directions = one`):
+/// Whether the envelope `name` carries calls one way only (`directions = one`):
 /// its frames don't say whether they're a request or a reply.
-pub fn one_way_only(name: &str, encodings: &Encodings) -> bool {
-    framing_fact(name, fact::DIRECTIONS, encodings).as_deref() == Some("one")
+pub fn one_way_only(name: &str, wire_entries: &WireEntries) -> bool {
+    envelope_fact(name, fact::DIRECTIONS, wire_entries).as_deref() == Some("one")
 }
 
-/// The format a package gets when it sets none, on the framing `name`: the one
-/// writing the grammar the framing writes a payload into, else core's default.
-pub fn default_format(name: &str, encodings: &Encodings) -> &'static str {
-    match grammar(EncodingKind::Framing, name, encodings).as_deref() {
+/// The format a package gets when it sets none, on the envelope `name`: the one
+/// writing the grammar the envelope writes a payload into, else core's default.
+pub fn default_format(name: &str, wire_entries: &WireEntries) -> &'static str {
+    match grammar(WireKind::Envelope, name, wire_entries).as_deref() {
         Some("json") => FORMAT_JSON,
         _ => DEFAULT_FORMAT,
     }
 }
 
-/// [`default_format`], or `None` where it can't be told: the framing `name`
-/// isn't one of the official ones and these encodings don't hold its
+/// [`default_format`], or `None` where it can't be told: the envelope `name`
+/// isn't one of the official ones and these wire entries don't hold its
 /// declaration, and they aren't complete, so a declaration that writes JSON
 /// may be where they can't see it.
-pub fn default_format_known(name: &str, encodings: &Encodings) -> Option<&'static str> {
-    let known = official::profile(EncodingKind::Framing, name).is_some()
-        || encodings.find(EncodingKind::Framing, name).is_some();
-    (known || encodings.complete).then(|| default_format(name, encodings))
+pub fn default_format_known(name: &str, wire_entries: &WireEntries) -> Option<&'static str> {
+    let known = official::profile(WireKind::Envelope, name).is_some()
+        || wire_entries.find(WireKind::Envelope, name).is_some();
+    (known || wire_entries.complete).then(|| default_format(name, wire_entries))
 }
 
-/// The framing, the grammar it writes payloads into and the format of a
-/// protocol that can't work: a framing that writes a payload into a grammar
-/// (JSON-RPC's is JSON), with a format that writes something else. A framing
-/// that carries bytes takes any format. This goes by the encodings' facts, so a
+/// The envelope, the grammar it writes payloads into and the format of a
+/// protocol that can't work: an envelope that writes a payload into a grammar
+/// (JSON-RPC's is JSON), with a format that writes something else. An envelope
+/// that carries bytes takes any format. This goes by the wire entries' facts, so a
 /// third party's are held to the same rule, and a package that sets no format
-/// gets its framing's default, which fits.
-pub fn misfit<'a>(parameters: &'a [FrozenUnit], encodings: &Encodings<'a>) -> Option<(&'a str, String, &'a str)> {
-    let format = encodings.format?;
-    let framing = framing(parameters, encodings);
-    let needs = grammar(EncodingKind::Framing, framing, encodings)?;
-    let declared = official::resolve(EncodingKind::Format, format).is_some()
-        || encodings.find(EncodingKind::Format, format).is_some();
-    let writes = grammar(EncodingKind::Format, format, encodings);
-    (declared && writes.as_deref() != Some(needs.as_str())).then_some((framing, needs, format))
+/// gets its envelope's default, which fits.
+pub fn misfit<'a>(parameters: &'a [FrozenUnit], wire_entries: &WireEntries<'a>) -> Option<(&'a str, String, &'a str)> {
+    let format = wire_entries.format?;
+    let envelope = envelope(parameters, wire_entries);
+    let needs = grammar(WireKind::Envelope, envelope, wire_entries)?;
+    let declared = official::resolve(WireKind::Format, format).is_some()
+        || wire_entries.find(WireKind::Format, format).is_some();
+    let writes = grammar(WireKind::Format, format, wire_entries);
+    (declared && writes.as_deref() != Some(needs.as_str())).then_some((envelope, needs, format))
 }
 
 /// The handshake a protocol's parameters select, canonical.
@@ -346,14 +346,14 @@ pub fn handshake(parameters: &[FrozenUnit]) -> &str {
         .unwrap_or(IMPLICIT_HANDSHAKE)
 }
 
-/// The framing a protocol uses, as written: its own `@framing` (either
+/// The envelope a protocol uses, as written: its own `@envelope` (either
 /// form), else the package's. A compiled protocol carries it unless it's
-/// [`annotations::IMPLICIT_FRAMING`], what an absent one has always meant.
-pub fn framing<'a>(parameters: &'a [FrozenUnit], encodings: &Encodings<'a>) -> &'a str {
+/// [`annotations::IMPLICIT_ENVELOPE`], what an absent one has always meant.
+pub fn envelope<'a>(parameters: &'a [FrozenUnit], wire_entries: &WireEntries<'a>) -> &'a str {
     parameters
         .iter()
         .find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == "framing" => match value {
+            FrozenUnit::Property { name, value } if name == "envelope" => match value {
                 ConfigValue::Str(v) => Some(v.as_str()),
                 ConfigValue::Dict(_) => match value.entry("name") {
                     Some(ConfigValue::Str(v)) => Some(v.as_str()),
@@ -363,8 +363,8 @@ pub fn framing<'a>(parameters: &'a [FrozenUnit], encodings: &Encodings<'a>) -> &
             },
             _ => None,
         })
-        .or(encodings.framing)
-        .unwrap_or(IMPLICIT_FRAMING)
+        .or(wire_entries.envelope)
+        .unwrap_or(IMPLICIT_ENVELOPE)
 }
 
 /// Why `bounded_size` is given up: worked out from the types a protocol
@@ -388,36 +388,36 @@ enum CauseSource {
     Handshake(String),
     /// The handshake `name` with `same_version_differs = warn`.
     Policy(String),
-    /// A format or framing that ships no vectors.
-    Encoding(EncodingKind, String),
+    /// A format or envelope that ships no vectors.
+    WireEntry(WireKind, String),
 }
 
 /// The guarantees a protocol with these parameters gives up, whether or not
 /// it's marked, each with why. Sorted by guarantee; a guarantee may appear
 /// once per cause.
-pub fn causes(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<(Guarantee, String)> {
-    causes_from(parameters, encodings, Inherits::default()).into_iter().map(|c| (c.guarantee, c.why)).collect()
+pub fn causes(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> Vec<(Guarantee, String)> {
+    causes_from(parameters, wire_entries, Inherits::default()).into_iter().map(|c| (c.guarantee, c.why)).collect()
 }
 
 /// [`causes`], each with whether it comes from a package setting
 /// `inherits` says the protocol takes. The handshake's, and the same
 /// handshake's policies, come from it; the format is only ever the package's;
-/// the framing's, from it.
-fn causes_from(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inherits) -> Vec<Cause> {
+/// the envelope's, from it.
+fn causes_from(parameters: &[FrozenUnit], wire_entries: &WireEntries, inherits: Inherits) -> Vec<Cause> {
     let mut causes = vec![];
 
     let handshake = handshake(parameters);
-    const BOTH: &[Guarantee] = &[Guarantee::SchemaAgreement, Guarantee::EncodingAgreement];
+    const BOTH: &[Guarantee] = &[Guarantee::SchemaAgreement, Guarantee::WireAgreement];
     let establishes: &[Guarantee] = if handshake == HANDSHAKE_NONE {
         &[]
     } else {
-        match encodings.find(EncodingKind::Handshake, handshake) {
-            Some(ConfigUnit::Encoding { establishes, .. }) => establishes,
-            _ if !encodings.complete => BOTH,
+        match wire_entries.find(WireKind::Handshake, handshake) {
+            Some(ConfigUnit::WireDeclaration { establishes, .. }) => establishes,
+            _ if !wire_entries.complete => BOTH,
             _ => &[],
         }
     };
-    for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+    for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
         if !establishes.contains(&guarantee) {
             let why = if handshake == HANDSHAKE_NONE {
                 format!("handshake `{handshake}`")
@@ -435,26 +435,26 @@ fn causes_from(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inher
         causes.push(Cause { guarantee: Guarantee::VersionHonesty, why, package: inherits.handshake, source });
     }
 
-    let format = encodings.format.unwrap_or(DEFAULT_FORMAT);
-    let framing = framing(parameters, encodings);
+    let format = wire_entries.format.unwrap_or(DEFAULT_FORMAT);
+    let envelope = envelope(parameters, wire_entries);
     for (kind, name, package) in [
-        (EncodingKind::Format, format, true),
-        (EncodingKind::Framing, framing, inherits.framing),
+        (WireKind::Format, format, true),
+        (WireKind::Envelope, envelope, inherits.envelope),
     ] {
         if official::resolve(kind, name).is_some() {
             continue;
         }
-        let has_vectors = match encodings.find(kind, name) {
-            Some(ConfigUnit::Encoding { has_vectors, .. }) => *has_vectors,
-            None => !encodings.complete,
+        let has_vectors = match wire_entries.find(kind, name) {
+            Some(ConfigUnit::WireDeclaration { has_vectors, .. }) => *has_vectors,
+            None => !wire_entries.complete,
             Some(_) => false,
         };
         if !has_vectors {
             causes.push(Cause {
-                guarantee: Guarantee::EncodingConformance,
+                guarantee: Guarantee::WireConformance,
                 why: format!("{} `{name}` ships no conformance vectors", kind.as_str()),
                 package,
-                source: CauseSource::Encoding(kind, name.to_string()),
+                source: CauseSource::WireEntry(kind, name.to_string()),
             });
         }
     }
@@ -463,52 +463,52 @@ fn causes_from(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inher
     causes
 }
 
-/// The chains to the causes a package's settings and encodings give a
-/// protocol (core#314): the handshake, the format and the framing, each a
-/// chain of no hops that ends at the setting or the encoding
+/// The chains to the causes a package's settings and wire entries give a
+/// protocol (core#314): the handshake, the format and the envelope, each a
+/// chain of no hops that ends at the setting or the wire entry
 /// ([`chain::ChainCause`]), with the markers in `parameters` that acknowledge
 /// it ([`acknowledgements`], so call this once the protocol is frozen).
 /// `bounded_size` is the types' and has its chains from the bounds pass.
 ///
-/// `declared_in` says which package declared an encoding the build sees
+/// `declared_in` says which package declared a wire entry the build sees
 /// (`None` where it's the package being built, or an official one).
-/// Where the encodings aren't complete ([`Encodings::complete`]), a
+/// Where the wire entries aren't complete ([`WireEntries::complete`]), a
 /// declaration they can't find is a cause that counts as given up
 /// ([`chain::ChainCause::Unseen`]), where [`causes`] can't say.
 pub fn chains(
     parameters: &[FrozenUnit],
-    encodings: &Encodings,
+    wire_entries: &WireEntries,
     inherits: Inherits,
-    declared_in: &dyn Fn(EncodingKind, &str) -> Option<chain::PackageRef>,
+    declared_in: &dyn Fn(WireKind, &str) -> Option<chain::PackageRef>,
 ) -> Vec<chain::Chain> {
     use chain::{Chain, ChainCause};
 
     let acknowledged = acknowledgements(parameters);
     let mut found: Vec<(Guarantee, ChainCause)> = vec![];
-    for cause in causes_from(parameters, encodings, inherits) {
+    for cause in causes_from(parameters, wire_entries, inherits) {
         let cause_is = match cause.source {
             CauseSource::Handshake(name) if cause.package => {
-                ChainCause::PackageSetting { key: "handshake".to_string(), value: name }
+                ChainCause::PackageSetting { key: "wire.handshake".to_string(), value: name }
             }
             CauseSource::Handshake(name) => {
                 ChainCause::ProtocolSetting { annotation: "@handshake".to_string(), value: name }
             }
             CauseSource::Policy(name) if cause.package => ChainCause::PackageSetting {
-                key: "handshake".to_string(),
+                key: "wire.handshake".to_string(),
                 value: format!("{name} with same_version_differs = warn"),
             },
             CauseSource::Policy(name) => ChainCause::ProtocolSetting {
                 annotation: "@handshake".to_string(),
                 value: format!("{name} with same_version_differs = warn"),
             },
-            CauseSource::Encoding(kind, name) => {
+            CauseSource::WireEntry(kind, name) => {
                 let declared_in = declared_in(kind, &name);
-                ChainCause::Encoding { kind, name, declared_in }
+                ChainCause::Wire { kind, name, declared_in }
             }
         };
         found.push((cause.guarantee, cause_is));
     }
-    found.extend(unseen_causes(parameters, encodings));
+    found.extend(unseen_causes(parameters, wire_entries));
 
     found
         .into_iter()
@@ -529,28 +529,28 @@ pub fn chains(
 }
 
 /// What an incomplete view can't tell about a protocol, each as the cause it
-/// has to be counted as ([`chains`]): the handshake or an encoding the
-/// encodings don't hold, which [`causes`] reads as established or as shipping
+/// has to be counted as ([`chains`]): the handshake or a wire entry the
+/// wire entries don't hold, which [`causes`] reads as established or as shipping
 /// vectors. Nothing for a complete view, whose answer is `causes`'.
-fn unseen_causes(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<(Guarantee, chain::ChainCause)> {
+fn unseen_causes(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> Vec<(Guarantee, chain::ChainCause)> {
     use chain::ChainCause::Unseen;
 
     let mut unseen = vec![];
-    if encodings.complete {
+    if wire_entries.complete {
         return unseen;
     }
     let handshake = handshake(parameters);
-    if handshake != HANDSHAKE_NONE && encodings.find(EncodingKind::Handshake, handshake).is_none() {
+    if handshake != HANDSHAKE_NONE && wire_entries.find(WireKind::Handshake, handshake).is_none() {
         let why = format!("the declaration of handshake `{handshake}` isn't visible to this view");
-        for guarantee in [Guarantee::SchemaAgreement, Guarantee::EncodingAgreement] {
+        for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
             unseen.push((guarantee, Unseen { package: None, why: why.clone() }));
         }
     }
-    let format = encodings.format.unwrap_or(DEFAULT_FORMAT);
-    for (kind, name) in [(EncodingKind::Format, format), (EncodingKind::Framing, framing(parameters, encodings))] {
-        if official::resolve(kind, name).is_none() && encodings.find(kind, name).is_none() {
+    let format = wire_entries.format.unwrap_or(DEFAULT_FORMAT);
+    for (kind, name) in [(WireKind::Format, format), (WireKind::Envelope, envelope(parameters, wire_entries))] {
+        if official::resolve(kind, name).is_none() && wire_entries.find(kind, name).is_none() {
             let why = format!("the declaration of {} `{name}` isn't visible to this view", kind.as_str());
-            unseen.push((Guarantee::EncodingConformance, Unseen { package: None, why }));
+            unseen.push((Guarantee::WireConformance, Unseen { package: None, why }));
         }
     }
     unseen
@@ -558,8 +558,8 @@ fn unseen_causes(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<(Guara
 
 /// The guarantees a protocol with these parameters gives up, whether or not
 /// it's marked. Sorted.
-pub fn given_up(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<Guarantee> {
-    let mut set: Vec<Guarantee> = causes(parameters, encodings).into_iter().map(|(g, _)| g).collect();
+pub fn given_up(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> Vec<Guarantee> {
+    let mut set: Vec<Guarantee> = causes(parameters, wire_entries).into_iter().map(|(g, _)| g).collect();
     set.dedup();
     set
 }
@@ -567,16 +567,16 @@ pub fn given_up(parameters: &[FrozenUnit], encodings: &Encodings) -> Vec<Guarant
 /// Why the given-up set is what it is, for a diagnostic: `handshake
 /// `none``, or each cause, joined. With nothing given up, the handshake.
 ///
-/// This **recomputes** the causes from the encodings it is given, so it is only
-/// as good as that view: with [`Encodings::default`] it can't see a
+/// This **recomputes** the causes from the wire entries it is given, so it is only
+/// as good as that view: with [`WireEntries::default`] it can't see a
 /// dependency's or the package's declarations, and it never says
 /// `bounded_size` (see [`UNBOUNDED_CAUSE`]). It is for a build judging a
 /// protocol it is compiling. Anything that renders what a protocol was frozen
 /// as giving up, a generator or a tool reading a stored version, takes
 /// [`frozen_reasons`] instead.
-pub fn cause(parameters: &[FrozenUnit], encodings: &Encodings) -> String {
+pub fn cause(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> String {
     let mut why: Vec<String> = vec![];
-    for (_, cause) in causes(parameters, encodings) {
+    for (_, cause) in causes(parameters, wire_entries) {
         if !why.contains(&cause) {
             why.push(cause);
         }
@@ -588,8 +588,8 @@ pub fn cause(parameters: &[FrozenUnit], encodings: &Encodings) -> String {
 }
 
 /// Why `guarantee` is given up, for its own diagnostic.
-pub fn cause_of(parameters: &[FrozenUnit], encodings: &Encodings, guarantee: Guarantee) -> String {
-    let why: Vec<String> = causes(parameters, encodings)
+pub fn cause_of(parameters: &[FrozenUnit], wire_entries: &WireEntries, guarantee: Guarantee) -> String {
+    let why: Vec<String> = causes(parameters, wire_entries)
         .into_iter()
         .filter(|(g, _)| *g == guarantee)
         .map(|(_, cause)| cause)
@@ -669,7 +669,7 @@ pub fn package_reason_for(parameters: &[FrozenUnit], guarantee: Guarantee) -> Op
 }
 
 /// Why the build recorded a guarantee as given up, when it recorded no reason
-/// for it: what's known about it without the encodings. `bounded_size` is
+/// for it: what's known about it without the wire entries. `bounded_size` is
 /// worked out from the types a protocol reaches and is only in the frozen set,
 /// so the one cause there is for it is [`UNBOUNDED_CAUSE`]. The others'
 /// causes depend on declarations the frozen protocol doesn't hold.
@@ -681,7 +681,7 @@ pub fn unrecorded_cause(guarantee: Guarantee) -> Option<&'static str> {
 /// frozen set ([`frozen_set`]), in that order: the reason the build recorded
 /// for it ([`reason_for`]: the plain form's, the keyed form's entry or the
 /// package's), else [`unrecorded_cause`], else `None`. Nothing here is
-/// recomputed from the encodings: the same protocol reads the same wherever
+/// recomputed from the wire entries: the same protocol reads the same wherever
 /// it's read. An empty set gives an empty list.
 pub fn frozen_reasons(parameters: &[FrozenUnit]) -> Vec<(Guarantee, Option<String>)> {
     frozen_set(parameters)
@@ -695,7 +695,7 @@ pub fn frozen_reasons(parameters: &[FrozenUnit]) -> Vec<(Guarantee, Option<Strin
 
 /// The reason for a diagnostic or an acceptance prompt about `set`: the plain
 /// form's, quoted, or the keyed form's, each guarantee with its own
-/// (`schema agreement "a", encoding agreement "b"`).
+/// (`schema agreement "a", wire agreement "b"`).
 pub fn reason_text(parameters: &[FrozenUnit], set: &[Guarantee]) -> Option<String> {
     if let Some(reason) = reason(parameters) {
         return Some(format!("\"{reason}\""));
@@ -721,7 +721,7 @@ pub fn frozen_set(parameters: &[FrozenUnit]) -> &[Guarantee] {
 
 /// For each protocol in `units`, in order, what it takes from the package
 /// ([`Inherits`]). Asked of the schema's units as written, before the
-/// package's handshake and framing are frozen into them
+/// package's handshake and envelope are frozen into them
 /// ([`PackageWire`](crate::schema::ir::package_wire::PackageWire)).
 pub fn inherits(units: &[FrozenUnit]) -> Vec<Inherits> {
     let writes = |parameters: &[FrozenUnit], key: &str| {
@@ -732,7 +732,7 @@ pub fn inherits(units: &[FrozenUnit]) -> Vec<Inherits> {
         .filter_map(|unit| match unit {
             FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => Some(Inherits {
                 handshake: !writes(parameters, "handshake"),
-                framing: !writes(parameters, "framing"),
+                envelope: !writes(parameters, "envelope"),
             }),
             _ => None,
         })
@@ -745,11 +745,11 @@ pub fn inherits(units: &[FrozenUnit]) -> Vec<Inherits> {
 /// for. Sorted by guarantee.
 pub fn package_covered(
     parameters: &[FrozenUnit],
-    encodings: &Encodings,
+    wire_entries: &WireEntries,
     inherits: Inherits,
     package: &ConfigValue,
 ) -> Vec<(Guarantee, String)> {
-    let causes = causes_from(parameters, encodings, inherits);
+    let causes = causes_from(parameters, wire_entries, inherits);
     let mut covered: Vec<(Guarantee, String)> = vec![];
     for Cause { guarantee, .. } in &causes {
         let from_package = causes.iter().filter(|c| c.guarantee == *guarantee).all(|c| c.package);
@@ -773,8 +773,8 @@ pub fn acknowledges(marker: &ConfigValue, guarantee: Guarantee) -> bool {
 /// package settings it takes (`inherits`), each with why: where the package's
 /// own acknowledgement belongs ([`package_covered`]), the innermost scope of
 /// what a package setting gives up. Sorted by guarantee.
-pub fn package_caused(parameters: &[FrozenUnit], encodings: &Encodings, inherits: Inherits) -> Vec<(Guarantee, String)> {
-    let causes = causes_from(parameters, encodings, inherits);
+pub fn package_caused(parameters: &[FrozenUnit], wire_entries: &WireEntries, inherits: Inherits) -> Vec<(Guarantee, String)> {
+    let causes = causes_from(parameters, wire_entries, inherits);
     let mut found: Vec<(Guarantee, String)> = vec![];
     for Cause { guarantee, .. } in &causes {
         let own: Vec<&Cause> = causes.iter().filter(|c| c.guarantee == *guarantee).collect();
@@ -809,8 +809,8 @@ pub fn package_covered_by(units: &[FrozenUnit]) -> Vec<Guarantee> {
 /// Run once the protocol's parameters are final (after the package's
 /// default handshake is applied). An unmarked protocol gets nothing: giving
 /// something up without the marker is a validation error, not a freeze.
-pub fn freeze(units: &mut [FrozenUnit], encodings: &Encodings) {
-    freeze_with(units, encodings, None, &[]);
+pub fn freeze(units: &mut [FrozenUnit], wire_entries: &WireEntries) {
+    freeze_with(units, wire_entries, None, &[]);
 }
 
 /// [`freeze`], for a package whose `config.idp` says `package` (its
@@ -822,7 +822,7 @@ pub fn freeze(units: &mut [FrozenUnit], encodings: &Encodings) {
 /// only the compiler says what the package covers.
 pub fn freeze_with(
     units: &mut [FrozenUnit],
-    encodings: &Encodings,
+    wire_entries: &WireEntries,
     package: Option<&ConfigValue>,
     inherits: &[Inherits],
 ) {
@@ -837,13 +837,13 @@ pub fn freeze_with(
                 && !matches!(p, FrozenUnit::Property { name, .. } if name == PACKAGE_KEY || name == SCOPES_KEY)
         });
         let covered = match package {
-            Some(package) => package_covered(parameters, encodings, inherited, package),
+            Some(package) => package_covered(parameters, wire_entries, inherited, package),
             None => vec![],
         };
         if marker(parameters).is_none() && covered.is_empty() {
             continue;
         }
-        let set = given_up(parameters, encodings);
+        let set = given_up(parameters, wire_entries);
         if !set.is_empty() {
             parameters.push(FrozenUnit::Unverified(set.clone()));
         }
@@ -886,7 +886,7 @@ pub fn protocols(units: &[FrozenUnit]) -> Vec<(&str, &[Guarantee], Option<String
         .collect()
 }
 
-/// `schema agreement and encoding agreement`.
+/// `schema agreement and wire agreement`.
 pub fn describe(set: &[Guarantee]) -> String {
     let names: Vec<&str> = set.iter().map(|g| g.describe()).collect();
     match names.as_slice() {
@@ -896,7 +896,7 @@ pub fn describe(set: &[Guarantee]) -> String {
     }
 }
 
-/// `["schema_agreement", "encoding_agreement"]`, as a consumer writes it.
+/// `["schema_agreement", "wire_agreement"]`, as a consumer writes it.
 pub fn written(set: &[Guarantee]) -> String {
     let names: Vec<String> = set.iter().map(|g| format!("\"{}\"", g.name())).collect();
     format!("[{}]", names.join(", "))

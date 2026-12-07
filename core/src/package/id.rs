@@ -3,7 +3,7 @@
 //! A random 128-bit id, written as 32 lowercase hex digits. Tooling writes
 //! it: `comline new` for a new package, and `comline build` for one that
 //! has none ([`ensure_in_config`]). It is the package's identity for the
-//! compatibility check (`comline@2`): a rename keeps it, a copy must change
+//! compatibility check (`comline.handshake@2`): a rename keeps it, a copy must change
 //! it, and changing it is a major change.
 
 // Standard Uses

@@ -39,35 +39,37 @@ pub enum FrozenUnit {
     Dependency(Dependency),
     CodeGeneration(LanguageDetails),
     PublishRegistry((String, PublishRegistry)),
-    Settings(crate::settings::SettingsDict),
+    Settings(#[serde(with = "crate::wire::frozen::settings")] crate::settings::SettingsDict),
     /// `handshake = "..."`: the handshake a protocol without its own
-    /// `@handshake` runs, canonical. Absent means `comline@1`.
-    Handshake(String),
+    /// `@handshake` runs, canonical. Absent means `comline.handshake@1`.
+    Handshake(#[serde(with = "crate::wire::frozen::name")] String),
     /// `handshake = { name = "...", k = v }`: the parameters written beside
     /// [`FrozenUnit::Handshake`]'s name, as written. Absent when none are, so
     /// a package using the plain form keeps its IR.
     HandshakeParams(BTreeMap<String, String>),
-    /// `wire = { format = "...", framing = "..." }`: what the package speaks
+    /// `wire = { format = "...", envelope = "..." }`: what the package speaks
     /// when a protocol doesn't say, each canonical. An entry left out is
     /// `None`, and means the built-in default.
     Wire {
+        #[serde(with = "crate::wire::frozen::option_name")]
         format: Option<String>,
-        framing: Option<String>,
+        #[serde(rename = "framing", with = "crate::wire::frozen::option_name")]
+        envelope: Option<String>,
     },
-    /// One entry of `encodings = { "<name>@<n>" = { ... } }`: an encoding
+    /// One entry of `wire.declares = { "<name>@<n>" = { ... } }`: a wire entry
     /// this package declares. `profile_hash` is the blake3 of the profile
     /// file's bytes, hex, as the CAS hashes; `map` the suggested mappings,
     /// by language id.
     ///
-    /// `grammar` is what [`Profile::grammar`](crate::encodings::Profile::grammar)
-    /// says, so that the framing and format check needs no profile file. It's
+    /// `grammar` is what [`Profile::grammar`](crate::wire::Profile::grammar)
+    /// says, so that the envelope and format check needs no profile file. It's
     /// left out when there's none, as for a declaration frozen before it existed.
-    /// `calls` and `directions` are a framing's facts of those names, frozen for
+    /// `calls` and `directions` are an envelope's facts of those names, frozen for
     /// the same reason, and left out the same way.
     ///
     /// `facts` is every fact the profile states, by name, as written
     /// (`calls = by_name`, `protocol = named`): what a consumer asks of a
-    /// declared encoding the way it asks an official one's profile, whatever
+    /// declared wire entry the way it asks an official one's profile, whatever
     /// the fact. Empty for a declaration frozen before it existed, which then
     /// still has `grammar`, `calls` and `directions`.
     ///
@@ -75,20 +77,23 @@ pub enum FrozenUnit {
     /// are frozen beside the hash, so a consumer reads them from the
     /// declaration without the profile file:
     /// - `establishes`: what a handshake's profile states as established
-    ///   (`schema_agreement`, `encoding_agreement`); empty for a format or
-    ///   framing.
+    ///   (`schema_agreement`, `wire_agreement`); empty for a format or
+    ///   envelope.
     /// - `has_vectors`: whether the package ships conformance vectors beside
     ///   the profile (`profiles/x.vectors.json` for `profiles/x.json`).
-    ///   Always true for an official encoding.
+    ///   Always true for an official wire entry.
     ///
     /// Both default to the strict reading, nothing established and no
     /// vectors, so a declaration frozen before they existed claims nothing
     /// it never proved.
-    Encoding {
+    #[serde(rename = "Encoding")]
+    WireDeclaration {
+        #[serde(with = "crate::wire::frozen::declared_name")]
         name: String,
-        kind: crate::encodings::EncodingKind,
+        #[serde(with = "crate::wire::frozen::kind")]
+        kind: crate::wire::WireKind,
         profile_hash: String,
-        map: crate::encodings::EncodingMap,
+        map: crate::wire::WireMap,
         #[serde(default)]
         establishes: Vec<crate::schema::ir::frozen::unit::Guarantee>,
         #[serde(default)]
@@ -99,7 +104,7 @@ pub enum FrozenUnit {
         calls: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         directions: Option<String>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "crate::wire::frozen::fact_keys")]
         facts: BTreeMap<String, String>,
     },
     /// `unverified = ...`: why the package gives up what its own settings
@@ -107,7 +112,7 @@ pub enum FrozenUnit {
     /// dictionary with one per guarantee, as `@unverified` takes. Frozen as
     /// written, the keys unchecked; `schema::ir::unverified` and the compiler
     /// judge it. Absent when the package says nothing.
-    Unverified(crate::schema::ir::frozen::unit::ConfigValue),
+    Unverified(#[serde(with = "crate::wire::frozen::unverified")] crate::schema::ir::frozen::unit::ConfigValue),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -223,9 +228,9 @@ pub fn stated_handshake(units: &[FrozenUnit]) -> Option<&str> {
 
 /// The package's default handshake: its `handshake = "..."`, else
 /// [`default_handshake`](crate::schema::idl::annotations::default_handshake)
-/// for its framing.
+/// for its envelope.
 pub fn handshake(units: &[FrozenUnit]) -> &str {
-    stated_handshake(units).unwrap_or_else(|| crate::schema::idl::annotations::default_handshake(wire_framing(units)))
+    stated_handshake(units).unwrap_or_else(|| crate::schema::idl::annotations::default_handshake(wire_envelope(units)))
 }
 
 /// The parameters written with the package's default handshake. Empty for
@@ -248,7 +253,7 @@ pub fn unverified(units: &[FrozenUnit]) -> Option<&crate::schema::ir::frozen::un
     })
 }
 
-/// The package's declared `wire` entries, `(format, framing)`, as written
+/// The package's declared `wire` entries, `(format, envelope)`, as written
 /// (canonical). `None` for one it leaves out.
 /// The package's `id`, if its config declares one.
 pub fn package_id(units: &[FrozenUnit]) -> Option<&str> {
@@ -262,7 +267,7 @@ pub fn wire(units: &[FrozenUnit]) -> (Option<&str>, Option<&str>) {
     units
         .iter()
         .find_map(|unit| match unit {
-            FrozenUnit::Wire { format, framing } => Some((format.as_deref(), framing.as_deref())),
+            FrozenUnit::Wire { format, envelope } => Some((format.as_deref(), envelope.as_deref())),
             _ => None,
         })
         .unwrap_or((None, None))
@@ -274,8 +279,8 @@ pub fn wire_format(units: &[FrozenUnit]) -> &str {
     wire(units).0.unwrap_or(crate::schema::idl::annotations::DEFAULT_FORMAT)
 }
 
-/// The package's default framing: its `wire.framing`, else
-/// [`DEFAULT_FRAMING`](crate::schema::idl::annotations::DEFAULT_FRAMING).
-pub fn wire_framing(units: &[FrozenUnit]) -> &str {
-    wire(units).1.unwrap_or(crate::schema::idl::annotations::DEFAULT_FRAMING)
+/// The package's default envelope: its `wire.envelope`, else
+/// [`DEFAULT_ENVELOPE`](crate::schema::idl::annotations::DEFAULT_ENVELOPE).
+pub fn wire_envelope(units: &[FrozenUnit]) -> &str {
+    wire(units).1.unwrap_or(crate::schema::idl::annotations::DEFAULT_ENVELOPE)
 }

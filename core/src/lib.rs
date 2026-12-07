@@ -10,7 +10,7 @@ pub mod diagnostics;
 pub mod edition;
 #[cfg(feature = "compiler")]
 pub mod doc;
-pub mod encodings;
+pub mod wire;
 #[cfg(feature = "compiler")]
 pub mod inspect;
 pub mod schema;

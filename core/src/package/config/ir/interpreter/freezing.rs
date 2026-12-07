@@ -150,50 +150,27 @@ pub fn interpret_assignment(
             crate::package::id::check(&id)?;
             vec![FrozenUnit::PackageId(id.to_string())]
         }
-        "handshake" => {
-            match &node.value {
-                Value::String(name) => {
-                    let written = crate::package::config::dependency::strip_quotes(&name.value);
-                    let name = crate::schema::idl::annotations::check_handshake_or_namespaced(&written)?;
-                    vec![FrozenUnit::Handshake(name)]
-                }
-                Value::Dictionary(items) => interpret_assignment_handshake(&items.assignments)?,
-                _ => {
-                    return Err("'handshake' should be a string, like \"comline@1\", or a dictionary, \
-                                like { name = \"comline@2\" scope = \"package\" }"
-                        .into())
-                }
-            }
-        }
         "unverified" => vec![FrozenUnit::Unverified(interpret_assignment_unverified(&node.value)?)],
         "wire" => {
             let Value::Dictionary(items) = &node.value else {
                 return Err("'wire' should be a dictionary, like \
-                            { format = \"packed@1\", framing = \"datagram@2\" }"
+                            { format = \"comline.packed@1\" envelope = \"comline.call@3\" handshake = \"comline.handshake@2\" }"
                     .into());
             };
-            interpret_assignment_wire(&items.assignments)?
+            interpret_assignment_wire(Some(context), "wire", &items.assignments)?
         }
-        // Each set's own encodings, checked here for what they are; the sets
+        // Each set's own wire, checked here for what it is; the sets
         // themselves are known only once the package's protocols are read, so
         // `compiler::connection_sets` judges them. Not frozen: what a set is
         // and who is in it enters the IR with core#302.
         "connections" => {
             let Value::Dictionary(items) = &node.value else {
                 return Err("'connections' should be a dictionary, like \
-                            { admin = { wire = { framing = \"datagram@3\" } handshake = { name = \"comline@2\" } } }"
+                            { admin = { wire = { envelope = \"comline.call@3\" handshake = { name = \"comline.handshake@2\" } } } }"
                     .into());
             };
             connections_table(&items.assignments)?;
             vec![]
-        }
-        "encodings" => {
-            let Value::Dictionary(items) = &node.value else {
-                return Err("'encodings' should be a dictionary, like \
-                            { \"com.acme.x@1\" = { kind = \"format\", profile = \"profiles/x.json\" } }"
-                    .into());
-            };
-            interpret_assignment_encodings(context, &items.assignments)?
         }
         any => return Err(format!("'{any}' is not a recognised package-manifest key").into()),
     };
@@ -205,6 +182,7 @@ pub fn interpret_assignment(
 /// and the parameters that handshake takes, each a string or a bare word as in
 /// `@handshake`. With none written it freezes as the plain form does.
 fn interpret_assignment_handshake(
+    at: &str,
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
     use crate::package::config::dependency::strip_quotes;
@@ -218,18 +196,18 @@ fn interpret_assignment_handshake(
         let value = match &assignment.value {
             Value::String(value) => strip_quotes(&value.value),
             Value::Identifier(value) => value.value.clone(),
-            _ => return Err(format!("'handshake.{key}' should be a string, like \"comline@2\"").into()),
+            _ => return Err(format!("'{at}.{key}' should be a string, like \"comline.handshake@2\"").into()),
         };
         if key == "name" {
             if name.replace(value).is_some() {
-                return Err("'handshake.name' is set twice".into());
+                return Err(format!("'{at}.name' is set twice").into());
             }
         } else {
             written.push((key, value));
         }
     }
     let Some(name) = name else {
-        return Err("'handshake' needs a `name`, like { name = \"comline@2\" scope = \"package\" }".into());
+        return Err(format!("'{at}' needs a `name`, like {{ name = \"comline.handshake@2\" scope = \"package\" }}").into());
     };
     let name = check_handshake_or_namespaced(&name)?;
     check_handshake_params(&name, written.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
@@ -242,105 +220,71 @@ fn interpret_assignment_handshake(
 }
 
 /// What `connections` states for one set: each part is `None` where the set
-/// leaves it to the package's `wire` and `handshake`.
+/// leaves it to the package's `wire`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SetEncodings {
+pub struct SetWire {
     /// `wire.format`, canonical, as `wire` takes it.
     pub format: Option<String>,
-    /// `wire.framing`, canonical.
-    pub framing: Option<String>,
-    /// `handshake`: its name, canonical, and the parameters written with it.
+    /// `wire.envelope`, canonical.
+    pub envelope: Option<String>,
+    /// `wire.handshake`: its name, canonical, and the parameters written with it.
     pub handshake: Option<(String, std::collections::BTreeMap<String, String>)>,
 }
 
-/// `connections = { <set> = { wire = { ... } handshake = ... } }`: the
-/// encodings each set states, in the order written, `wire` and `handshake`
-/// read as the package's own are. An entry the set leaves out is the
+/// `connections = { <set> = { wire = { ... } } }`: the wire each set states,
+/// in the order written, its `wire` read as the package's own is (without
+/// `declares`, which only the package has). An entry the set leaves out is the
 /// package's.
 pub fn connections_table(
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<(String, SetEncodings)>, Box<dyn snafu::Error>> {
-    use crate::package::config::dependency::strip_quotes;
-    use crate::schema::idl::annotations::check_handshake_or_namespaced;
-
-    let mut sets: Vec<(String, SetEncodings)> = vec![];
+) -> Result<Vec<(String, SetWire)>, Box<dyn snafu::Error>> {
+    let mut sets: Vec<(String, SetWire)> = vec![];
     for entry in items {
         let set = entry.value.key.text();
         let Value::Dictionary(fields) = &entry.value.value else {
             return Err(format!(
                 "'connections.{set}' should be a dictionary, like \
-                 {{ wire = {{ framing = \"datagram@3\" }} handshake = {{ name = \"comline@2\" }} }}"
+                 {{ wire = {{ envelope = \"comline.call@3\" handshake = {{ name = \"comline.handshake@2\" }} }} }}"
             )
             .into());
         };
         if sets.iter().any(|(known, _)| *known == set) {
             return Err(format!("'connections.{set}' is set twice").into());
         }
-        let mut encodings = SetEncodings::default();
-        let (mut wire_seen, mut handshake_seen) = (false, false);
+        let mut set_wire = SetWire::default();
+        let mut wire_seen = false;
         for field in &fields.assignments {
             let key = field.value.key.text();
-            let in_set = |e: Box<dyn snafu::Error>| -> Box<dyn snafu::Error> {
-                format!("in 'connections.{set}': {e}").into()
+            if key != "wire" {
+                return Err(format!("'{key}' is not allowed in 'connections.{set}': expected `wire`").into());
+            }
+            if std::mem::replace(&mut wire_seen, true) {
+                return Err(format!("'connections.{set}.wire' is set twice").into());
+            }
+            let at = format!("connections.{set}.wire");
+            let Value::Dictionary(wire) = &field.value.value else {
+                return Err(format!(
+                    "'{at}' should be a dictionary, like \
+                     {{ format = \"comline.packed@1\" envelope = \"comline.call@3\" }}"
+                )
+                .into());
             };
-            match key.as_str() {
-                "wire" => {
-                    if std::mem::replace(&mut wire_seen, true) {
-                        return Err(format!("'connections.{set}.wire' is set twice").into());
+            let mut params = std::collections::BTreeMap::new();
+            let mut handshake = None;
+            for unit in interpret_assignment_wire(None, &at, &wire.assignments)? {
+                match unit {
+                    FrozenUnit::Wire { format, envelope } => {
+                        set_wire.format = format;
+                        set_wire.envelope = envelope;
                     }
-                    let Value::Dictionary(wire) = &field.value.value else {
-                        return Err(format!("'connections.{set}.wire' should be a dictionary, like \
-                                            {{ format = \"packed@1\", framing = \"datagram@3\" }}")
-                            .into());
-                    };
-                    for unit in interpret_assignment_wire(&wire.assignments).map_err(in_set)? {
-                        if let FrozenUnit::Wire { format, framing } = unit {
-                            encodings.format = format;
-                            encodings.framing = framing;
-                        }
-                    }
-                }
-                "handshake" => {
-                    if std::mem::replace(&mut handshake_seen, true) {
-                        return Err(format!("'connections.{set}.handshake' is set twice").into());
-                    }
-                    let units = match &field.value.value {
-                        Value::String(name) => {
-                            let name = check_handshake_or_namespaced(&strip_quotes(&name.value))
-                                .map_err(|m| format!("in 'connections.{set}': {m}"))?;
-                            vec![FrozenUnit::Handshake(name)]
-                        }
-                        Value::Dictionary(handshake) => {
-                            interpret_assignment_handshake(&handshake.assignments).map_err(in_set)?
-                        }
-                        _ => {
-                            return Err(format!(
-                                "'connections.{set}.handshake' should be a string, like \"comline@2\", or a \
-                                 dictionary, like {{ name = \"comline@2\" scope = \"package\" }}"
-                            )
-                            .into())
-                        }
-                    };
-                    let mut name = None;
-                    let mut params = std::collections::BTreeMap::new();
-                    for unit in units {
-                        match unit {
-                            FrozenUnit::Handshake(written) => name = Some(written),
-                            FrozenUnit::HandshakeParams(written) => params = written,
-                            _ => {}
-                        }
-                    }
-                    encodings.handshake = name.map(|name| (name, params));
-                }
-                other => {
-                    return Err(format!(
-                        "'{other}' is not allowed in 'connections.{set}': expected `wire` or `handshake`"
-                    )
-                    .into())
+                    FrozenUnit::Handshake(name) => handshake = Some(name),
+                    FrozenUnit::HandshakeParams(written) => params = written,
+                    _ => {}
                 }
             }
+            set_wire.handshake = handshake.map(|name| (name, params));
         }
-        sets.push((set, encodings));
+        sets.push((set, set_wire));
     }
     Ok(sets)
 }
@@ -375,44 +319,110 @@ fn interpret_assignment_unverified(value: &Value) -> Result<ConfigValue, Box<dyn
     }
 }
 
-/// `wire = { format = "...", framing = "..." }`: both entries optional,
-/// each folded onto its canonical name.
+/// `wire = { format = "...", envelope = "...", handshake = ..., declares = { ... } }`:
+/// every entry optional, each name folded onto its canonical spelling. `at` is
+/// where it was written, `wire` or `connections.<set>.wire`; only the
+/// package's own (`context` given) may have `declares`.
+///
+/// The units come in the order the entries are written: `handshake` as
+/// [`FrozenUnit::Handshake`] (and its parameters), where it's written,
+/// `format` and `envelope` as one [`FrozenUnit::Wire`] where the first of
+/// them is (or alone, for an empty `wire`), and `declares` as one
+/// [`FrozenUnit::WireDeclaration`] per entry. So a package written as the
+/// top-level `handshake`, `wire` and `encodings` of before freezes to the same
+/// units in the same order, when its entries are written in that order.
 fn interpret_assignment_wire(
+    context: Option<&ProjectContext>,
+    at: &str,
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
-    let (mut format, mut framing) = (None, None);
+    use crate::package::config::dependency::strip_quotes;
+    use crate::schema::idl::annotations::check_handshake_or_namespaced;
+
+    let (mut format, mut envelope) = (None, None);
+    let mut units: Vec<FrozenUnit> = vec![];
+    // Where the `Wire` unit goes: at the first `format` or `envelope`.
+    let mut wire_at = None;
+    let (mut handshake_seen, mut declares_seen) = (false, false);
+    let allowed = if context.is_some() {
+        "expected `format`, `envelope`, `handshake` or `declares`"
+    } else {
+        "expected `format`, `envelope` or `handshake`"
+    };
     for assignment in items {
         let assignment = &assignment.value;
         let key = assignment.key.text();
-        let Value::String(written) = &assignment.value else {
-            return Err(format!("'wire.{key}' should be a string, like \"packed@1\"").into());
-        };
-        let written = crate::package::config::dependency::strip_quotes(&written.value);
-        // A namespaced name is checked once dependencies are known, since
-        // one of them may declare it (`compiler::interpret`).
-        let (slot, name) = match key.as_str() {
-            "format" => (&mut format, crate::schema::idl::annotations::check_format_or_namespaced(&written)?),
-            "framing" => (&mut framing, crate::schema::idl::annotations::check_framing_or_namespaced(&written)?),
-            other => {
-                return Err(format!("'{other}' is not allowed in 'wire': expected `format` or `framing`").into())
+        match key.as_str() {
+            "format" | "envelope" => {
+                let Value::String(written) = &assignment.value else {
+                    return Err(format!("'{at}.{key}' should be a string, like \"comline.packed@1\"").into());
+                };
+                let written = strip_quotes(&written.value);
+                // A namespaced name is checked once dependencies are known, since
+                // one of them may declare it (`compiler::interpret`).
+                let (slot, name) = if key == "format" {
+                    (&mut format, crate::schema::idl::annotations::check_format_or_namespaced(&written)?)
+                } else {
+                    (&mut envelope, crate::schema::idl::annotations::check_envelope_or_namespaced(&written)?)
+                };
+                if slot.replace(name.to_string()).is_some() {
+                    return Err(format!("'{at}.{key}' is set twice").into());
+                }
+                wire_at.get_or_insert(units.len());
             }
-        };
-        if slot.replace(name.to_string()).is_some() {
-            return Err(format!("'wire.{key}' is set twice").into());
+            "handshake" => {
+                if std::mem::replace(&mut handshake_seen, true) {
+                    return Err(format!("'{at}.handshake' is set twice").into());
+                }
+                match &assignment.value {
+                    Value::String(name) => {
+                        let name = check_handshake_or_namespaced(&strip_quotes(&name.value))
+                            .map_err(|m| format!("in '{at}': {m}"))?;
+                        units.push(FrozenUnit::Handshake(name));
+                    }
+                    Value::Dictionary(handshake) => {
+                        units.extend(interpret_assignment_handshake(&format!("{at}.handshake"), &handshake.assignments)?)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "'{at}.handshake' should be a string, like \"comline.handshake@2\", or a \
+                             dictionary, like {{ name = \"comline.handshake@2\" scope = \"package\" }}"
+                        )
+                        .into())
+                    }
+                }
+            }
+            "declares" if context.is_some() => {
+                if std::mem::replace(&mut declares_seen, true) {
+                    return Err(format!("'{at}.declares' is set twice").into());
+                }
+                let Value::Dictionary(declared) = &assignment.value else {
+                    return Err(format!(
+                        "'{at}.declares' should be a dictionary, like \
+                         {{ \"com.acme.x@1\" = {{ kind = \"format\" profile = \"profiles/x.json\" }} }}"
+                    )
+                    .into());
+                };
+                units.extend(interpret_wire_declares(context.unwrap(), &declared.assignments)?);
+            }
+            other => return Err(format!("'{other}' is not allowed in '{at}': {allowed}").into()),
         }
     }
-    Ok(vec![FrozenUnit::Wire { format, framing }])
+    if wire_at.is_some() || (!handshake_seen && !declares_seen) {
+        units.insert(wire_at.unwrap_or(units.len()), FrozenUnit::Wire { format, envelope });
+    }
+    Ok(units)
 }
 
-/// `encodings = { "<name>@<n>" = { kind, profile, map }, ... }`: each entry
-/// freezes to a `FrozenUnit::Encoding`, its profile read from the package
-/// directory and checked. Errors point at the entry in `config.idp`.
-fn interpret_assignment_encodings(
+/// `wire.declares = { "<name>@<n>" = { kind, profile, map }, ... }`: each
+/// entry freezes to a [`FrozenUnit::WireDeclaration`], its profile read from
+/// the package directory and checked. Errors point at the entry in `config.idp`.
+fn interpret_wire_declares(
     context: &ProjectContext,
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
     use crate::diagnostics::Diagnostic;
-    use crate::encodings::{self, Profile, ProfileKind};
+    use crate::wire::{self, Profile, ProfileKind};
     use crate::package::config::dependency::strip_quotes;
     use crate::package::config::ir::context::Origin;
 
@@ -428,7 +438,7 @@ fn interpret_assignment_encodings(
             None => diagnostic.message.into(),
         }
     };
-    let policy = encodings::name_policy(context);
+    let policy = wire::name_policy(context);
 
     let mut units = vec![];
     let mut seen = std::collections::HashSet::new();
@@ -440,32 +450,32 @@ fn interpret_assignment_encodings(
             _ => name.len(),
         };
         let span = (entry.span.0, (entry.span.0 + key_len).min(entry.span.1));
-        encodings::check_declared_name(&name, policy)
-            .map_err(|m| fail(encodings::ENCODING_NAME, m, span))?;
+        wire::check_declared_name(&name, policy)
+            .map_err(|m| fail(wire::WIRE_DECLARATION_NAME, m, span))?;
         if !seen.insert(name.clone()) {
-            return Err(fail(encodings::ENCODING_NAME, format!("encoding `{name}` is declared twice"), span));
+            return Err(fail(wire::WIRE_DECLARATION_NAME, format!("declaration `{name}` is declared twice"), span));
         }
         let Value::Dictionary(fields) = &entry.value.value else {
             return Err(fail(
-                encodings::ENCODING_ENTRY,
-                format!("encoding `{name}` should be a dictionary, like {{ kind = \"format\", profile = \"profiles/x.json\" }}"),
+                wire::WIRE_DECLARATION,
+                format!("declaration `{name}` should be a dictionary, like {{ kind = \"format\", profile = \"profiles/x.json\" }}"),
                 span,
             ));
         };
 
-        let (mut kind, mut profile, mut map) = (None, None, encodings::EncodingMap::new());
+        let (mut kind, mut profile, mut map) = (None, None, wire::WireMap::new());
         for field in &fields.assignments {
             let key = field.value.key.text();
             match (key.as_str(), &field.value.value) {
                 ("kind", Value::String(k)) => {
                     kind = Some(match strip_quotes(&k.value).as_str() {
                         "format" => ProfileKind::Format,
-                        "framing" => ProfileKind::Framing,
+                        "envelope" => ProfileKind::Envelope,
                         "handshake" => ProfileKind::Handshake,
                         other => {
                             return Err(fail(
-                                encodings::ENCODING_ENTRY,
-                                format!("encoding `{name}`: kind `{other}` isn't one: expected `format`, `framing` or `handshake`"),
+                                wire::WIRE_DECLARATION,
+                                format!("declaration `{name}`: kind `{other}` isn't one: expected `format`, `envelope` or `handshake`"),
                                 span,
                             ))
                         }
@@ -475,32 +485,32 @@ fn interpret_assignment_encodings(
                 ("map", Value::Dictionary(languages)) => {
                     for language in &languages.assignments {
                         let id = language.value.key.text();
-                        let mapping = interpret_encoding_mapping(&language.value.value)
-                            .map_err(|m| fail(encodings::ENCODING_ENTRY, format!("encoding `{name}`, `map.{id}`: {m}"), span))?;
+                        let mapping = interpret_wire_mapping(&language.value.value)
+                            .map_err(|m| fail(wire::WIRE_DECLARATION, format!("declaration `{name}`, `map.{id}`: {m}"), span))?;
                         map.insert(id, mapping);
                     }
                 }
                 ("kind" | "profile", _) => {
-                    return Err(fail(encodings::ENCODING_ENTRY, format!("encoding `{name}`: `{key}` should be a string"), span))
+                    return Err(fail(wire::WIRE_DECLARATION, format!("declaration `{name}`: `{key}` should be a string"), span))
                 }
                 ("map", _) => {
                     return Err(fail(
-                        encodings::ENCODING_ENTRY,
-                        format!("encoding `{name}`: `map` should be a dictionary, like {{ rust = {{ type = \"...\" }} }}"),
+                        wire::WIRE_DECLARATION,
+                        format!("declaration `{name}`: `map` should be a dictionary, like {{ rust = {{ type = \"...\" }} }}"),
                         span,
                     ))
                 }
                 (other, _) => {
                     return Err(fail(
-                        encodings::ENCODING_ENTRY,
-                        format!("encoding `{name}`: `{other}` isn't allowed: expected `kind`, `profile` or `map`"),
+                        wire::WIRE_DECLARATION,
+                        format!("declaration `{name}`: `{other}` isn't allowed: expected `kind`, `profile` or `map`"),
                         span,
                     ))
                 }
             }
         }
-        let kind = kind.ok_or_else(|| fail(encodings::ENCODING_ENTRY, format!("encoding `{name}` needs a `kind`"), span))?;
-        let profile = profile.ok_or_else(|| fail(encodings::ENCODING_PROFILE, format!("encoding `{name}` needs a `profile`"), span))?;
+        let kind = kind.ok_or_else(|| fail(wire::WIRE_DECLARATION, format!("declaration `{name}` needs a `kind`"), span))?;
+        let profile = profile.ok_or_else(|| fail(wire::WIRE_DECLARATION_PROFILE, format!("declaration `{name}` needs a `profile`"), span))?;
 
         // The profile, relative to the package root: a directory, or the
         // official package's embedded files.
@@ -511,31 +521,33 @@ fn interpret_assignment_encodings(
         };
         let Some(root) = root else {
             return Err(fail(
-                encodings::ENCODING_PROFILE,
-                format!("encoding `{name}`: its profile `{profile}` can't be read without a package directory"),
+                wire::WIRE_DECLARATION_PROFILE,
+                format!("declaration `{name}`: its profile `{profile}` can't be read without a package directory"),
                 span,
             ));
         };
         let profile_path = std::path::Path::new(&profile);
         if profile_path.is_absolute() || profile_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return Err(fail(
-                encodings::ENCODING_PROFILE,
-                format!("encoding `{name}`: its profile `{profile}` must be a path inside the package, relative to it"),
+                wire::WIRE_DECLARATION_PROFILE,
+                format!("declaration `{name}`: its profile `{profile}` must be a path inside the package, relative to it"),
                 span,
             ));
         }
         let bytes = root.read(profile_path).map_err(|e| {
-            fail(encodings::ENCODING_PROFILE, format!("encoding `{name}`: its profile `{profile}` can't be read: {e}"), span)
+            fail(wire::WIRE_DECLARATION_PROFILE, format!("declaration `{name}`: its profile `{profile}` can't be read: {e}"), span)
         })?;
         let parsed = Profile::parse(&bytes).map_err(|m| {
-            fail(encodings::ENCODING_PROFILE, format!("encoding `{name}`: its profile `{profile}` is malformed: {m}"), span)
+            fail(wire::WIRE_DECLARATION_PROFILE, format!("declaration `{name}`: its profile `{profile}` is malformed: {m}"), span)
         })?;
         if parsed.kind != kind {
             return Err(fail(
-                encodings::ENCODING_PROFILE,
+                wire::WIRE_DECLARATION_PROFILE,
                 format!(
-                    "encoding `{name}` is a {}, but its profile `{profile}` is a {} profile",
+                    "declaration `{name}` is {} {}, but its profile `{profile}` is {} {} profile",
+                    article(kind.as_str()),
                     kind.as_str(),
+                    article(parsed.kind.as_str()),
                     parsed.kind.as_str()
                 ),
                 span,
@@ -543,20 +555,20 @@ fn interpret_assignment_encodings(
         }
         if parsed.name != name {
             return Err(fail(
-                encodings::ENCODING_PROFILE,
-                format!("encoding `{name}`: its profile `{profile}` is for `{}`", parsed.name),
+                wire::WIRE_DECLARATION_PROFILE,
+                format!("declaration `{name}`: its profile `{profile}` is for `{}`", parsed.name),
                 span,
             ));
         }
 
         // Conformance vectors sit beside the profile: `profiles/x.json`'s
-        // are `profiles/x.vectors.json`. Official encodings always have them
+        // are `profiles/x.vectors.json`. Official wire entries always have them
         // (the runtime's corpus).
         let has_vectors = match root {
             ProfileRoot::Official => true,
             ProfileRoot::Dir(dir) => dir.join(vectors_path(profile_path)).is_file(),
         };
-        units.push(FrozenUnit::Encoding {
+        units.push(FrozenUnit::WireDeclaration {
             name,
             kind,
             profile_hash: blake3::hash(&bytes).to_hex().to_string(),
@@ -572,7 +584,7 @@ fn interpret_assignment_encodings(
     Ok(units)
 }
 
-/// Where an encoding's conformance vectors sit, by convention: beside its
+/// Where a wire entry's conformance vectors sit, by convention: beside its
 /// profile, `profiles/x.json` → `profiles/x.vectors.json`.
 pub fn vectors_path(profile: &std::path::Path) -> std::path::PathBuf {
     profile.with_extension("vectors.json")
@@ -599,9 +611,9 @@ impl ProfileRoot<'_> {
 }
 
 /// One language's `{ type = "...", package = "...", version = "..." }`.
-fn interpret_encoding_mapping(
+fn interpret_wire_mapping(
     value: &Value,
-) -> Result<crate::encodings::EncodingMapping, String> {
+) -> Result<crate::wire::WireMapping, String> {
     use crate::package::config::dependency::strip_quotes;
 
     let Value::Dictionary(fields) = value else {
@@ -623,7 +635,7 @@ fn interpret_encoding_mapping(
             return Err(format!("`{key}` is set twice"));
         }
     }
-    Ok(crate::encodings::EncodingMapping {
+    Ok(crate::wire::WireMapping {
         ty: ty.ok_or("needs a `type`")?,
         package,
         version,
@@ -847,4 +859,9 @@ fn interpret_settings_value(
             .into())
         }
     })
+}
+
+/// `a` or `an`, for a kind's name.
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
 }

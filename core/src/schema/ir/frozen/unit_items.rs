@@ -88,7 +88,9 @@ pub struct Assert {
 pub struct Settings {
     pub docstring: Option<String>,
     pub name: Option<String>,
+    #[serde(with = "crate::wire::frozen::settings")]
     pub values: crate::settings::SettingsDict,
+    #[serde(with = "crate::wire::frozen::settings_spans")]
     pub spans: crate::settings::SettingsSpans,
 }
 

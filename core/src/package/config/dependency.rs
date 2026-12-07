@@ -450,15 +450,15 @@ mod tests {
             "{ Orders = {\n            bounded_size = [\n                \
              [shop::orders::Order.blob, uploads::api::Upload.data, blobs::api::Blob],\n                \
              [blobs#1a2b3c4d::api::Blob.data],\n                [\"Orders.send(note)\"]\n            ]\n            \
-             schema_agreement = [[\"handshake = none\"]]\n        }\n        \
-             Billing = [\"encoding_agreement\", \"schema_agreement\"] }",
+             schema_agreement = [[\"wire.handshake = none\"]]\n        }\n        \
+             Billing = [\"wire_agreement\", \"schema_agreement\"] }",
         )
         .unwrap();
         assert_eq!(
             read["Billing"],
             Acceptance::Set(vec![
                 Guarantee::SchemaAgreement,
-                Guarantee::EncodingAgreement
+                Guarantee::WireAgreement
             ])
         );
         let Acceptance::Pinned(pins) = &read["Orders"] else {
@@ -480,7 +480,7 @@ mod tests {
         );
         assert_eq!(
             pins[&Guarantee::SchemaAgreement],
-            [ChainPin::Cause("handshake = none".to_string())]
+            [ChainPin::Cause("wire.handshake = none".to_string())]
                 .into_iter()
                 .collect::<std::collections::BTreeSet<_>>()
         );
@@ -512,7 +512,7 @@ mod tests {
         assert!(e.contains("has an empty chain"), "{e}");
         let e = err("{ Orders = { bounded_size = [a::b::C.d] } }");
         assert!(e.contains("should be a list of chains"), "{e}");
-        let e = err("{ Orders = { bounded_size = [[a::b::C.d, \"handshake = none\"]] } }");
+        let e = err("{ Orders = { bounded_size = [[a::b::C.d, \"wire.handshake = none\"]] } }");
         assert!(e.contains("should be a list of chains"), "{e}");
         let e = err("{ Orders = { bounded_size = [[\"a\", \"b\"]] } }");
         assert!(e.contains("should be a list of chains"), "{e}");
@@ -544,7 +544,7 @@ mod tests {
 }
 
 /// `accept_unverified = { Proto = ["schema_agreement", ...] Other = { bounded_size
-/// = [[a::b::C.d, e::f::G]] schema_agreement = [["handshake = none"]] } }`: each
+/// = [[a::b::C.d, e::f::G]] schema_agreement = [["wire.handshake = none"]] } }`: each
 /// protocol as the set form of format 3, or pinned to chains (core#317).
 fn parse_accept_unverified(
     dependency: &str,
@@ -556,7 +556,7 @@ fn parse_accept_unverified(
         format!(
             "dependency '{dependency}': 'accept_unverified' should be a dictionary of protocol \
              names to the guarantees accepted, like {{ Billing = [\"schema_agreement\"] }}, or \
-             to each guarantee's chains, like {{ Billing = {{ schema_agreement = [[\"handshake = none\"]] }} }}"
+             to each guarantee's chains, like {{ Billing = {{ schema_agreement = [[\"wire.handshake = none\"]] }} }}"
         )
     };
     let Value::Dictionary(dict) = value else {
@@ -635,7 +635,7 @@ fn parse_pins(
             format!(
                 "{} should be a list of chains, each a list of hops like \
                  [shop::orders::Order.blob, blobs::api::Blob] or one quoted cause like \
-                 [\"handshake = none\"]",
+                 [\"wire.handshake = none\"]",
                 at(&key.value)
             )
         };

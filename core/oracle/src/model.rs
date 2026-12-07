@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum G {
     SchemaAgreement,
-    EncodingAgreement,
-    EncodingConformance,
+    WireAgreement,
+    WireConformance,
     VersionHonesty,
     BoundedSize,
 }
@@ -28,8 +28,8 @@ pub enum G {
 impl G {
     pub const ALL: [G; 5] = [
         G::SchemaAgreement,
-        G::EncodingAgreement,
-        G::EncodingConformance,
+        G::WireAgreement,
+        G::WireConformance,
         G::VersionHonesty,
         G::BoundedSize,
     ];
@@ -38,8 +38,8 @@ impl G {
     pub fn name(self) -> &'static str {
         match self {
             G::SchemaAgreement => "schema_agreement",
-            G::EncodingAgreement => "encoding_agreement",
-            G::EncodingConformance => "encoding_conformance",
+            G::WireAgreement => "wire_agreement",
+            G::WireConformance => "wire_conformance",
             G::VersionHonesty => "version_honesty",
             G::BoundedSize => "bounded_size",
         }
@@ -63,7 +63,7 @@ pub enum Ack {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Handshake {
-    /// Nothing written: a protocol takes its package's, a package `comline@1`.
+    /// Nothing written: a protocol takes its package's, a package `comline.handshake@1`.
     #[default]
     Default,
     None,
@@ -188,7 +188,7 @@ pub struct Schema {
 
 /// One chain as a consumer's acceptance pins it (core#317): the hops, each as
 /// core prints it (`p0::s0::P0S0T1.f2`), or, for a chain with none, one quoted
-/// token: the setting (`handshake = none`, `@handshake = none`) or, for a value
+/// token: the setting (`wire.handshake = none`, `@handshake = none`) or, for a value
 /// written in an argument, the entry (`P0S0Q0.f(a1)`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pin {
@@ -224,7 +224,7 @@ pub struct Dep {
 pub struct Package {
     /// `settings = { annotations = { unverified = { allowed = true } } }`.
     pub gate: bool,
-    /// `handshake = ...` in config.idp.
+    /// `wire = { handshake = ... }` in config.idp.
     pub handshake: Handshake,
     /// `unverified = ...` in config.idp.
     pub unverified: Option<Ack>,
@@ -325,7 +325,7 @@ fn handshake_text(h: Handshake) -> Option<&'static str> {
     match h {
         Handshake::Default => None,
         Handshake::None => Some("\"none\""),
-        Handshake::Comline1 => Some("\"comline@1\""),
+        Handshake::Comline1 => Some("\"comline.handshake@1\""),
     }
 }
 
@@ -367,7 +367,7 @@ impl Model {
         }
         out += "specification_version = 1\n";
         if let Some(h) = handshake_text(package.handshake) {
-            out += &format!("handshake = {h}\n");
+            out += &format!("wire = {{ handshake = {h} }}\n");
         }
         match &package.unverified {
             None => {}

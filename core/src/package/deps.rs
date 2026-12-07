@@ -38,7 +38,7 @@ pub struct ResolvedDependency {
     /// the consuming project's or vendored into its CAS tree.
     pub context: ProjectContext,
     /// blake3 hash over the dependency's frozen schema content (all schema
-    /// contexts, in order) and its frozen config (`wire`, declared encodings,
+    /// contexts, in order) and its frozen config (`wire`, declared wire entries,
     /// `unverified`, `settings`, ...) — stable across incidental source formatting, and the same
     /// wherever the dependency sits. Compared against `DependencyConfig::declared_hash()` when the author
     /// wrote one; always computed and recorded either way so drift is
@@ -376,7 +376,7 @@ const PREVIOUS_SCHEME: &str = "comline-dep-content-v2";
 /// - **config:** the dependency's frozen `config.idp` (`config_frozen`), one
 ///   CBOR value per unit, sorted by those bytes, so the order the keys are
 ///   written in doesn't matter. This is what the consumer reads beside the
-///   schemas: `wire`, the declared encodings (each with its `profile_hash`
+///   schemas: `wire`, the declared wire entries (each with its `profile_hash`
 ///   and `has_vectors`), `unverified`, the default `handshake`, `settings`,
 ///   `id` and the edition. See [`covered_by_pin`] for what is left out.
 ///
@@ -389,7 +389,7 @@ fn hash_frozen_content(context: &ProjectContext) -> Result<Hash> {
     hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared, Facts::Kept)
 }
 
-/// What a pin was made of before declared encodings froze their profile's
+/// What a pin was made of before declared wire entries froze their profile's
 /// `facts` (format row 3.24): the same, with every `facts` empty, which is
 /// how such a unit was written. Kept to recognise such a pin (see
 /// [`mismatch_message`]), never to accept one.
@@ -411,7 +411,7 @@ enum Spans {
     Kept,
 }
 
-/// Whether a declared encoding's `facts` reach a hash.
+/// Whether a declared wire entry's `facts` reach a hash.
 #[derive(Clone, Copy)]
 enum Facts {
     Kept,
@@ -433,9 +433,9 @@ fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans, facts: Fac
         .flatten()
         .filter(|unit| covered_by_pin(unit))
         .map(|unit| match (facts, unit) {
-            (Facts::Cleared, Config::Encoding { .. }) => {
+            (Facts::Cleared, Config::WireDeclaration { .. }) => {
                 let mut unit = unit.clone();
-                if let Config::Encoding { facts, .. } = &mut unit {
+                if let Config::WireDeclaration { facts, .. } = &mut unit {
                     facts.clear();
                 }
                 to_cbor(&unit)
@@ -476,7 +476,7 @@ fn covered_by_pin(unit: &crate::package::config::ir::frozen::FrozenUnit) -> bool
         | Config::Handshake(_)
         | Config::HandshakeParams(_)
         | Config::Wire { .. }
-        | Config::Encoding { .. }
+        | Config::WireDeclaration { .. }
         | Config::Unverified(_) => true,
     }
 }
@@ -518,7 +518,7 @@ fn hash_frozen_content_v1(context: &ProjectContext) -> Result<Hash> {
 
 /// What a hash mismatch says. An older comline's pin of what was resolved is
 /// told so, and how to re-pin, rather than "tampered":
-/// - made before declared encodings' `facts` were frozen (row 3.24): only
+/// - made before declared wire entries' `facts` were frozen (row 3.24): only
 ///   those are new to it;
 /// - made under [`PREVIOUS_SCHEME`]: it changed with how the schemas are laid
 ///   out, and the `facts` are new to it too;
@@ -539,24 +539,24 @@ fn mismatch_message(
     if made_with(hash_frozen_content_before_facts(context)) {
         format!(
             "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
-             facts its declared encodings' profiles state, which the old ones left unchecked; \
+             facts its declared wire entries' profiles state, which the old ones left unchecked; \
              its schemas and the rest of its config are the ones that were pinned. Review its \
-             declared encodings, then re-pin: in the `{name}` entry of your config.idp, set \
+             declared wire_entries, then re-pin: in the `{name}` entry of your config.idp, set \
              hash = \"{computed}\""
         )
     } else if made_with(hash_frozen_content_v2(context)) {
         format!(
             "dependency '{name}': this pin was made by an older comline, whose pins changed with \
              how the dependency's schemas are laid out (line endings, blank lines, comments), and \
-             which left the facts its declared encodings' profiles state unchecked; its schemas \
+             which left the facts its declared wire entries' profiles state unchecked; its schemas \
              and the rest of its config are the ones that were pinned. Review its declared \
-             encodings, then re-pin: in the `{name}` entry of your config.idp, set \
+             wire_entries, then re-pin: in the `{name}` entry of your config.idp, set \
              hash = \"{computed}\""
         )
     } else if made_with(hash_frozen_content_v1(context)) {
         format!(
             "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
-             dependency's config (its `wire`, declared encodings, `unverified` and `settings`), \
+             dependency's config (its `wire`, declared wire_entries, `unverified` and `settings`), \
              which the old ones left unchecked; its schemas are the ones that were pinned. \
              Review its config.idp, then re-pin: in the `{name}` entry of your config.idp, set \
              hash = \"{computed}\""
@@ -1059,7 +1059,7 @@ mod tests {
             err.contains(
                 "        accept_unverified = {\n            Billing = {\n                \
                  schema_agreement = [[\"@handshake = none\"]]\n                \
-                 encoding_agreement = [[\"@handshake = none\"]]\n            }\n        }"
+                 wire_agreement = [[\"@handshake = none\"]]\n            }\n        }"
             ),
             "{err}"
         );
@@ -1068,7 +1068,7 @@ mod tests {
         let stale = resolve(&accepting(&[Guarantee::SchemaAgreement])).unwrap_err().to_string();
         assert!(stale.contains("it was accepted for schema agreement"), "{stale}");
 
-        resolve(&accepting(&[Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]))
+        resolve(&accepting(&[Guarantee::SchemaAgreement, Guarantee::WireAgreement]))
             .expect("accepted for its whole set");
     }
 
@@ -1079,9 +1079,9 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("config.idp"),
-            "congregation billing\nspecification_version = 1\nhandshake = \"none\"\n\
+            "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
              unverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
-             encoding_agreement = \"the gateway only speaks one encoding\"\n}\n\
+             wire_agreement = \"the gateway only speaks one wire entry\"\n}\n\
              settings = { annotations = { unverified = { allowed = true } } }\n",
         )
         .unwrap();
@@ -1090,15 +1090,15 @@ mod tests {
         let cache = tmp.path().join("cache");
 
         let err = resolve(&path_dep("billing", "billing", None), tmp.path(), &cache).map(|_| ()).unwrap_err().to_string();
-        assert!(err.contains("protocol `Billing` is unverified, giving up schema agreement and encoding agreement"), "{err}");
+        assert!(err.contains("protocol `Billing` is unverified, giving up schema agreement and wire agreement"), "{err}");
         assert!(
             err.contains(
                 "schema agreement \"the gateway pins schemas by contract\", \
-                 encoding agreement \"the gateway only speaks one encoding\""
+                 wire agreement \"the gateway only speaks one wire entry\""
             ),
             "{err}"
         );
-        resolve(&accepting(&[Guarantee::SchemaAgreement, Guarantee::EncodingAgreement]), tmp.path(), &cache)
+        resolve(&accepting(&[Guarantee::SchemaAgreement, Guarantee::WireAgreement]), tmp.path(), &cache)
             .expect("accepted for its whole set");
     }
 
@@ -1114,7 +1114,7 @@ mod tests {
         std::fs::create_dir_all(billing.join("src")).unwrap();
         std::fs::write(
             billing.join("config.idp"),
-            "congregation billing\nspecification_version = 1\nhandshake = \"none\"\n\
+            "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
              settings = { annotations = { unverified = { allowed = true } } }\n",
         )
         .unwrap();
@@ -1144,7 +1144,7 @@ mod tests {
         assert!(err.contains("protocol `Billing` is unverified"), "{err}");
 
         write_config(
-            "accept_unverified = { Billing = [\"schema_agreement\", \"encoding_agreement\"] }",
+            "accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }",
         );
         let context = crate::package::build::compile_package(&app).expect("accepted");
         let merged = context
@@ -1174,7 +1174,7 @@ mod tests {
         use crate::schema::ir::unverified;
 
         // The dependency declares a handshake whose profile establishes
-        // encoding agreement only, and uses it by default.
+        // wire agreement only, and uses it by default.
         let tmp = tempfile::tempdir().unwrap();
         let billing = tmp.path().join("billing");
         std::fs::create_dir_all(billing.join("src")).unwrap();
@@ -1182,15 +1182,14 @@ mod tests {
         std::fs::write(
             billing.join("config.idp"),
             "congregation billing\nspecification_version = 1\n\
-             encodings = {\n    \"com.acme.hello@1\" = { kind = \"handshake\" profile = \"profiles/hello.json\" }\n}\n\
-             handshake = \"com.acme.hello@1\"\n\
+             wire = { declares = {\n    \"com.acme.hello@1\" = { kind = \"handshake\" profile = \"profiles/hello.json\" }\n} handshake = \"com.acme.hello@1\" }\n\
              settings = { annotations = { unverified = { allowed = true } } }\n",
         )
         .unwrap();
         std::fs::write(
             billing.join("profiles/hello.json"),
             r#"{ "name": "com.acme.hello@1", "kind": "handshake",
-                 "facts": { "encoding_agreement": { "value": true, "proven_by": ["hello/agree"] } } }"#,
+                 "facts": { "wire_agreement": { "value": true, "proven_by": ["hello/agree"] } } }"#,
         )
         .unwrap();
         std::fs::write(
@@ -1250,13 +1249,13 @@ mod tests {
                 .unwrap();
             DependencyConfig::parse_dependencies(&context.config.assignments)
         };
-        let deps = parse("accept_unverified = { Billing = [\"encoding_agreement\", \"schema_agreement\"] }")
+        let deps = parse("accept_unverified = { Billing = [\"wire_agreement\", \"schema_agreement\"] }")
             .unwrap();
         assert_eq!(
             deps["billing"].accept_unverified["Billing"],
             Acceptance::Set(vec![
                 Guarantee::SchemaAgreement,
-                Guarantee::EncodingAgreement
+                Guarantee::WireAgreement
             ])
         );
 
@@ -1356,7 +1355,7 @@ mod tests {
         let own = [token("@handshake = none")];
         resolve(&accepting(pinned(&[
             (Guarantee::SchemaAgreement, &own),
-            (Guarantee::EncodingAgreement, &own),
+            (Guarantee::WireAgreement, &own),
         ])))
         .expect("every chain is pinned");
 
@@ -1365,7 +1364,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("`encoding_agreement` through a cause that was not accepted"),
+            err.contains("`wire_agreement` through a cause that was not accepted"),
             "{err}"
         );
         assert!(err.contains("NEW  \"@handshake = none\""), "{err}");
@@ -1375,10 +1374,10 @@ mod tests {
         );
 
         // Pinned to the package's setting, which isn't this protocol's cause.
-        let package = [token("handshake = none")];
+        let package = [token("wire.handshake = none")];
         let err = resolve(&accepting(pinned(&[
             (Guarantee::SchemaAgreement, &package),
-            (Guarantee::EncodingAgreement, &package),
+            (Guarantee::WireAgreement, &package),
         ])))
         .unwrap_err()
         .to_string();
@@ -1391,7 +1390,7 @@ mod tests {
         ];
         resolve(&accepting(pinned(&[
             (Guarantee::SchemaAgreement, &extra),
-            (Guarantee::EncodingAgreement, &own),
+            (Guarantee::WireAgreement, &own),
         ])))
         .expect("a stale pin is only a warning");
     }
@@ -1758,7 +1757,7 @@ mod tests {
     /// doesn't move when the config does, and what it hashes now does.
     #[test]
     fn config_moves_the_content_hash_though_it_left_the_schemas_alone() {
-        let profile = r#"{ "name": "com.acme.lines@1", "kind": "framing", "facts": {
+        let profile = r#"{ "name": "com.acme.lines@1", "kind": "envelope", "facts": {
             "calls": { "value": "by_name", "proven_by": [] },
             "directions": { "value": "both", "proven_by": [] },
             "errors": { "value": "by_name", "proven_by": [] },
@@ -1774,9 +1773,8 @@ mod tests {
                 dir.join("config.idp"),
                 format!(
                     "congregation acme\nspecification_version = 1\n\
-                     settings = {{ annotations = {{ framing = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\
-                     encodings = {{ \"com.acme.lines@1\" = {{ kind = \"framing\" profile = \"profiles/lines.json\" }} }}\n\
-                     wire = {{ format = \"{wire}\" }}\n{unverified}"
+                     settings = {{ annotations = {{ envelope = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\
+                     wire = {{ declares = {{ \"com.acme.lines@1\" = {{ kind = \"envelope\" profile = \"profiles/lines.json\" }} }} format = \"{wire}\" }}\n{unverified}"
                 ),
             )
             .unwrap();

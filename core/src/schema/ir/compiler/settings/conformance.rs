@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn every_recognised_key_passes() {
         check(&[
-            ("annotations.framing.allowed", b(true)),
+            ("annotations.envelope.allowed", b(true)),
             ("validators.allowed", b(false)),
             ("validators.StringBounds.allowed", b(true)),
             ("struct.field.validators.allowed", b(true)),
@@ -247,10 +247,10 @@ mod tests {
 
     #[test]
     fn a_misspelled_leaf_inside_a_known_group_is_an_error() {
-        let errors = check(&[("annotations.framing.alowed", b(true))]).unwrap_err();
+        let errors = check(&[("annotations.envelope.alowed", b(true))]).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].code.id, "settings::unknown-key");
-        assert!(errors[0].message.contains("annotations.framing.alowed"));
+        assert!(errors[0].message.contains("annotations.envelope.alowed"));
     }
 
     #[test]

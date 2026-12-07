@@ -2,8 +2,8 @@
 
 // Crate Uses
 use crate::package::build::VersionBump;
-use crate::package::config::ir::frozen::{package_id, wire, wire_format, wire_framing, Dependency, FrozenUnit};
-use crate::schema::idl::annotations::{DEFAULT_FRAMING, IMPLICIT_FRAMING};
+use crate::package::config::ir::frozen::{package_id, wire, wire_format, wire_envelope, Dependency, FrozenUnit};
+use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
 
 // External Uses
 
@@ -17,7 +17,7 @@ use crate::schema::idl::annotations::{DEFAULT_FRAMING, IMPLICIT_FRAMING};
 pub enum ConfigChange {
     /// The package moved to another edition (core#102). No bump by itself:
     /// the compiled schema doesn't depend on the edition, so whatever the
-    /// move changed in it (a default framing, say) is a change there, with
+    /// move changed in it (a default envelope, say) is a change there, with
     /// its own bump.
     SpecificationVersionChanged { old: u8, new: u8 },
     /// A dependency was removed. A patch: a dependency counts only as far as
@@ -37,9 +37,9 @@ pub enum ConfigChange {
     /// The package's wire format changed: old and new peers can't read each
     /// other.
     WireFormatChanged { old: String, new: String },
-    /// The framing a protocol without `@framing` gets changed: old and new
+    /// The envelope a protocol without `@envelope` gets changed: old and new
     /// peers frame calls differently.
-    WireFramingChanged { old: String, new: String },
+    WireEnvelopeChanged { old: String, new: String },
     /// The package's `id` changed: it claims to be another package. Major
     /// (identity). Adding an id to a package that had none is no change.
     PackageIdChanged { old: String, new: String },
@@ -51,7 +51,7 @@ impl ConfigChange {
         match self {
             SpecificationVersionChanged { .. } => VersionBump::None,
             WireFormatChanged { .. }
-            | WireFramingChanged { .. }
+            | WireEnvelopeChanged { .. }
             | PackageIdChanged { .. } => VersionBump::Major,
             // Dependencies count by reach (core#119), compared on their own.
             DependencyAdded { .. } | DependencyRemoved { .. } | DependencyVersionChanged { .. } => {
@@ -110,21 +110,21 @@ pub fn analyze_config_changes(prev: &[FrozenUnit], cur: &[FrozenUnit]) -> Config
             new: wire_format(cur).to_string(),
         });
     }
-    // A framing left out meant `datagram@2` before core's default moved to
-    // `datagram@3`, and the config alone can't say which a version was built
+    // An envelope left out meant `comline.call@2` before core's default moved to
+    // `comline.call@3`, and the config alone can't say which a version was built
     // under: only a change that holds either way is reported here. Each
-    // protocol's IR carries the framing it was built with, so its own diff
+    // protocol's IR carries the envelope it was built with, so its own diff
     // judges the rest.
-    fn framings(units: &[FrozenUnit]) -> Vec<&str> {
+    fn envelopes(units: &[FrozenUnit]) -> Vec<&str> {
         match wire(units).1 {
             Some(stated) => vec![stated],
-            None => vec![IMPLICIT_FRAMING, DEFAULT_FRAMING],
+            None => vec![IMPLICIT_ENVELOPE, DEFAULT_ENVELOPE],
         }
     }
-    if !framings(prev).iter().any(|f| framings(cur).contains(f)) {
-        changes.push(ConfigChange::WireFramingChanged {
-            old: wire_framing(prev).to_string(),
-            new: wire_framing(cur).to_string(),
+    if !envelopes(prev).iter().any(|f| envelopes(cur).contains(f)) {
+        changes.push(ConfigChange::WireEnvelopeChanged {
+            old: wire_envelope(prev).to_string(),
+            new: wire_envelope(cur).to_string(),
         });
     }
 
@@ -228,20 +228,20 @@ mod tests {
 
     #[test]
     fn a_wire_change_is_major_and_a_written_default_is_none() {
-        let wire = |format: Option<&str>, framing: Option<&str>| FrozenUnit::Wire {
+        let wire = |format: Option<&str>, envelope: Option<&str>| FrozenUnit::Wire {
             format: format.map(Into::into),
-            framing: framing.map(Into::into),
+            envelope: envelope.map(Into::into),
         };
         let base = FrozenUnit::SpecificationVersion(1);
         let plain = vec![base.clone()];
 
-        // A framing left out is `datagram@3` now and was `datagram@2` before:
+        // An envelope left out is `comline.call@3` now and was `comline.call@2` before:
         // stating either is no change the config can show (each protocol's
-        // IR, which carries its framing, shows the one there is).
-        for framing in ["datagram@2", "datagram@3"] {
-            let explicit = vec![base.clone(), wire(Some("packed@1"), Some(framing))];
-            assert!(analyze_config_changes(&plain, &explicit).is_empty(), "{framing}");
-            assert!(analyze_config_changes(&explicit, &plain).is_empty(), "{framing}");
+        // IR, which carries its envelope, shows the one there is).
+        for envelope in ["comline.call@2", "comline.call@3"] {
+            let explicit = vec![base.clone(), wire(Some("comline.packed@1"), Some(envelope))];
+            assert!(analyze_config_changes(&plain, &explicit).is_empty(), "{envelope}");
+            assert!(analyze_config_changes(&explicit, &plain).is_empty(), "{envelope}");
         }
 
         let msgpack = vec![base.clone(), wire(Some("msgpack@1"), None)];
@@ -249,13 +249,13 @@ mod tests {
         assert_eq!(changes.bump(), VersionBump::Major);
         assert_eq!(
             changes.0,
-            vec![ConfigChange::WireFormatChanged { old: "packed@1".into(), new: "msgpack@1".into() }]
+            vec![ConfigChange::WireFormatChanged { old: "comline.packed@1".into(), new: "msgpack@1".into() }]
         );
 
-        let datagram1 = vec![base, wire(None, Some("datagram"))];
+        let call1 = vec![base, wire(None, Some("comline.call@1"))];
         assert_eq!(
-            analyze_config_changes(&plain, &datagram1).0,
-            vec![ConfigChange::WireFramingChanged { old: "datagram@3".into(), new: "datagram".into() }]
+            analyze_config_changes(&plain, &call1).0,
+            vec![ConfigChange::WireEnvelopeChanged { old: "comline.call@3".into(), new: "comline.call@1".into() }]
         );
     }
 

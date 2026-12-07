@@ -53,7 +53,7 @@ pub struct BuildInfo {
 /// content hash, the dependency's own frozen `config` blob, and, where it has
 /// dependencies of its own, their configs as `dependency_configs`. The
 /// configs are what a stored version's compatibility check reads beside the
-/// schemas (its encodings' declarations and wire defaults, core#251): the
+/// schemas (its wire declarations and defaults, core#251): the
 /// same `config_frozen` the content hash covers. Returns the tree ready to be
 /// written and added to the root tree under `dep_<name>`.
 #[cfg(feature = "deps")]
@@ -141,7 +141,7 @@ pub struct Comparison {
     pub dependency_changes: Vec<crate::schema::ir::diff::DependencyChanges>,
     pub config_changes: ConfigChanges,
     /// Configs one of the two trees doesn't hold, so that what they declare
-    /// (encodings, wire defaults) couldn't be compared: a tree stored before
+    /// (wire entries, wire defaults) couldn't be compared: a tree stored before
     /// core#251 kept no dependency's, and one before configs at all not the
     /// package's. Where it matters the facts the rules read are the
     /// strictest, and the bump is at least a patch: a comparison that can't
@@ -187,10 +187,10 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
         Ok(schemas)
     };
     // Each tree's configs, its own and its dependencies' (core#251). What a
-    // tree doesn't hold is unseen, and its encodings aren't complete.
+    // tree doesn't hold is unseen, and its wire declarations aren't complete.
     let (old_configs, new_configs) = (StoredConfigs::read(store, old)?, StoredConfigs::read(store, new)?);
     let (old_config, new_config) = (&old_configs.own, &new_configs.own);
-    let (old_encodings, new_encodings) = (old_configs.encodings(), new_configs.encodings());
+    let (old_wire, new_wire) = (old_configs.wire_entries(), new_configs.wire_entries());
     let mut unseen = vec![];
     if !old_configs.own_stored || !new_configs.own_stored {
         unseen.push(UnseenConfig::Own);
@@ -220,9 +220,9 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
 
     // Files are paired by namespace, not by their position in the glob:
     // adding, renaming or reordering a file must not pair the wrong schemas.
-    // The format-dependent rules read the facts of the encodings in play.
+    // The format-dependent rules read the facts of the wire entries in play.
     let mut facts =
-        WireFacts::of((&old_own, old_config, &old_encodings), (&new_own, new_config, &new_encodings));
+        WireFacts::of((&old_own, old_config, &old_wire), (&new_own, new_config, &new_wire));
     // The old version's wire numbers: an `@id` is judged against them.
     facts.numbers = crate::compat::read_history(store, old)?
         .map(|h| crate::compat::number_map(&h))
@@ -244,10 +244,10 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
         let reach = reached_by(&[&old_own, &new_own], &[&before, &after]);
         let (before, after) = (within_reach(&before, &reach), within_reach(&after, &reach));
         // A dependency's protocols are on its own `wire`, where one is on
-        // none stored; the encodings are the whole package's.
+        // none stored; the wire entries are the whole package's.
         let facts = WireFacts::of(
-            (&before, old_configs.dependency(name).unwrap_or(&[]), &old_encodings),
-            (&after, new_configs.dependency(name).unwrap_or(&[]), &new_encodings),
+            (&before, old_configs.dependency(name).unwrap_or(&[]), &old_wire),
+            (&after, new_configs.dependency(name).unwrap_or(&[]), &new_wire),
         );
         let changes = analyze_package_changes_with(&before, &after, &facts);
         bump = bump.max(changes_bump(&changes));
@@ -398,7 +398,7 @@ pub fn process_initial_freezing(
     // Create initial commit: a build leading to the first release, 0.1.0.
     let initial_version = first_version().to_string();
 
-    // What `comline@2` needs from history: every protocol's line and its
+    // What `comline.handshake@2` needs from history: every protocol's line and its
     // functions' "since", all the first release's.
     let history = crate::compat::history(&store, None, &root_tree, &release_of(&initial_version))?;
     let root_tree = crate::compat::with_facts(&store, &root_tree, &history)?;

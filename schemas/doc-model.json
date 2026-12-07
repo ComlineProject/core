@@ -378,7 +378,7 @@
           "type": "object"
         },
         {
-          "description": "Functions kept their names but moved (reordered, or one inserted\nbefore others), where the protocol's framing calls them by index\n(`calls = by_index`).",
+          "description": "Functions kept their names but moved (reordered, or one inserted\nbefore others), where the protocol's envelope calls them by index\n(`calls = by_index`).",
           "properties": {
             "kind": {
               "const": "reordered_functions",
@@ -679,7 +679,7 @@
           "type": "object"
         },
         {
-          "description": "An annotation that changes what travels on the wire (`@framing`,\n`@handshake`) or what a decoder accepts (`@max_depth`, set on the\ntype or reaching it from a `bounds.depth.max` default).",
+          "description": "An annotation that changes what travels on the wire (`@envelope`,\n`@handshake`) or what a decoder accepts (`@max_depth`, set on the\ntype or reaching it from a `bounds.depth.max` default).",
           "properties": {
             "key": {
               "type": "string"
@@ -756,14 +756,14 @@
       "description": "Where a chain ends.",
       "properties": {
         "detail": {
-          "description": "What the cause is, in words, for the kinds with no type: the encoding\nand where it was declared, the setting, or what couldn't be seen.",
+          "description": "What the cause is, in words, for the kinds with no type: the wire entry\nand where it was declared, the setting, or what couldn't be seen.",
           "type": [
             "string",
             "null"
           ]
         },
         "kind": {
-          "description": "`unbounded`, `unbounded_depth`, `encoding`, `package_setting`,\n`protocol_setting` or `unseen` (a part of the chain the build couldn't\nsee, which counts as given up).",
+          "description": "`unbounded`, `unbounded_depth`, `wire`, `package_setting`,\n`protocol_setting` or `unseen` (a part of the chain the build couldn't\nsee, which counts as given up).",
           "type": "string"
         },
         "type": {
@@ -936,20 +936,20 @@
       ]
     },
     "Choice": {
-      "description": "A resolved encoding: its name, its parameters and where it came from.",
+      "description": "A resolved wire entry: its name, its parameters and where it came from.",
       "properties": {
         "params": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Its parameters (`@framing`'s or `@handshake`'s dictionary form, less\n`name`), each\nvalue as written.",
+          "description": "Its parameters (`@envelope`'s or `@handshake`'s dictionary form, less\n`name`), each\nvalue as written.",
           "type": "object"
         },
         "source": {
           "$ref": "#/definitions/Source"
         },
         "value": {
-          "description": "The name, canonical (`datagram@2`, `jsonrpc`, `comline@1`).",
+          "description": "The name, canonical (`comline.call@2`, `jsonrpc`, `comline.handshake@1`).",
           "type": "string"
         }
       },
@@ -1734,10 +1734,10 @@
           "description": "Whether it's a dependency's protocol rather than the package's own.",
           "type": "boolean"
         },
-        "format": {
+        "envelope": {
           "$ref": "#/definitions/Choice"
         },
-        "framing": {
+        "format": {
           "$ref": "#/definitions/Choice"
         },
         "guarantees": {
@@ -1772,7 +1772,7 @@
         "schema",
         "name",
         "format",
-        "framing",
+        "envelope",
         "handshake",
         "unverified",
         "guarantees"
@@ -1798,7 +1798,7 @@
       "description": "How many bytes a type takes in one data format: at least `min` and at\nmost `max`, from the format's size rules in the specification\n([`crate::schema::ir::size`]).",
       "properties": {
         "format": {
-          "description": "The format, by its wire name (`packed@1`).",
+          "description": "The format, by its wire name (`comline.packed@1`).",
           "type": "string"
         },
         "max": {
@@ -1832,7 +1832,7 @@
       "oneOf": [
         {
           "const": "annotation",
-          "description": "The protocol's own `@framing` or `@handshake`.",
+          "description": "The protocol's own `@envelope` or `@handshake`.",
           "type": "string"
         },
         {
@@ -1842,11 +1842,11 @@
         },
         {
           "const": "core_default",
-          "description": "Core's default (`packed@1`, `datagram@3`, `comline@2`; `comline@1`\nwith a stated framing; `datagram@2` and `comline@1` for a version\nbuilt before they moved).",
+          "description": "Core's default (`comline.packed@1`, `comline.call@3`, `comline.handshake@2`; `comline.handshake@1`\nwith a stated envelope; `comline.call@2` and `comline.handshake@1` for a version\nbuilt before they moved).",
           "type": "string"
         },
         {
-          "const": "framing",
+          "const": "envelope",
           "description": "The format JSON-RPC implies: JSON, when the package names no\nformat.",
           "type": "string"
         }

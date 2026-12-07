@@ -717,7 +717,7 @@ pub mod grammar {
 
     /// An annotation's value: a scalar (`@timeout_ms = 1000`), a list of
     /// calls (`@validators = [StringBounds(min_chars = 3, max_chars = 12)]`),
-    /// or a dictionary (`@framing = { name = "jsonrpc", method_names = qualified }`).
+    /// or a dictionary (`@envelope = { name = "jsonrpc", method_names = qualified }`).
     #[derive(Debug, Clone)]
     pub enum AnnotationValue {
         Scalar(Expression),

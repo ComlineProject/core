@@ -11,7 +11,7 @@
 //! The rules, in the order they are checked:
 //!
 //! 1. **Causes** ([`given_up`]). A protocol gives up `schema_agreement` and
-//!    `encoding_agreement` when its handshake is `none`: its own `@handshake`,
+//!    `wire_agreement` when its handshake is `none`: its own `@handshake`,
 //!    else its package's. It gives up `bounded_size` when anything it reaches,
 //!    through any chain of types, schemas and packages, has a string or list
 //!    without a maximum, or contains itself without `@max_depth`.
@@ -131,7 +131,7 @@ fn reaches_unbounded(m: &Model, tys: &[Ty]) -> bool {
     tys.iter().any(is_unbounded_value) || reachable(m, tys).into_iter().any(|id| holds_own_unbounded(m, id))
 }
 
-/// The handshake a protocol has: its own, else its package's, else `comline@1`.
+/// The handshake a protocol has: its own, else its package's, else `comline.handshake@1`.
 pub fn effective_handshake(m: &Model, p: ProtocolId) -> Handshake {
     match m.protocol(p).handshake {
         Handshake::Default => m.packages[p.pkg].handshake,
@@ -143,7 +143,7 @@ pub fn effective_handshake(m: &Model, p: ProtocolId) -> Handshake {
 pub fn given_up(m: &Model, p: ProtocolId) -> BTreeSet<G> {
     let mut set = BTreeSet::new();
     if effective_handshake(m, p) == Handshake::None {
-        set.extend([G::SchemaAgreement, G::EncodingAgreement]);
+        set.extend([G::SchemaAgreement, G::WireAgreement]);
     }
     if reaches_unbounded(m, &m.protocol(p).args) {
         set.insert(G::BoundedSize);
@@ -181,7 +181,7 @@ pub fn covered_by_package(m: &Model, p: ProtocolId) -> BTreeSet<G> {
     };
     given_up(m, p)
         .into_iter()
-        .filter(|g| matches!(g, G::SchemaAgreement | G::EncodingAgreement) && takes_handshake && says(*g))
+        .filter(|g| matches!(g, G::SchemaAgreement | G::WireAgreement) && takes_handshake && says(*g))
         .collect()
 }
 
@@ -249,7 +249,7 @@ pub fn package_errors(m: &Model, pkg: usize) -> Vec<String> {
 /// without a maximum written directly in an argument the entry
 /// (`P0S0Q0.f(a1)`), since the cause is that position; for the handshake, the
 /// setting's token, `@handshake = none` where the protocol writes its own and
-/// `handshake = none` where it takes the package's.
+/// `wire.handshake = none` where it takes the package's.
 pub fn pins(m: &Model, p: ProtocolId) -> BTreeMap<G, BTreeSet<Pin>> {
     let mut out: BTreeMap<G, BTreeSet<Pin>> = BTreeMap::new();
     for chain in crate::chains::chains(m, p) {
@@ -275,9 +275,9 @@ pub fn pins(m: &Model, p: ProtocolId) -> BTreeMap<G, BTreeSet<Pin>> {
         let token = if m.protocol(p).handshake != Handshake::Default {
             "@handshake = none"
         } else {
-            "handshake = none"
+            "wire.handshake = none"
         };
-        for g in [G::SchemaAgreement, G::EncodingAgreement] {
+        for g in [G::SchemaAgreement, G::WireAgreement] {
             out.entry(g)
                 .or_default()
                 .insert(Pin::Cause(token.to_string()));

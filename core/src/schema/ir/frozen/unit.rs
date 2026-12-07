@@ -30,7 +30,13 @@ pub type Span = (usize, usize);
 /// hand, same as *renaming* or *removing* an existing field - the bump makes
 /// any `.comline/` built under the old shape get refused (and left as it
 /// is) instead of misread.
+///
+/// Its `Serialize` and `Deserialize` are the derived ones (`remote = "Self"`)
+/// with an annotation's stored spelling put in on the way out and taken out on
+/// the way in ([`crate::wire::frozen`]): `@envelope = "comline.call@3"` is
+/// stored as `@framing = "datagram@3"`, as before the rename.
 #[derive(Deserialize, Serialize)]
+#[serde(remote = "Self")]
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum FrozenUnit {
     // TODO: Are Tags really necessary anymore since we hash Frozen Units by blob, trees and commits?
@@ -54,7 +60,7 @@ pub enum FrozenUnit {
     /// One `@key` / `@key = value` annotation. `value` keeps the shape the
     /// author wrote (see [`ConfigValue`]); it used to be a flat
     /// `Option<String>` of already-rendered text, which could not tell
-    /// `@framing = "datagram"` from `@framing = datagram`.
+    /// `@envelope = "comline.call@1"` from `@envelope = comline.call`.
     Property {
         name: String,
         value: ConfigValue,
@@ -130,6 +136,28 @@ pub enum FrozenUnit {
 }
 
 use super::unit_items;
+
+impl serde::Serialize for FrozenUnit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FrozenUnit::Property { name, value } => match crate::wire::frozen::freeze_property(name, value) {
+                Some((name, value)) => FrozenUnit::serialize(&FrozenUnit::Property { name, value }, serializer),
+                None => FrozenUnit::serialize(self, serializer),
+            },
+            _ => FrozenUnit::serialize(self, serializer),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FrozenUnit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut unit = FrozenUnit::deserialize(deserializer)?;
+        if let FrozenUnit::Property { name, value } = &mut unit {
+            crate::wire::frozen::thaw_property(name, value);
+        }
+        Ok(unit)
+    }
+}
 
 impl FrozenUnit {
     /// Every type this unit holds, and the units under it: a field's, a
@@ -214,8 +242,8 @@ impl FrozenUnit {
 ///
 /// `Property` used to carry `Option<String>` produced by
 /// `AnnotationValue::render`, which strips quotes - so a frozen schema
-/// could not distinguish `@framing = "datagram"` from
-/// `@framing = datagram`. That is why validator-argument checking had to
+/// could not distinguish `@envelope = "comline.call@1"` from
+/// `@envelope = comline.call`. That is why validator-argument checking had to
 /// re-parse text to guess a type, and why it only ever recognised three
 /// categories.
 ///
@@ -381,10 +409,13 @@ pub fn schema_namespace_as_path(frozen: &[FrozenUnit]) -> Option<String> {
 pub enum Guarantee {
     /// Both ends were built from compatible schemas (the handshake).
     SchemaAgreement,
-    /// Both ends use the same format and framing (the handshake).
-    EncodingAgreement,
+    /// Both ends use the same format and envelope (the handshake).
+    /// Stored under its name before the rename ([`crate::wire::frozen`]).
+    #[serde(rename = "EncodingAgreement")]
+    WireAgreement,
     /// An implementation encodes what its name promises (conformance vectors).
-    EncodingConformance,
+    #[serde(rename = "EncodingConformance")]
+    WireConformance,
     /// A version bump says what the change breaks (the version comparison).
     VersionHonesty,
     /// Every value has a maximum size, so a decoder refuses an oversized
@@ -395,8 +426,8 @@ pub enum Guarantee {
 impl Guarantee {
     pub const ALL: [Guarantee; 5] = [
         Guarantee::SchemaAgreement,
-        Guarantee::EncodingAgreement,
-        Guarantee::EncodingConformance,
+        Guarantee::WireAgreement,
+        Guarantee::WireConformance,
         Guarantee::VersionHonesty,
         Guarantee::BoundedSize,
     ];
@@ -406,8 +437,8 @@ impl Guarantee {
         use comline_catalog::guarantee;
         match self {
             Guarantee::SchemaAgreement => guarantee::SCHEMA_AGREEMENT,
-            Guarantee::EncodingAgreement => guarantee::ENCODING_AGREEMENT,
-            Guarantee::EncodingConformance => guarantee::ENCODING_CONFORMANCE,
+            Guarantee::WireAgreement => guarantee::WIRE_AGREEMENT,
+            Guarantee::WireConformance => guarantee::WIRE_CONFORMANCE,
             Guarantee::VersionHonesty => guarantee::VERSION_HONESTY,
             Guarantee::BoundedSize => guarantee::BOUNDED_SIZE,
         }
@@ -440,8 +471,10 @@ mod tests {
     use super::Guarantee;
 
     /// Core's guarantees are exactly the catalog's, in its order, and each
-    /// variant's frozen spelling is its catalog name in CamelCase: neither
-    /// side can add, drop or reorder one alone.
+    /// variant's frozen spelling is its catalog name in CamelCase, but for
+    /// the two the envelope rename renamed, which keep the spelling they were
+    /// stored with (`crate::wire::frozen`): neither side can add, drop or
+    /// reorder one alone.
     #[test]
     fn guarantees_are_the_catalogs() {
         let names: Vec<&str> = Guarantee::ALL.iter().map(|g| g.name()).collect();
@@ -453,7 +486,12 @@ mod tests {
                 .split('_')
                 .map(|word| word[..1].to_uppercase() + &word[1..])
                 .collect();
-            assert_eq!(frozen, serde_json::Value::String(camel), "{guarantee:?}");
+            let stored = match guarantee {
+                Guarantee::WireAgreement => "EncodingAgreement".to_string(),
+                Guarantee::WireConformance => "EncodingConformance".to_string(),
+                _ => camel,
+            };
+            assert_eq!(frozen, serde_json::Value::String(stored), "{guarantee:?}");
             assert_eq!(Guarantee::from_name(guarantee.name()), Some(guarantee));
             assert!(!guarantee.describe().is_empty() && !guarantee.description().is_empty());
         }

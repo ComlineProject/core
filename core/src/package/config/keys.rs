@@ -6,7 +6,7 @@
 //! copy that went stale (comline-vscode#31). [`keys`] is that answer as data,
 //! and [`json`] is it as the committed `schemas/config-idp.json`, which the
 //! editor extension generates its completion and hover from. The enumerations
-//! come from where core declares them (the official encodings, the handshake's
+//! come from where core declares them (the official wire entries, the handshake's
 //! parameters, the editions, the guarantees), so only the prose is written
 //! here. The tests hold the table to the reader: a key the reader takes that
 //! the table lacks, or the other way round, fails them.
@@ -18,9 +18,9 @@
 use serde_json::{json, Value};
 
 use crate::edition::Edition;
-use crate::encodings::{official, ProfileKind};
+use crate::wire::{official, ProfileKind};
 use crate::schema::idl::annotations::{
-    COMLINE2_PARAMS, DEFAULT_FORMAT, DEFAULT_FRAMING, DEFAULT_HANDSHAKE, IMPLICIT_HANDSHAKE,
+    HANDSHAKE2_PARAMS, DEFAULT_FORMAT, DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE, IMPLICIT_HANDSHAKE,
 };
 
 /// The version of the JSON this module writes ([`json`]), for a reader to
@@ -51,7 +51,7 @@ pub enum ConfigShape {
     String,
     /// A quoted string from a closed set, `default` the one that applies where
     /// it's left out. `namespaced` is whether a name a package declares under
-    /// `encodings` (`com.acme.x@1`) is allowed too.
+    /// `wire.declares` (`com.acme.x@1`) is allowed too.
     Choice {
         values: Vec<String>,
         default: Option<String>,
@@ -138,7 +138,7 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|v| v.to_string()).collect()
 }
 
-/// An official encoding's names, one of them the default.
+/// An official wire entry's names, one of them the default.
 fn official_choice(kind: ProfileKind, default: Option<&str>) -> ConfigShape {
     let values = official::names(kind)
         .into_iter()
@@ -214,42 +214,80 @@ pub fn keys() -> Vec<ConfigKey> {
         )],
     );
 
-    let wire = dictionary_entry(
-        "wire",
-        "The wire format and framing both ends speak",
-        &format!(
-            "The package's wire defaults, which both ends of a connection must agree on: \
-             `wire = {{ format = \"{DEFAULT_FORMAT}\" framing = \"{DEFAULT_FRAMING}\" }}`. Leaving \
-             out either key gives its default, shown there. A protocol's own `@framing` wins over \
-             `framing`."
-        ),
+    let language_mapping = dictionary_entry(
+        "<language>",
+        "How one language implements the wire entry",
+        "The type that implements the wire entry in this language, and optionally the package and \
+         version it comes from.",
         vec![
             ConfigKey::new(
-                "format",
-                "How values are encoded",
-                format!(
-                    "How values are encoded, `\"{DEFAULT_FORMAT}\"` where left out: fixed-width fields \
-                     and no tags for `packed@1`, UTF-8 JSON for `json@1`, MessagePack for \
-                     `msgpack@1`, or a namespaced format the package or a dependency declares \
-                     under `encodings`. JSON-RPC protocols always speak JSON."
-                ),
-                official_choice(ProfileKind::Format, Some(DEFAULT_FORMAT)),
+                "type",
+                "The implementing type",
+                "The type implementing the wire entry.".into(),
+                ConfigShape::String,
+            )
+            .required(),
+            ConfigKey::new(
+                "package",
+                "The package the type comes from",
+                "The package the type comes from.".into(),
+                ConfigShape::String,
             ),
             ConfigKey::new(
-                "framing",
-                "How calls are framed",
-                format!(
-                    "How calls are framed, for every protocol with no `@framing` of its own; \
-                     `\"{DEFAULT_FRAMING}\"` where left out. The `datagram` framings are Comline's \
-                     own binary one: `datagram@3` and `datagram@2` are a connection, where either \
-                     end can call and several protocols share one transport (`datagram@3` addresses \
-                     a call by its wire number), `datagram@1` is lockstep, one protocol per \
-                     transport. `jsonrpc@1` is JSON-RPC 2.0. Or a namespaced framing a package \
-                     declares under `encodings`."
-                ),
-                official_choice(ProfileKind::Framing, Some(DEFAULT_FRAMING)),
+                "version",
+                "The package's version",
+                "The version of that package.".into(),
+                ConfigShape::String,
             ),
         ],
+    );
+    let kinds = [
+        ProfileKind::Format,
+        ProfileKind::Envelope,
+        ProfileKind::Handshake,
+    ];
+    let declares = ConfigKey::new(
+        "declares",
+        "Formats, envelopes and handshakes the package declares",
+        "Formats, envelopes and handshakes beyond the official ones, keyed by a namespaced name \
+         (`com.acme.x@1`). Each has a profile, a file in the package that states what it \
+         establishes, and may suggest how each language implements it."
+            .into(),
+        ConfigShape::Map(Box::new(dictionary_entry(
+            "<name>@<number>",
+            "A wire entry and its profile",
+            "A namespaced name, `com.acme.x@1`, with the kind of wire entry and its profile.",
+            vec![
+                ConfigKey::new(
+                    "kind",
+                    "format, envelope or handshake",
+                    "What the wire entry is.".into(),
+                    ConfigShape::Choice {
+                        values: kinds.iter().map(|k| k.as_str().to_string()).collect(),
+                        default: None,
+                        namespaced: false,
+                    },
+                )
+                .required(),
+                ConfigKey::new(
+                    "profile",
+                    "The profile's path, inside the package",
+                    "The path of the wire entry's profile (JSON), relative to the package and inside \
+                     it. Its kind and name must be this entry's. Conformance vectors sit beside \
+                     it: `profiles/x.json`'s are `profiles/x.vectors.json`."
+                        .into(),
+                    ConfigShape::String,
+                )
+                .required(),
+                ConfigKey::new(
+                    "map",
+                    "Suggested implementations, by language",
+                    "Where each language finds a type implementing the wire entry, keyed by language."
+                        .into(),
+                    ConfigShape::Map(Box::new(language_mapping)),
+                ),
+            ],
+        ))),
     );
 
     let handshake_names = official_choice(ProfileKind::Handshake, None);
@@ -257,17 +295,17 @@ pub fn keys() -> Vec<ConfigKey> {
         "name",
         "The handshake",
         "Which handshake the package's protocols run. The same as the plain form: \
-         `handshake = \"comline@2\"` is `{ name = \"comline@2\" }`."
+         `handshake = \"comline.handshake@2\"` is `handshake = { name = \"comline.handshake@2\" }`."
             .into(),
         handshake_names.clone(),
     )
     .required()];
-    for param in COMLINE2_PARAMS {
+    for param in HANDSHAKE2_PARAMS {
         handshake_fields.push(ConfigKey::new(
             param.key,
             param.summary,
             format!(
-                "{} A parameter of `comline@2`, `{}` where left out. {}",
+                "{} A parameter of `comline.handshake@2`, `{}` where left out. {}",
                 param.doc,
                 param.values[0],
                 if param.wire {
@@ -288,11 +326,11 @@ pub fn keys() -> Vec<ConfigKey> {
         "The handshake the package's protocols run",
         format!(
             "The handshake each protocol of the package runs when it names none in `@handshake`: \
-             a name, `handshake = \"comline@2\"`, or a dictionary when the handshake takes \
-             parameters, `handshake = {{ name = \"comline@2\" scope = \"package\" }}`. Left out, \
+             a name, `wire = {{ handshake = \"comline.handshake@2\" }}`, or a dictionary when the \
+             handshake takes parameters, `handshake = {{ name = \"comline.handshake@2\" scope = \"package\" }}`. Left out, \
              it is `{DEFAULT_HANDSHAKE}`, or `{IMPLICIT_HANDSHAKE}` in a package whose protocols \
-             can't all run `comline@2`. A protocol's own `@handshake` replaces the package's \
-             whole. Only `comline@2` takes parameters."
+             can't all run `comline.handshake@2`. A protocol's own `@handshake` replaces the package's \
+             whole. Only `comline.handshake@2` takes parameters."
         ),
         ConfigShape::OneOf(vec![
             handshake_names,
@@ -300,41 +338,69 @@ pub fn keys() -> Vec<ConfigKey> {
         ]),
     );
 
-    // A set's own `wire` and `handshake`: the same keys the package's take,
-    // each set's replacing the package's for what it states.
+    let wire_doc = format!(
+        "The package's wire, which both ends of a connection must agree on: \
+         `wire = {{ format = \"{DEFAULT_FORMAT}\" envelope = \"{DEFAULT_ENVELOPE}\" handshake = \"{DEFAULT_HANDSHAKE}\" }}`, \
+         and under `declares` the formats, envelopes and handshakes it declares. Leaving out a \
+         key gives its default. A protocol's own `@envelope` and `@handshake` win over the \
+         package's."
+    );
+    let mut wire_fields = vec![
+            ConfigKey::new(
+                "format",
+                "How values are encoded",
+                format!(
+                    "How values are encoded, `\"{DEFAULT_FORMAT}\"` where left out: fixed-width fields \
+                     and no tags for `comline.packed@1`, UTF-8 JSON for `json@1`, MessagePack for \
+                     `msgpack@1`, or a namespaced format the package or a dependency declares \
+                     under `wire.declares`. JSON-RPC protocols always speak JSON."
+                ),
+                official_choice(ProfileKind::Format, Some(DEFAULT_FORMAT)),
+            ),
+            ConfigKey::new(
+                "envelope",
+                "How calls are framed",
+                format!(
+                    "How calls are framed, for every protocol with no `@envelope` of its own; \
+                     `\"{DEFAULT_ENVELOPE}\"` where left out. The `comline.call` envelopes are Comline's \
+                     own binary one: `comline.call@3` and `comline.call@2` are a connection, where either \
+                     end can call and several protocols share one transport (`comline.call@3` addresses \
+                     a call by its wire number), `comline.call@1` is lockstep, one protocol per \
+                     transport. `jsonrpc@1` is JSON-RPC 2.0. Or a namespaced envelope a package \
+                     declares under `wire.declares`."
+                ),
+                official_choice(ProfileKind::Envelope, Some(DEFAULT_ENVELOPE)),
+            ),
+        handshake.clone(),
+    ];
+    // A set's own `wire`: the same keys as the package's but `declares`, each
+    // replacing the package's for what it states.
+    let set_wire = dictionary_entry(
+        "wire",
+        "The set's wire",
+        "The set's format, envelope and handshake, which a key left out takes from the \
+         package's `wire`. Every protocol in the set speaks them; a member's own `@handshake` must \
+         agree with the set's in name and wire parameters.",
+        wire_fields.clone(),
+    );
+    wire_fields.push(declares);
+    let wire = dictionary_entry("wire", "The format, envelope and handshake both ends speak", &wire_doc, wire_fields);
+
     let connections = ConfigKey::new(
         "connections",
-        "The encodings of each named connection set",
-        "The encodings each set of protocols (`@connection = admin`) runs on, keyed by the set's \
-         name: `connections = { admin = { wire = { framing = \"datagram@3\" } handshake = { name \
-         = \"comline@2\" } } }`. What a set leaves out is the package's `wire` or `handshake`. A \
-         set needs a handshake that compares protocol by protocol and a framing whose protocol \
-         numbers don't depend on position, today `comline@2` with `datagram@3`. A set no \
+        "The wire of each named connection set",
+        "The wire each set of protocols (`@connection = admin`) runs on, keyed by the set's \
+         name: `connections = { admin = { wire = { envelope = \"comline.call@3\" handshake = { name \
+         = \"comline.handshake@2\" } } } }`. What a set leaves out is the package's `wire`. A \
+         set needs a handshake that compares protocol by protocol and an envelope whose protocol \
+         numbers don't depend on position, today `comline.handshake@2` with `comline.call@3`. A set no \
          protocol is in is an error."
             .into(),
         ConfigShape::Map(Box::new(dictionary_entry(
             "<set name>",
-            "One set's own encodings",
-            "The set's `wire` and `handshake`, each of which replaces the package's.",
-            vec![
-                ConfigKey::new(
-                    "wire",
-                    "The set's wire format and framing",
-                    "The set's wire format and framing, which a key left out takes from the \
-                     package's `wire`. Every protocol in the set speaks them."
-                        .into(),
-                    wire.value.clone(),
-                ),
-                ConfigKey::new(
-                    "handshake",
-                    "The set's handshake",
-                    "The handshake the set's protocols run, which the package's `handshake` is \
-                     where left out. A member's own `@handshake` must agree with it in name and \
-                     wire parameters."
-                        .into(),
-                    handshake.value.clone(),
-                ),
-            ],
+            "One set's own wire",
+            "The set's `wire`, which replaces the package's for what it states.",
+            vec![set_wire],
         ))),
     );
 
@@ -373,82 +439,6 @@ pub fn keys() -> Vec<ConfigKey> {
          dictionary, or a reference to another package's named settings schema."
             .into(),
         ConfigShape::Settings,
-    );
-
-    let language_mapping = dictionary_entry(
-        "<language>",
-        "How one language implements the encoding",
-        "The type that implements the encoding in this language, and optionally the package and \
-         version it comes from.",
-        vec![
-            ConfigKey::new(
-                "type",
-                "The implementing type",
-                "The type implementing the encoding.".into(),
-                ConfigShape::String,
-            )
-            .required(),
-            ConfigKey::new(
-                "package",
-                "The package the type comes from",
-                "The package the type comes from.".into(),
-                ConfigShape::String,
-            ),
-            ConfigKey::new(
-                "version",
-                "The package's version",
-                "The version of that package.".into(),
-                ConfigShape::String,
-            ),
-        ],
-    );
-    let kinds = [
-        ProfileKind::Format,
-        ProfileKind::Framing,
-        ProfileKind::Handshake,
-    ];
-    let encodings = ConfigKey::new(
-        "encodings",
-        "Encodings the package declares",
-        "Formats, framings and handshakes beyond the official ones, keyed by a namespaced name \
-         (`com.acme.x@1`). Each has a profile, a file in the package that states what it \
-         establishes, and may suggest how each language implements it."
-            .into(),
-        ConfigShape::Map(Box::new(dictionary_entry(
-            "<name>@<number>",
-            "An encoding and its profile",
-            "A namespaced name, `com.acme.x@1`, with the kind of encoding and its profile.",
-            vec![
-                ConfigKey::new(
-                    "kind",
-                    "format, framing or handshake",
-                    "What the encoding is.".into(),
-                    ConfigShape::Choice {
-                        values: kinds.iter().map(|k| k.as_str().to_string()).collect(),
-                        default: None,
-                        namespaced: false,
-                    },
-                )
-                .required(),
-                ConfigKey::new(
-                    "profile",
-                    "The profile's path, inside the package",
-                    "The path of the encoding's profile (JSON), relative to the package and inside \
-                     it. Its kind and name must be this entry's. Conformance vectors sit beside \
-                     it: `profiles/x.json`'s are `profiles/x.vectors.json`."
-                        .into(),
-                    ConfigShape::String,
-                )
-                .required(),
-                ConfigKey::new(
-                    "map",
-                    "Suggested implementations, by language",
-                    "Where each language finds a type implementing the encoding, keyed by language."
-                        .into(),
-                    ConfigShape::Map(Box::new(language_mapping)),
-                ),
-            ],
-        ))),
     );
 
     let publish_registries = ConfigKey::new(
@@ -523,11 +513,11 @@ pub fn keys() -> Vec<ConfigKey> {
              to every cause of every guarantee it gives up. A chain is a list of hops, written as \
              core prints them (`shop::orders::Order.blob`, the package, the schema, the type and, \
              after a dot, the field; `blobs#1a2b3c4d::api::Blob` where two packages on the chain \
-             share a name), or, where it has no hops, one quoted cause: `\"handshake = none\"`, \
-             `\"framing com.acme.fr@1\"`, or for a value written in an argument its entry, \
+             share a name), or, where it has no hops, one quoted cause: `\"wire.handshake = none\"`, \
+             `\"envelope com.acme.fr@1\"`, or for a value written in an argument its entry, \
              `\"Orders.send(note)\"`: \
              `accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob, \
-             blobs::api::Blob], [\"Orders.send(note)\"]] schema_agreement = [[\"handshake = none\"]] } }`. \
+             blobs::api::Blob], [\"Orders.send(note)\"]] schema_agreement = [[\"wire.handshake = none\"]] } }`. \
              If the dependency gives up through a cause that isn't listed, the build stops until \
              it's accepted again; a chain listed that it no longer has is only a warning. \
              `comline deps accept` writes it, and nobody is expected to type it. The older form, \
@@ -582,11 +572,9 @@ pub fn keys() -> Vec<ConfigKey> {
         id,
         code_generation,
         wire,
-        handshake,
         connections,
         unverified,
         settings,
-        encodings,
         publish_registries,
         dependencies,
     ]
@@ -672,7 +660,7 @@ mod reader_tests {
         match placeholder {
             "<language>#<version>" => "rust#1.70.0".into(),
             // The official package declares bare names, and has these profiles.
-            "<name>@<number>" => "packed@1".into(),
+            "<name>@<number>" => "\"comline.packed@1\"".into(),
             other => other
                 .trim_matches(|c| c == '<' || c == '>')
                 .replace(' ', "_"),
@@ -693,11 +681,11 @@ mod reader_tests {
             }
             ConfigShape::String => vec![match path {
                 "id" => format!("\"{}\"", "0123456789abcdef".repeat(2)),
-                "encodings.<name>@<number>.profile" => "\"profiles/packed@1.json\"".into(),
+                "wire.declares.<name>@<number>.profile" => "\"profiles/comline.packed@1.json\"".into(),
                 _ => "\"text\"".into(),
             }],
-            // `comline@1` takes no parameters, which the dictionary writes.
-            ConfigShape::Choice { .. } if path == "handshake.name" => vec!["\"comline@2\"".into()],
+            // `comline.handshake@1` takes no parameters, which the dictionary writes.
+            ConfigShape::Choice { .. } if path.ends_with("handshake.name") => vec!["\"comline.handshake@2\"".into()],
             ConfigShape::Choice { values, .. } => vec![format!("\"{}\"", values[0])],
             ConfigShape::List(item) => {
                 vec![format!("[{}]", samples(path, item, poisoned).remove(0))]
@@ -733,8 +721,8 @@ mod reader_tests {
     }
 
     /// What the reader makes of `key = value`, as the package manifest's
-    /// first assignment: the encodings package's origin, which has the
-    /// official profiles `encodings` reads.
+    /// first assignment: the official package's origin, which has the
+    /// official profiles `wire.declares` reads.
     fn read(key: &str, value: &str) -> Result<(), String> {
         let source = format!("congregation sample\nspecification_version = 1\n{key} = {value}\n");
         let mut context =
