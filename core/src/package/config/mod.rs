@@ -4,6 +4,8 @@ pub mod ir;
 pub mod keys;
 #[cfg(feature = "compiler")]
 pub mod dependency;  // NEW: Dependency configuration
+#[cfg(feature = "compiler")]
+pub mod edit;  // Editing `dependencies` as text, every other byte as written
 
 // Standard Uses
 use std::path::Path;
