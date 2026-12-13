@@ -468,7 +468,8 @@ pub fn keys() -> Vec<ConfigKey> {
             "path",
             "Local path, which makes this a Path dependency",
             "Local filesystem path to a sibling package, which makes this a Path dependency (no \
-             declared version; its version is read from the sibling's own last build)."
+             declared version; its version is read from the sibling's own last build). It can't be \
+             given with `version`, `uri`, `commit` or `signature`."
                 .into(),
             ConfigShape::String,
         ),
@@ -490,7 +491,7 @@ pub fn keys() -> Vec<ConfigKey> {
             "commit",
             "Pinned commit, which makes this a Git dependency",
             "Pinned commit hash. Its presence makes this a Git dependency (needs `version` and \
-             `uri` too)."
+             `uri` too, and can't be given with `path` or `signature`)."
                 .into(),
             ConfigShape::String,
         ),
@@ -503,7 +504,9 @@ pub fn keys() -> Vec<ConfigKey> {
         ConfigKey::new(
             "signature",
             "Optional signature (Registry dependencies only)",
-            "Optional signature. Registry dependencies only.".into(),
+            "Optional signature. Registry dependencies only: it can't be given with `path` or \
+             `commit`."
+                .into(),
             ConfigShape::String,
         ),
         ConfigKey::new(
@@ -562,7 +565,8 @@ pub fn keys() -> Vec<ConfigKey> {
             "A Path, Git, or Registry dependency",
             "A Path dependency (`path`), a Git dependency (`version` + `uri` + `commit`), or a \
              Registry dependency (`version` + `uri`): which fields are present determines the \
-             kind.",
+             kind. A dependency has one source, so a key of another kind is an error, as is a key \
+             not listed here.",
             dependency_fields,
         ))),
     );
@@ -690,25 +694,22 @@ mod reader_tests {
             ConfigShape::List(item) => {
                 vec![format!("[{}]", samples(path, item, poisoned).remove(0))]
             }
+            // A dependency takes the keys of one source, which the table
+            // says in prose: a sample for each.
+            ConfigShape::Dictionary(keys) if path == "dependencies.<dependency name>" => [
+                &["path", "hash", "accept_unverified"][..],
+                &["version", "uri", "commit", "hash", "accept_unverified"],
+                &["version", "uri", "hash", "signature", "accept_unverified"],
+            ]
+            .iter()
+            .map(|source| {
+                let keys: Vec<&ConfigKey> =
+                    keys.iter().filter(|k| source.contains(&k.key.as_str())).collect();
+                dictionary(path, &keys, poisoned)
+            })
+            .collect(),
             ConfigShape::Dictionary(keys) => {
-                let mut entries: Vec<String> = keys
-                    .iter()
-                    .map(|k| {
-                        // The first alternative, but where the poisoned
-                        // dictionary is one of them (a set's `handshake`
-                        // is a name or a dictionary), that one.
-                        let mut options = samples(&format!("{path}.{}", k.key), &k.value, poisoned);
-                        let at = options
-                            .iter()
-                            .position(|v| poisoned.is_some() && v.contains("zz_not_a_key"))
-                            .unwrap_or(0);
-                        format!("{} = {}", k.key, options.swap_remove(at))
-                    })
-                    .collect();
-                if poisoned == Some(path) {
-                    entries.push("zz_not_a_key = \"text\"".into());
-                }
-                vec![format!("{{ {} }}", entries.join("\n"))]
+                vec![dictionary(path, &keys.iter().collect::<Vec<_>>(), poisoned)]
             }
             ConfigShape::Map(entry) => {
                 samples(&format!("{path}.{}", entry.key), &entry.value, poisoned)
@@ -718,6 +719,28 @@ mod reader_tests {
             }
             ConfigShape::Settings => vec!["{ mode = replace }".into()],
         }
+    }
+
+    /// A dictionary of `keys` written at `path`, as [`samples`] writes one.
+    fn dictionary(path: &str, keys: &[&ConfigKey], poisoned: Option<&str>) -> String {
+        let mut entries: Vec<String> = keys
+            .iter()
+            .map(|k| {
+                // The first alternative, but where the poisoned
+                // dictionary is one of them (a set's `handshake`
+                // is a name or a dictionary), that one.
+                let mut options = samples(&format!("{path}.{}", k.key), &k.value, poisoned);
+                let at = options
+                    .iter()
+                    .position(|v| poisoned.is_some() && v.contains("zz_not_a_key"))
+                    .unwrap_or(0);
+                format!("{} = {}", k.key, options.swap_remove(at))
+            })
+            .collect();
+        if poisoned == Some(path) {
+            entries.push("zz_not_a_key = \"text\"".into());
+        }
+        format!("{{ {} }}", entries.join("\n"))
     }
 
     /// What the reader makes of `key = value`, as the package manifest's
@@ -754,8 +777,7 @@ mod reader_tests {
     }
 
     /// Every dictionary the table closes: a key it doesn't list is refused.
-    /// Not `dependencies`' entries, whose reader skips what it doesn't know,
-    /// nor `unverified`, whose entries are judged where the guarantees are
+    /// Not `unverified`, whose entries are judged where the guarantees are
     /// known; the reader's keys are held to the table below instead.
     #[test]
     fn the_reader_refuses_a_key_the_table_does_not_list() {
@@ -783,7 +805,7 @@ mod reader_tests {
             let mut found = vec![];
             dictionaries(&key.key, &key.value, &mut found);
             for path in found {
-                if path.starts_with("dependencies.") || path == "unverified" {
+                if path == "unverified" {
                     continue;
                 }
                 closed += 1;

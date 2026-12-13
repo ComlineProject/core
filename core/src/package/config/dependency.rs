@@ -18,6 +18,18 @@ pub fn git_checkout_dir(cache_dir: &Path, uri: &str, commit: &str) -> PathBuf {
     cache_dir.join(Hash::from_bytes(format!("{uri}#{commit}").as_bytes()).to_hex())
 }
 
+/// The keys a dependency entry takes, for the error that names a key it
+/// doesn't.
+const FIELDS: &[&str] = &[
+    "path",
+    "version",
+    "uri",
+    "commit",
+    "hash",
+    "signature",
+    "accept_unverified",
+];
+
 /// Dependency configuration from config.idp
 #[derive(Debug, Clone)]
 pub struct DependencyConfig {
@@ -157,53 +169,75 @@ impl DependencyConfig {
         let mut signature = None;
         let mut accept_unverified = BTreeMap::new();
 
-        // Parse assignments in the dictionary
+        // Parse assignments in the dictionary. A key the reader doesn't know
+        // is an error, not skipped: a misspelt `versoin` would otherwise
+        // surface as a missing `version` (core#293).
         for assignment in &dict.assignments {
             let assignment = &assignment.value;
-            let key_str = match &assignment.key {
-                Key::Identifier(id) => id.value.clone(),
-                _ => continue,
+            let Key::Identifier(id) = &assignment.key else {
+                return Err(format!(
+                    "dependency '{name}': its keys must be plain identifiers, one of {}",
+                    FIELDS.join(", ")
+                ));
+            };
+            let key_str = id.value.as_str();
+            let string = || match &assignment.value {
+                Value::String(s) => Ok(strip_quotes(&s.value)),
+                _ => Err(format!("dependency '{name}': '{key_str}' should be a string")),
             };
 
-            match key_str.as_str() {
-                "version" => {
-                    if let Value::String(s) = &assignment.value {
-                        version = Some(strip_quotes(&s.value));
-                    }
-                }
-                "uri" => {
-                    if let Value::String(s) = &assignment.value {
-                        uri = Some(strip_quotes(&s.value));
-                    }
-                }
-                "hash" => {
-                    if let Value::String(s) = &assignment.value {
-                        hash = Some(strip_quotes(&s.value));
-                    }
-                }
-                "commit" => {
-                    if let Value::String(s) = &assignment.value {
-                        commit = Some(strip_quotes(&s.value));
-                    }
-                }
-                "path" => {
-                    if let Value::String(s) = &assignment.value {
-                        path = Some(PathBuf::from(strip_quotes(&s.value)));
-                    }
-                }
-                "signature" => {
-                    if let Value::String(s) = &assignment.value {
-                        signature = Some(strip_quotes(&s.value));
-                    }
-                }
+            match key_str {
+                "version" => version = Some(string()?),
+                "uri" => uri = Some(string()?),
+                "hash" => hash = Some(string()?),
+                "commit" => commit = Some(string()?),
+                "path" => path = Some(PathBuf::from(string()?)),
+                "signature" => signature = Some(string()?),
                 "accept_unverified" => {
                     accept_unverified = parse_accept_unverified(&name, &assignment.value)?;
                 }
-                _ => {}
+                other => {
+                    return Err(format!(
+                        "dependency '{name}': '{other}' isn't a dependency key; expected one of {}",
+                        FIELDS.join(", ")
+                    ))
+                }
             }
         }
 
-        // Determine source type based on available fields
+        // One source: `path` makes it a Path dependency, `commit` a Git one,
+        // and neither a Registry one. A key that belongs to another source is
+        // an error rather than dropped, since a pin nobody reads no longer
+        // describes what was built (core#180).
+        let (kind, others) = if path.is_some() {
+            (
+                "path",
+                vec![
+                    ("version", version.is_some()),
+                    ("uri", uri.is_some()),
+                    ("commit", commit.is_some()),
+                    ("signature", signature.is_some()),
+                ],
+            )
+        } else if commit.is_some() {
+            ("commit", vec![("signature", signature.is_some())])
+        } else {
+            ("", vec![])
+        };
+        let conflicting: Vec<String> = others
+            .into_iter()
+            .filter(|(_, given)| *given)
+            .map(|(key, _)| format!("'{key}'"))
+            .collect();
+        if !conflicting.is_empty() {
+            return Err(format!(
+                "dependency '{name}': '{kind}' can't be given with {}; a dependency has one source: \
+                 'path', or 'version' + 'uri' + 'commit' (git), or 'version' + 'uri' (registry), \
+                 and only a registry one takes 'signature'",
+                conflicting.join(", ")
+            ));
+        }
+
         let source = if let Some(path) = path {
             DependencySource::Path { path, hash }
         } else if let Some(commit) = commit {
@@ -364,6 +398,72 @@ mod tests {
             result.is_err(),
             "missing version+commit should error, not warn-and-drop"
         );
+    }
+
+    /// The error `parse_dependencies` gives for a dependency `d` with these
+    /// fields, or `None` where it takes it.
+    fn dependency_error(fields: &str) -> Option<String> {
+        let congregation = grammar::parse(&format!(
+            "congregation my_api\nspecification_version = 1\ndependencies = {{\n    d = {{\n        \
+             {fields}\n    }}\n}}\n"
+        ))
+        .expect("parses");
+        DependencyConfig::parse_dependencies(&congregation.assignments).err()
+    }
+
+    #[test]
+    fn a_path_dependency_with_a_key_of_another_source_is_refused() {
+        let e = dependency_error("path = \"dep\"\n uri = \"https://example.com/x\"").unwrap();
+        assert!(e.contains("dependency 'd': 'path' can't be given with 'uri'"), "{e}");
+        assert!(e.contains("a dependency has one source"), "{e}");
+
+        for key in ["version", "commit", "signature"] {
+            let e = dependency_error(&format!("path = \"dep\"\n {key} = \"x\"")).unwrap();
+            assert!(e.contains(&format!("'path' can't be given with '{key}'")), "{e}");
+        }
+
+        let e = dependency_error(
+            "path = \"dep\"\n version = \"1.0.0\"\n uri = \"x\"\n commit = \"c\"",
+        )
+        .unwrap();
+        assert!(
+            e.contains("'path' can't be given with 'version', 'uri', 'commit'"),
+            "every key that conflicts is named: {e}"
+        );
+    }
+
+    #[test]
+    fn a_git_dependency_with_a_signature_is_refused() {
+        let e = dependency_error(
+            "version = \"1.0.0\"\n uri = \"x\"\n commit = \"c\"\n signature = \"s\"",
+        )
+        .unwrap();
+        assert!(e.contains("'commit' can't be given with 'signature'"), "{e}");
+        assert!(e.contains("only a registry one takes 'signature'"), "{e}");
+    }
+
+    #[test]
+    fn each_source_takes_its_own_keys() {
+        for fields in [
+            "path = \"dep\"\n hash = \"blake3:abc\"",
+            "version = \"1.0.0\"\n uri = \"x\"\n commit = \"c\"\n hash = \"blake3:abc\"",
+            "version = \"1.0.0\"\n uri = \"x\"\n hash = \"blake3:abc\"\n signature = \"s\"",
+        ] {
+            assert_eq!(dependency_error(fields), None, "{fields}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_is_refused_by_name() {
+        let e = dependency_error("versoin = \"1.0.0\"\n uri = \"x\"").unwrap();
+        assert!(e.contains("'versoin' isn't a dependency key"), "{e}");
+        assert!(e.contains("expected one of path, version, uri"), "{e}");
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_string_is_refused() {
+        let e = dependency_error("path = \"dep\"\n hash = 1").unwrap();
+        assert!(e.contains("dependency 'd': 'hash' should be a string"), "{e}");
     }
 
     #[test]
