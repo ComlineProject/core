@@ -29,7 +29,9 @@
 //! - [`QUALIFIER_NOT_IN_SCOPE`]: a qualified name whose first segment is
 //!   neither a name in scope nor a root;
 //! - [`DEFINED_TWICE`]: a name a `use` brings in that the schema also declares,
-//!   or that two `use`s bring in.
+//!   or that two `use`s bring in;
+//! - [`AMBIGUOUS`]: a name two `*`s bring in from different places, where it
+//!   is used (core#179).
 //!
 //! A `use` that fails to resolve (`import::unresolved`, reported by
 //! [`check_imports`](super::import_resolver::check_imports)) still brings its
@@ -62,6 +64,11 @@ pub const QUALIFIER_NOT_IN_SCOPE: DiagnosticCode =
 /// A name defined twice in a schema: a `use`d item and a declaration of the
 /// same name, or two `use`s that bring the same name in.
 pub const DEFINED_TWICE: DiagnosticCode = DiagnosticCode::error("reference::defined-twice");
+
+/// A bare name two `*`s bring in from different places, and nothing else
+/// decides: no declaration of the schema and no other `use` of it. As in Rust,
+/// only a name that is used.
+pub const AMBIGUOUS: DiagnosticCode = DiagnosticCode::error("reference::ambiguous");
 
 /// A type name as it is written in a schema, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +249,8 @@ pub enum Refusal {
     NotInScope { namespace: bool },
     /// A qualified name whose first segment is not in scope.
     QualifierNotInScope,
+    /// A bare name only `*`s brought in, and from different places.
+    Ambiguous,
 }
 
 /// The names in scope in one schema.
@@ -480,6 +489,17 @@ impl<'p> Scope<'p> {
             .or(Some(first))
     }
 
+    /// The `*`s that bring `name` in, one per place it comes from, in order.
+    fn globs_of(&self, name: &str) -> Vec<&Binding> {
+        let mut globs: Vec<&Binding> = vec![];
+        for binding in self.bindings.iter().filter(|b| b.weak && b.name == name) {
+            if !globs.iter().any(|g| g.path == binding.path) {
+                globs.push(binding);
+            }
+        }
+        globs
+    }
+
     fn declares(&self, name: &str) -> bool {
         self.locals.iter().any(|(declared, _)| declared == name)
     }
@@ -537,6 +557,9 @@ impl<'p> Scope<'p> {
             });
         }
         if let Some(binding) = self.binding(name, |k| k != Kind::Namespace) {
+            if binding.weak && self.globs_of(name).len() > 1 {
+                return Err(Refusal::Ambiguous);
+            }
             let target = match binding.kind {
                 Kind::Item => self.locate(&binding.path),
                 _ => None,
@@ -668,7 +691,39 @@ impl<'p> Scope<'p> {
                 self.not_in_scope(written, namespace, span, exact, source)
             }
             Refusal::QualifierNotInScope => self.qualifier_not_in_scope(written, span, exact),
+            Refusal::Ambiguous => self.ambiguous(written, span),
         }
+    }
+
+    /// The diagnostic for a name `*`s bring in from different places. No fix:
+    /// which of them is meant is the author's to say.
+    fn ambiguous(&self, name: &str, span: (usize, usize)) -> Diagnostic {
+        let globs = self.globs_of(name);
+        let items: Vec<String> = globs
+            .iter()
+            .map(|glob| {
+                let (name, namespace) = glob.path.split_last().expect("an item has a name");
+                format!("{}::{name}", self.absolute(namespace))
+            })
+            .collect();
+        let mut diagnostic = Diagnostic::new(AMBIGUOUS, format!("'{name}' is ambiguous"))
+            .with_context(format!(
+                "'{name}' is brought in by more than one `*`: {}",
+                items
+                    .iter()
+                    .map(|item| format!("`{item}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .with_span(span)
+            .with_help(format!(
+                "`use` the one you mean by its name (`use {}`), or write its path",
+                items[0]
+            ));
+        if let Some(glob) = globs.first() {
+            diagnostic = diagnostic.with_secondary_span(glob.span, "brought in here");
+        }
+        diagnostic
     }
 
     fn not_in_scope(

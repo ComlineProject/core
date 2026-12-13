@@ -12,7 +12,7 @@ use comline_core::package::config::idl::grammar as config_grammar;
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::compiler::references::{
-    check_references, DEFINED_TWICE, NOT_IN_SCOPE, QUALIFIER_NOT_IN_SCOPE,
+    check_references, AMBIGUOUS, DEFINED_TWICE, NOT_IN_SCOPE, QUALIFIER_NOT_IN_SCOPE,
 };
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::types::TypeRef;
@@ -291,6 +291,61 @@ fn two_uses_of_one_name_are_defined_twice_and_the_same_use_twice_is_not() {
 
     fn errors_of(project: &ProjectContext) -> Vec<Diagnostic> {
         reference_errors(project, &["api"])
+    }
+}
+
+// ---- A name two `*`s bring in (core#179).
+
+#[test]
+fn a_name_two_globs_bring_in_is_ambiguous_where_it_is_used() {
+    let mut project = build_project();
+    add_schema(&mut project, &["a"], TYPES);
+    add_schema(&mut project, &["b"], TYPES);
+    let api = "use package::a::*\nuse package::b::*\n\nstruct A {\n    u: User\n}\n";
+    add_schema(&mut project, &["api"], api);
+
+    let errors = reference_errors(&project, &["api"]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, AMBIGUOUS);
+    assert_eq!(errors[0].code.id, "reference::ambiguous");
+    assert_eq!(errors[0].message, "'User' is ambiguous");
+    let context = &errors[0].context;
+    assert!(
+        context.contains("`package::a::User`") && context.contains("`package::b::User`"),
+        "both are named: {context}"
+    );
+    let at = api.find("User\n}").unwrap();
+    assert_eq!(errors[0].span, Some((at, at + "User".len())));
+    assert!(errors[0].secondary.is_some(), "a `*` is shown too");
+    assert!(
+        errors[0].fix.is_none(),
+        "which one is meant is the author's to say"
+    );
+
+    let refused = compile(&[(&["a"], TYPES), (&["b"], TYPES), (&["api"], api)])
+        .expect_err("an ambiguous name doesn't build");
+    assert!(refused.contains("reference::ambiguous"), "{refused}");
+}
+
+#[test]
+fn two_globs_of_one_name_are_fine_unused_decided_or_from_one_place() {
+    for api in [
+        // Not used.
+        "use package::a::*\nuse package::b::*\n\nstruct A {\n    id: u8\n}\n",
+        // A `use` of the name decides it, and so does a declaration.
+        "use package::a::*\nuse package::b::*\nuse package::b::User\n\nstruct A {\n    u: User\n}\n",
+        "use package::a::*\nuse package::b::*\n\nstruct User {\n    id: u8\n}\n\nstruct A {\n    u: User\n}\n",
+        // The same `*` twice brings in one `User`.
+        "use package::a::*\nuse package::a::*\n\nstruct A {\n    u: User\n}\n",
+        // Written as a path, it is no bare name.
+        "use package::a::*\nuse package::b::*\n\nstruct A {\n    u: package::b::User\n}\n",
+    ] {
+        let mut project = build_project();
+        add_schema(&mut project, &["a"], TYPES);
+        add_schema(&mut project, &["b"], TYPES);
+        add_schema(&mut project, &["api"], api);
+        let errors = reference_errors(&project, &["api"]);
+        assert!(errors.is_empty(), "{api}: {errors:?}");
     }
 }
 
