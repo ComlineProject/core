@@ -293,6 +293,103 @@
             }
         },
         {
+            "id": "references/glob-ambiguous-refused",
+            "description": "after use package::a::* and use package::b::*, which both declare User, a bare User is ambiguous (fix: use package::a::User or use package::b::User, whichever is meant, or write its path)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\n\nstruct Account {\n    owner: User\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::ambiguous",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/glob-ambiguous-unused",
+            "description": "use package::a::* and use package::b::*, which both declare User, are fine while User isn't used",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Invoice {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\n\nstruct Account {\n    owner: Invoice\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/glob-ambiguous-decided-by-use",
+            "description": "after use package::a::* and use package::b::*, use package::b::User decides which User a bare User is",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\nuse package::b::User\n\nstruct Account {\n    owner: User\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
             "id": "references/no-use-bare-refused",
             "description": "a bare User with no use is not in scope (fix, offered because User is declared in package::types: add use package::types::User, or write package::types::User)",
             "packages": [
