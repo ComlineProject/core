@@ -519,13 +519,13 @@
       "summary": "This package's dependencies, keyed by name you choose",
       "value": {
         "entry": {
-          "description": "A Path dependency (`path`), a Git dependency (`version` + `uri` + `commit`), or a Registry dependency (`version` + `uri`): which fields are present determines the kind.",
+          "description": "A Path dependency (`path`), a Git dependency (`version` + `uri` + `commit`), or a Registry dependency (`version` + `uri`): which fields are present determines the kind. A dependency has one source, so a key of another kind is an error, as is a key not listed here.",
           "key": "<dependency name>",
           "summary": "A Path, Git, or Registry dependency",
           "value": {
             "fields": [
               {
-                "description": "Local filesystem path to a sibling package, which makes this a Path dependency (no declared version; its version is read from the sibling's own last build).",
+                "description": "Local filesystem path to a sibling package, which makes this a Path dependency (no declared version; its version is read from the sibling's own last build). It can't be given with `version`, `uri`, `commit` or `signature`.",
                 "key": "path",
                 "summary": "Local path, which makes this a Path dependency",
                 "value": {
@@ -549,7 +549,7 @@
                 }
               },
               {
-                "description": "Pinned commit hash. Its presence makes this a Git dependency (needs `version` and `uri` too).",
+                "description": "Pinned commit hash. Its presence makes this a Git dependency (needs `version` and `uri` too, and can't be given with `path` or `signature`).",
                 "key": "commit",
                 "summary": "Pinned commit, which makes this a Git dependency",
                 "value": {
@@ -565,7 +565,7 @@
                 }
               },
               {
-                "description": "Optional signature. Registry dependencies only.",
+                "description": "Optional signature. Registry dependencies only: it can't be given with `path` or `commit`.",
                 "key": "signature",
                 "summary": "Optional signature (Registry dependencies only)",
                 "value": {
