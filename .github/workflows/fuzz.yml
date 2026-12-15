@@ -8,9 +8,10 @@ name: Fuzz
 # minute, seeded from the repo's own schemas and configs (the oracle's, from
 # nothing: its input is a graph; the engine's, from the blobs of the fixture
 # stores).
-# The nightly run gives each target ten minutes on every core of the runner
-# (libFuzzer's fork mode) from a corpus cached between runs, and opens an
-# issue on a failure instead of blocking anyone's pull request.
+# A push to `master` that touches it, and the nightly run, give each target
+# ten minutes on every core of the runner (libFuzzer's fork mode) from a
+# corpus cached between runs, and open an issue on a failure instead of
+# blocking anyone's pull request.
 # See core/fuzz/README.md.
 #
 # The jobs are the shared reusable workflow's (ComlineProject/.github,
@@ -18,13 +19,20 @@ name: Fuzz
 # installed here).
 #
 # Every run writes `core.fuzz.json` (seconds, executions, corpus and findings
-# per target; the Observatory's `fuzz` kind) with the Observatory's
-# report-fuzz action. A run on `master` (the nightly, or a manual one) also
-# commits it to the `reports` branch; only the `publish` job can write, and
-# never on a pull request.
+# per target; langsframew's `fuzz` kind) with langsframew's report-fuzz
+# action. A push to `master` (or a manual run) also commits it to the
+# `reports` branch, so each version is a change to the code; the nightly
+# doesn't. Only the `publish` job can write, and never on a pull request.
 
 on:
   pull_request:
+    paths:
+      - "core/**"
+      - "core_stdlib/**"
+      - "Cargo.toml"
+      - ".github/workflows/fuzz.yml"
+  push:
+    branches: [master]
     paths:
       - "core/**"
       - "core_stdlib/**"
@@ -52,7 +60,7 @@ jobs:
     permissions:
       contents: write
       issues: write
-    uses: ComlineProject/.github/.github/workflows/fuzz.yml@916ecf481bbe9d88275673390ffa2dc81299e67e # main, no release tag yet
+    uses: ComlineProject/.github/.github/workflows/fuzz.yml@a4c3abf9283fb4c7806637a3d24dcf205e05de72 # main, no release tag yet
     with:
       image: ghcr.io/comlineproject/ci-fuzz@sha256:d18222e3007d318c73b1df500d997222ff6dca536b4b0e89e6ab7e55fc81326a
       # One minute per target on a pull request, ten (on every core) nightly.
