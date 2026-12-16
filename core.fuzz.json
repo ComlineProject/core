@@ -1,36 +1,36 @@
 {
-  "commit": "a1a14047dc331f472a9570cef8eab70e9992a5d6",
-  "date": "2026-12-16T05:27:34Z",
+  "commit": "994b7b0e15b9e3d70061745cc1a4fa98ee3c87c7",
+  "date": "2026-12-16T14:51:35Z",
   "proptest": null,
-  "run": "https://github.com/ComlineProject/core/actions/runs/49722141650",
+  "run": "https://github.com/ComlineProject/core/actions/runs/49820533587",
   "targets": {
     "idp_parse": {
-      "corpus": 1493,
-      "executions": 83334,
+      "corpus": 1518,
+      "executions": 81518,
       "findings": 0,
-      "seconds": 620
+      "seconds": 619
     },
     "ids_compile": {
-      "corpus": 1772,
-      "executions": 158292,
+      "corpus": 1799,
+      "executions": 91492,
       "findings": 0,
-      "seconds": 607
+      "seconds": 601
     },
     "ids_parse": {
-      "corpus": 1565,
-      "executions": 115137,
+      "corpus": 1580,
+      "executions": 80944,
       "findings": 0,
-      "seconds": 612
+      "seconds": 604
     },
     "store_migrate": {
-      "corpus": 4022,
-      "executions": 66355,
+      "corpus": 3608,
+      "executions": 8160,
       "findings": 1,
-      "seconds": 485
+      "seconds": 96
     },
     "unverified_oracle": {
-      "corpus": 646,
-      "executions": 40768,
+      "corpus": 669,
+      "executions": 36016,
       "findings": 0,
       "seconds": 603
     }
