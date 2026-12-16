@@ -29,6 +29,7 @@ use crate::schema::ir::frozen::unit::FrozenUnit;
 use eyre::{bail, eyre, Result};
 
 mod git;
+mod inline;
 pub use git::MANIFEST as GIT_CHECKOUT_MANIFEST;
 
 /// A dependency, fetched and compiled.
@@ -305,16 +306,24 @@ pub(crate) struct DependencySchemas {
 /// default handshake), and the consumer sees the IR its authors built. Only
 /// the `Namespace` unit changes, to the prefixed name. Called from
 /// `package::build::interpret_schemas`.
+///
+/// The packages its dependencies depend on come too (core#345), each once,
+/// as a module of its own (see `deps::inline`): under the name the consumer
+/// declares it by, else the first name it's declared by in the graph. The
+/// consumer's own schemas can't `use` one it doesn't declare
+/// (`compiler::import_resolver::check_imports`).
 pub(crate) fn resolve_dependency_schemas(
     context: &ProjectContext,
     project_root: &Path,
     in_progress: &mut HashSet<PathBuf>,
 ) -> Result<DependencySchemas> {
+    use crate::schema::ir::provenance::Provenance;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let resolved_all = resolve_all(context, project_root, in_progress)?;
     let mut found =
         DependencySchemas { schemas: Vec::new(), sources: Vec::new(), configs: Vec::new(), packages: Vec::new() };
-    for resolved in resolve_all(context, project_root, in_progress)? {
-        found.configs.push((resolved.name.clone(), resolved.context.config_frozen.clone().unwrap_or_default()));
-        found.configs.extend(resolved.context.dependency_configs.iter().cloned());
+    for resolved in &resolved_all {
         found.packages.push(DependencyPackage {
             chain: vec![resolved.name.clone()],
             dir: canonical(&resolved.resolved_path),
@@ -325,38 +334,122 @@ pub(crate) fn resolve_dependency_schemas(
             chain: std::iter::once(resolved.name.clone()).chain(package.chain.iter().cloned()).collect(),
             ..package.clone()
         }));
-        // Its own schemas only: the std schemas and any dependencies of its
-        // own that its compile pulled in aren't part of what it publishes.
-        for (namespace, source) in
-            crate::package::build::glob_schema_sources(&resolved.resolved_path)?
-        {
+    }
+    one_package_per_name(&found.packages)?;
+
+    // The module each package (by its content, as #296 tells them apart) is
+    // here: the name this package declares it by, else the first name it's
+    // declared by in the graph.
+    let mut module_of: BTreeMap<String, String> = BTreeMap::new();
+    for resolved in &resolved_all {
+        module_of.entry(resolved.content_hash.to_hex()).or_insert_with(|| resolved.name.clone());
+    }
+    for package in &found.packages {
+        module_of.entry(package.content.clone()).or_insert_with(|| package.name().to_string());
+    }
+    // The packages whose schemas are already here: the direct dependencies,
+    // which bring their own.
+    let mut brought: BTreeSet<String> = resolved_all.iter().map(|resolved| resolved.content_hash.to_hex()).collect();
+
+    for resolved in &resolved_all {
+        // Its names for the packages it depends on, and how they're renamed
+        // where this package calls them something else.
+        let contents: BTreeMap<&str, &String> =
+            resolved.context.dependency_packages.iter().map(|package| (package.name(), &package.content)).collect();
+        let module = |name: &str| {
+            contents.get(name).map(|content| module_of[*content].clone()).unwrap_or_else(|| name.to_string())
+        };
+        let renames: BTreeMap<String, String> = contents
+            .keys()
+            .filter_map(|name| Some((name.to_string(), module(name))).filter(|(from, to)| from != to))
+            .collect();
+
+        if !found.configs.iter().any(|(name, _)| *name == resolved.name) {
+            found.configs.push((resolved.name.clone(), resolved.context.config_frozen.clone().unwrap_or_default()));
+        }
+        for (name, config) in &resolved.context.dependency_configs {
+            let name = module(name);
+            if !found.configs.iter().any(|(seen, _)| *seen == name) {
+                found.configs.push((name, config.clone()));
+            }
+        }
+
+        // Its own schemas.
+        let own_schemas = crate::package::build::glob_schema_sources(&resolved.resolved_path)?;
+        let own: BTreeSet<String> = own_schemas.iter().filter_map(|(namespace, _)| namespace.first().cloned()).collect();
+        for (namespace, source) in own_schemas {
             let compiled = resolved
                 .context
                 .schema_contexts
                 .iter()
                 .find(|schema| schema.borrow().namespace == namespace)
                 .ok_or_else(|| eyre!("dependency '{}': schema '{}' wasn't compiled", resolved.name, namespace.join("::")))?;
-            let mut schema = compiled.borrow().clone();
             let mut prefixed = vec![resolved.name.clone()];
             prefixed.extend(namespace);
-            let joined = prefixed.join("::");
-            if let Some(units) = schema.frozen_schema.get_mut() {
-                for unit in units {
-                    if let FrozenUnit::Namespace(name) = unit {
-                        *name = joined.clone();
-                    }
-                }
-            }
-            // Its warnings are its authors' to act on.
-            schema.warnings.get_mut().clear();
-            schema.namespace = prefixed.clone();
-            schema.provenance = crate::schema::ir::provenance::Provenance::Dependency(resolved.name.clone());
+            let schema = rehome(&compiled.borrow(), &prefixed, &resolved.name, &own, &renames)?;
             found.schemas.push(schema);
             found.sources.push((prefixed, source));
         }
+
+        // The packages it depends on, as its compile brought them in, each
+        // the first time one reaches it.
+        let mut bringing = BTreeSet::new();
+        for compiled in &resolved.context.schema_contexts {
+            let compiled = compiled.borrow();
+            let Provenance::Dependency(name) = &compiled.provenance else { continue };
+            let Some(content) = contents.get(name.as_str()) else { continue };
+            if brought.contains(*content) && !bringing.contains(*content) {
+                continue;
+            }
+            bringing.insert((*content).clone());
+            let module = module_of[*content].clone();
+            let theirs: BTreeSet<String> = resolved
+                .context
+                .schema_contexts
+                .iter()
+                .filter_map(|schema| {
+                    let schema = schema.borrow();
+                    (schema.provenance == compiled.provenance).then(|| schema.namespace.get(1).cloned()).flatten()
+                })
+                .collect();
+            let mut namespace = vec![module.clone()];
+            namespace.extend(compiled.namespace.iter().skip(1).cloned());
+            let schema = rehome(&compiled, &namespace, &module, &theirs, &renames)?;
+            if let Some(file) = schema.codemap.files().first() {
+                found.sources.push((namespace, file.contents().to_string()));
+            }
+            found.schemas.push(schema);
+        }
+        brought.extend(bringing);
     }
-    one_package_per_name(&found.packages)?;
     Ok(found)
+}
+
+/// `compiled`, a schema of package `package` (as this package names it),
+/// moved to `namespace`, with the paths that name other packages renamed by
+/// `renames` (`own`: the first segments of the package's own namespaces).
+fn rehome(
+    compiled: &SchemaContext,
+    namespace: &[String],
+    package: &str,
+    own: &std::collections::BTreeSet<String>,
+    renames: &std::collections::BTreeMap<String, String>,
+) -> Result<SchemaContext> {
+    let mut schema = compiled.clone();
+    let joined = namespace.join("::");
+    if let Some(units) = schema.frozen_schema.get_mut() {
+        for unit in units.iter_mut() {
+            if let FrozenUnit::Namespace(name) = unit {
+                *name = joined.clone();
+            }
+        }
+        inline::rename_packages(units, package, own, renames)?;
+    }
+    // Its warnings are its authors' to act on.
+    schema.warnings.get_mut().clear();
+    schema.namespace = namespace.to_vec();
+    schema.provenance = crate::schema::ir::provenance::Provenance::Dependency(package.to_string());
+    Ok(schema)
 }
 
 /// One name stands for one package anywhere in a dependency graph
@@ -1577,6 +1670,130 @@ mod tests {
         write_minimal_package(&tmp.path().join("vendored"), "base");
         package_depending_on(&tmp.path().join("app"), "app", &[("base", "../vendored"), ("p0", "../p0")]);
         crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+    }
+
+    /// core#345's `app → shared → base`: `shared/geo.ids` uses `base`'s
+    /// `Coord`.
+    fn chain(root: &Path, app: &[(&str, &str)], app_schema: &str) -> PathBuf {
+        write_minimal_package(&root.join("base"), "base");
+        std::fs::write(root.join("base/src/units.ids"), "struct Coord {\n    v: u32\n}\n").unwrap();
+        package_depending_on(&root.join("shared"), "shared", &[("base", "../base")]);
+        std::fs::write(
+            root.join("shared/src/geo.ids"),
+            "use base::units::Coord\n\nstruct Point {\n    c: Coord\n}\n",
+        )
+        .unwrap();
+        package_depending_on(&root.join("app"), "app", app);
+        std::fs::write(root.join("app/src/api.ids"), app_schema).unwrap();
+        root.join("app")
+    }
+
+    const USES_POINT: &str = "use shared::geo::Point\n\nstruct Shape {\n    p: Point\n}\n";
+
+    fn imports_of(context: &ProjectContext, namespace: &str) -> Vec<String> {
+        let schema = context
+            .schema_contexts
+            .iter()
+            .find(|schema| schema.borrow().namespace_joined() == namespace)
+            .unwrap_or_else(|| panic!("no schema {namespace}"));
+        let schema = schema.borrow();
+        let frozen = schema.frozen_schema.borrow();
+        frozen
+            .iter()
+            .flatten()
+            .filter_map(|unit| match unit {
+                FrozenUnit::Import(import) => Some(import.path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn provenance_of(context: &ProjectContext, namespace: &str) -> Option<crate::schema::ir::provenance::Provenance> {
+        context
+            .schema_contexts
+            .iter()
+            .find(|schema| schema.borrow().namespace_joined() == namespace)
+            .map(|schema| schema.borrow().provenance.clone())
+    }
+
+    #[test]
+    fn a_dependencys_own_dependency_comes_in_as_a_module_of_its_own() {
+        use crate::schema::ir::provenance::Provenance;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(tmp.path(), &[("shared", "../shared")], USES_POINT);
+
+        let context = crate::package::build::compile_package(&app).unwrap();
+        assert_eq!(provenance_of(&context, "base::units"), Some(Provenance::Dependency("base".into())));
+        assert_eq!(imports_of(&context, "shared::geo"), ["base::units::Coord"]);
+        assert!(context.dependency_configs.iter().any(|(name, _)| name == "base"));
+    }
+
+    #[test]
+    fn under_the_consumers_own_name_for_it_the_paths_are_renamed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(tmp.path(), &[("b", "../base"), ("shared", "../shared")], USES_POINT);
+
+        let context = crate::package::build::compile_package(&app).unwrap();
+        assert_eq!(imports_of(&context, "shared::geo"), ["b::units::Coord"]);
+        assert_eq!(provenance_of(&context, "base::units"), None, "one module for one package");
+        assert!(provenance_of(&context, "b::units").is_some());
+    }
+
+    #[test]
+    fn reached_by_two_chains_it_comes_in_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(tmp.path(), &[("shared", "../shared"), ("other", "../other")], USES_POINT);
+        package_depending_on(&tmp.path().join("other"), "other", &[("basis", "../base")]);
+
+        let context = crate::package::build::compile_package(&app).unwrap();
+        let units: Vec<_> = context
+            .schema_contexts
+            .iter()
+            .map(|schema| schema.borrow().namespace_joined())
+            .filter(|namespace| namespace.ends_with("::units"))
+            .collect();
+        // Dependencies are taken in name order: `other`, which calls it
+        // `basis`, comes first, and `shared`'s path follows.
+        assert_eq!(units, ["basis::units"], "once, under the first name it's declared by");
+        assert_eq!(imports_of(&context, "shared::geo"), ["basis::units::Coord"]);
+    }
+
+    /// A package reached only through a dependency resolves its own `use`s
+    /// within itself, like a declared one: `p0`'s `s0` is `p0::s0`, never the
+    /// consumer's `s0` (found by the differential fuzzer as an import cycle).
+    #[test]
+    fn a_transitive_packages_own_paths_are_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimal_package(&tmp.path().join("p0"), "p0");
+        std::fs::write(tmp.path().join("p0/src/s0.ids"), "struct A {\n    v: u32\n}\n").unwrap();
+        std::fs::write(tmp.path().join("p0/src/s1.ids"), "use package::s0::A\n\nstruct B {\n    a: A\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("p1"), "p1", &[("p0", "../p0")]);
+        std::fs::write(tmp.path().join("p1/src/s0.ids"), "use p0::s1::B\n\nstruct C {\n    b: B\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("app"), "app", &[("p1", "../p1")]);
+        std::fs::write(tmp.path().join("app/src/s0.ids"), "use p1::s0::C\n\nstruct D {\n    c: C\n}\n").unwrap();
+
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+    }
+
+    #[test]
+    fn the_consumer_cant_use_a_package_it_doesnt_declare() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(
+            tmp.path(),
+            &[("shared", "../shared")],
+            "use base::units::Coord\n\nstruct Mine {\n    c: Coord\n}\n",
+        );
+        let error = format!("{:?}", crate::package::build::compile_package(&app).unwrap_err());
+        assert!(error.contains("`base` isn't a dependency of this package"), "{error}");
+    }
+
+    #[test]
+    fn a_schema_named_like_a_transitive_package_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(tmp.path(), &[("shared", "../shared")], USES_POINT);
+        std::fs::write(app.join("src/base.ids"), "struct Mine {\n    v: u32\n}\n").unwrap();
+        let error = crate::package::build::compile_package(&app).unwrap_err().to_string();
+        assert!(error.contains("named like 'base', a package this one's dependencies depend on"), "{error}");
     }
 
     /// What the editor needs: a dependency whose schemas import its own

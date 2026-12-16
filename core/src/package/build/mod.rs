@@ -322,6 +322,7 @@ fn interpret_schemas(
     all.extend(dependencies.sources);
     let std = crate::package::stdlib::used_by(&all);
 
+    reject_shadowing_transitive(context, &local, &dependencies.schemas)?;
     context.dependency_configs = dependencies.configs;
     context.dependency_packages = dependencies.packages;
 
@@ -425,6 +426,33 @@ fn reject_shadowing_namespaces(
              under that name its imports wouldn't be checked, and its protocols wouldn't count as this package's",
             namespace.join("/"),
         )
+    }
+    Ok(())
+}
+
+/// [`reject_shadowing_namespaces`] for the packages the dependencies depend
+/// on (core#345), which come in as modules of their own: a schema of the
+/// package's named like one would be read as that package's.
+#[cfg(feature = "deps")]
+fn reject_shadowing_transitive(
+    context: &ProjectContext,
+    own: &[(Vec<String>, String)],
+    dependencies: &[crate::schema::ir::context::SchemaContext],
+) -> Result<()> {
+    use crate::schema::ir::provenance::Provenance;
+    let declared = declared_dependencies(context)?;
+    for schema in dependencies {
+        let Provenance::Dependency(package) = &schema.provenance else { continue };
+        if declared.contains(package) {
+            continue;
+        }
+        if let Some((namespace, _)) = own.iter().find(|(namespace, _)| namespace.first() == Some(package)) {
+            bail!(
+                "schema '{}.{SCHEMA_EXTENSION}' is named like '{package}', a package this one's dependencies depend on\n  \
+                 help: rename the module '{package}': its schemas come in under that name",
+                namespace.join("/"),
+            )
+        }
     }
     Ok(())
 }
