@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use comline_core::package::config::dependency::{
     git_checkout_dir, git_db_dir, with_cache_root, DependencyConfig, DependencySource,
 };
-use comline_core::package::deps::{resolve, ResolvedDependency};
+use comline_core::package::deps::{git_checkout, resolve, ResolvedDependency};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
@@ -384,4 +384,16 @@ fn a_failed_fetch_is_retried_instead_of_reusing_a_half_made_checkout() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
         .collect();
     assert_eq!(leftovers.len(), 1, "only the finished checkout remains: {leftovers:?}");
+}
+
+/// A package named by its git source alone (a consumer's `comline.toml`)
+/// is the same checkout a dependency on that pin gets.
+#[test]
+fn a_git_checkout_is_the_one_a_dependency_gets() {
+    let fetched = Fetched::new();
+    let checkout = with_cache_root(&fetched.consumer.path().join("cache"), || {
+        git_checkout(&fetched.repo.path().to_string_lossy(), &fetched.sha)
+    })
+    .unwrap();
+    assert_eq!(checkout, fetched.checkout);
 }

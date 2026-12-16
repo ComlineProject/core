@@ -84,6 +84,14 @@ pub fn resolve(dep: &DependencyConfig, project_root: &Path) -> Result<ResolvedDe
     resolve_with(dep, project_root, &mut HashSet::new())
 }
 
+/// The checkout of `uri` at `commit` in the shared cache, fetched first if
+/// it isn't there yet (inside [`without_fetching`], an error instead): for a
+/// package named by its git source alone, as a consumer's `comline.toml` can
+/// (cli#205), with no dependency entry to resolve.
+pub fn git_checkout(uri: &str, commit: &str) -> Result<PathBuf> {
+    git::resolve(uri, commit)
+}
+
 /// [`resolve`], threading a set of package roots currently being compiled
 /// somewhere up this same call stack — every recursive dependency compile
 /// (this package's own dependencies, and theirs, ...) shares one set, so a
