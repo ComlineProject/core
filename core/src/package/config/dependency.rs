@@ -2,7 +2,7 @@
 // Parsed from congregation config dependencies block
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::package::build::cas::storage::Hash;
 use crate::schema::ir::frozen::unit::Guarantee;
@@ -143,6 +143,22 @@ fn reserved_dependency_name(name: &str) -> Option<&'static str> {
     None
 }
 
+/// `path` with its `.` and `..` folded away, without asking the filesystem
+/// (as Cargo reads a path dependency): `a/missing/../b` is `a/b`.
+pub(crate) fn folded(path: &Path) -> PathBuf {
+    let mut folded = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(folded.components().next_back(), Some(Component::Normal(_))) => {
+                folded.pop();
+            }
+            part => folded.push(part),
+        }
+    }
+    folded
+}
+
 impl DependencyConfig {
     /// Where this dependency's package lives once resolved, for a consuming
     /// package at `package_root`: a `Path` dependency's own directory, or a
@@ -155,7 +171,7 @@ impl DependencyConfig {
     /// where `comline check` put it.
     pub fn package_dir(&self, package_root: &Path) -> Option<PathBuf> {
         match &self.source {
-            DependencySource::Path { path, .. } => Some(package_root.join(path)),
+            DependencySource::Path { path, .. } => Some(folded(&package_root.join(path))),
             DependencySource::Git { uri, commit, .. } => {
                 cache_root().map(|root| git_checkout_dir(&root, uri, commit))
             }
@@ -572,7 +588,7 @@ mod tests {
             }"#,
         );
 
-        assert_eq!(deps["local"].package_dir(root), Some(root.join("../shared-types")));
+        assert_eq!(deps["local"].package_dir(root), Some(PathBuf::from("/work/shared-types")));
 
         let cache = Path::new("/cache/comline");
         let pinned = with_cache_root(cache, || deps["pinned"].package_dir(root))
