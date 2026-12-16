@@ -46,8 +46,12 @@ pub struct DependencyPackage {
     /// The declared names from the package to it, `["shared", "base"]`; the
     /// last is the name it's declared by.
     pub chain: Vec<String>,
-    /// Its directory, canonical: what says two entries are one package.
+    /// Its directory, canonical.
     pub dir: PathBuf,
+    /// Its content hash (`deps::ResolvedDependency::content_hash`, hex):
+    /// what says two entries are one package, wherever each sits, as a
+    /// vendored copy of a package is the package.
+    pub content: String,
     /// Its source as declared, for messages: a path as written, or
     /// `<uri> at <commit>`.
     pub source: String,

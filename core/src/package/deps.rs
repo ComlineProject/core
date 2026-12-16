@@ -318,6 +318,7 @@ pub(crate) fn resolve_dependency_schemas(
         found.packages.push(DependencyPackage {
             chain: vec![resolved.name.clone()],
             dir: canonical(&resolved.resolved_path),
+            content: resolved.content_hash.to_hex(),
             source: resolved.source.clone(),
         });
         found.packages.extend(resolved.context.dependency_packages.iter().map(|package| DependencyPackage {
@@ -360,9 +361,10 @@ pub(crate) fn resolve_dependency_schemas(
 
 /// One name stands for one package anywhere in a dependency graph
 /// (core#296): a schema's `base::x::T` is resolved by name, so two
-/// different packages called `base` (a different directory, or another
-/// commit) would be read as one. Refused, naming the chain to each. The same
-/// package reached by several chains, or under several names, is fine.
+/// different packages called `base` would be read as one. Refused, naming
+/// the chain to each. Packages are told apart by their content hash: the same
+/// package reached by several chains, under several names, or from two
+/// directories with the same content (a vendored copy) is fine.
 fn one_package_per_name(packages: &[DependencyPackage]) -> Result<()> {
     let mut first: std::collections::BTreeMap<&str, &DependencyPackage> = Default::default();
     let mut problems = Vec::new();
@@ -371,7 +373,7 @@ fn one_package_per_name(packages: &[DependencyPackage]) -> Result<()> {
             None => {
                 first.insert(package.name(), package);
             }
-            Some(seen) if seen.dir != package.dir && !problems.iter().any(|(name, _)| *name == package.name()) => {
+            Some(seen) if seen.content != package.content && !problems.iter().any(|(name, _)| *name == package.name()) => {
                 problems.push((package.name(), format!(
                     "two different packages are named `{}` in the dependency graph:\n  \
                      {} ({})\n  {} ({})",
@@ -1539,6 +1541,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write_minimal_package(&tmp.path().join("base-a"), "base");
         write_minimal_package(&tmp.path().join("base-b"), "base");
+        std::fs::write(tmp.path().join("base-b/src/more.ids"), "struct More {\n    id: u64\n}\n").unwrap();
         package_depending_on(&tmp.path().join("p0"), "p0", &[("base", "../base-b")]);
         package_depending_on(&tmp.path().join("app"), "app", &[("base", "../base-a"), ("p0", "../p0")]);
 
@@ -1566,7 +1569,13 @@ mod tests {
 
         // And a different package under the other name is fine too.
         write_minimal_package(&tmp.path().join("other"), "base");
+        std::fs::write(tmp.path().join("other/src/more.ids"), "struct More {\n    id: u64\n}\n").unwrap();
         package_depending_on(&tmp.path().join("app"), "app", &[("b", "../other"), ("p0", "../p0")]);
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+
+        // A copy of `base` elsewhere, with the same content, is `base`.
+        write_minimal_package(&tmp.path().join("vendored"), "base");
+        package_depending_on(&tmp.path().join("app"), "app", &[("base", "../vendored"), ("p0", "../p0")]);
         crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
     }
 
