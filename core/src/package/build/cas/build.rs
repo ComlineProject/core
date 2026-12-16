@@ -294,7 +294,18 @@ pub fn last_release(store: &ObjectStore, from: Hash) -> Result<(Option<(Hash, Co
 pub fn working_tree(project_path: &Path, latest_project: &ProjectContext, store: &ObjectStore) -> Result<Tree> {
     let mut root_tree = Tree::new();
 
-    for (idx, schema_ctx) in latest_project.schema_contexts.iter().enumerate() {
+    // A package the dependencies depend on (core#345) is stored inside the
+    // `dep_<name>` of each that brings it, as before: at the root, a stored
+    // version would read it as one of the package's own, since what's stored
+    // says which package a schema is of by the declared names.
+    let transitive = |provenance: &crate::schema::ir::provenance::Provenance| match provenance.package() {
+        Some(package) if provenance.is_other_package() && package != crate::schema::ir::provenance::STD => {
+            !latest_project.dependency_packages.iter().any(|dependency| dependency.chain == [package])
+        }
+        _ => false,
+    };
+    let stored = latest_project.schema_contexts.iter().filter(|schema| !transitive(&schema.borrow().provenance));
+    for (idx, schema_ctx) in stored.enumerate() {
         let schema_ref = schema_ctx.borrow();
         let frozen_ref = schema_ref.frozen_schema.borrow();
 

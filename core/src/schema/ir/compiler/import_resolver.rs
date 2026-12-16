@@ -1179,6 +1179,23 @@ pub fn check_imports(
             continue;
         };
 
+        // A package one of the dependencies depends on, which this package
+        // doesn't declare (core#345): its schemas are here for theirs.
+        let transitive = match &schema.borrow().provenance {
+            crate::schema::ir::provenance::Provenance::Dependency(package) if !dependencies.contains(package) => {
+                Some(package.clone())
+            }
+            _ => None,
+        };
+        if let Some(package) = transitive {
+            let mut diagnostic = unresolved(format!(
+                "`{package}` isn't a dependency of this package, only of one of its dependencies"
+            ));
+            diagnostic.help = Some(format!("declare `{package}` in config.idp to use it here"));
+            errors.push(diagnostic);
+            continue;
+        }
+
         // A path that starts with neither `std` nor a dependency's name, and
         // reaches one of the package's own schemas: those are only reached
         // through `package::`, `parent::` or `self::`.
