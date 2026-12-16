@@ -337,26 +337,29 @@ pub(crate) fn resolve_dependency_schemas(
     }
     one_package_per_name(&found.packages)?;
 
-    // The module each package is here: the name this package declares it
-    // by, else the first name it's declared by in the graph.
-    let mut module_of: BTreeMap<PathBuf, String> = BTreeMap::new();
+    // The module each package (by its content, as #296 tells them apart) is
+    // here: the name this package declares it by, else the first name it's
+    // declared by in the graph.
+    let mut module_of: BTreeMap<String, String> = BTreeMap::new();
     for resolved in &resolved_all {
-        module_of.entry(canonical(&resolved.resolved_path)).or_insert_with(|| resolved.name.clone());
+        module_of.entry(resolved.content_hash.to_hex()).or_insert_with(|| resolved.name.clone());
     }
     for package in &found.packages {
-        module_of.entry(package.dir.clone()).or_insert_with(|| package.name().to_string());
+        module_of.entry(package.content.clone()).or_insert_with(|| package.name().to_string());
     }
     // The packages whose schemas are already here: the direct dependencies,
     // which bring their own.
-    let mut brought: BTreeSet<PathBuf> = resolved_all.iter().map(|resolved| canonical(&resolved.resolved_path)).collect();
+    let mut brought: BTreeSet<String> = resolved_all.iter().map(|resolved| resolved.content_hash.to_hex()).collect();
 
     for resolved in &resolved_all {
         // Its names for the packages it depends on, and how they're renamed
         // where this package calls them something else.
-        let dirs: BTreeMap<&str, &PathBuf> =
-            resolved.context.dependency_packages.iter().map(|package| (package.name(), &package.dir)).collect();
-        let module = |name: &str| dirs.get(name).map(|dir| module_of[*dir].clone()).unwrap_or_else(|| name.to_string());
-        let renames: BTreeMap<String, String> = dirs
+        let contents: BTreeMap<&str, &String> =
+            resolved.context.dependency_packages.iter().map(|package| (package.name(), &package.content)).collect();
+        let module = |name: &str| {
+            contents.get(name).map(|content| module_of[*content].clone()).unwrap_or_else(|| name.to_string())
+        };
+        let renames: BTreeMap<String, String> = contents
             .keys()
             .filter_map(|name| Some((name.to_string(), module(name))).filter(|(from, to)| from != to))
             .collect();
@@ -394,12 +397,12 @@ pub(crate) fn resolve_dependency_schemas(
         for compiled in &resolved.context.schema_contexts {
             let compiled = compiled.borrow();
             let Provenance::Dependency(name) = &compiled.provenance else { continue };
-            let Some(dir) = dirs.get(name.as_str()) else { continue };
-            if brought.contains(*dir) && !bringing.contains(*dir) {
+            let Some(content) = contents.get(name.as_str()) else { continue };
+            if brought.contains(*content) && !bringing.contains(*content) {
                 continue;
             }
-            bringing.insert((*dir).clone());
-            let module = module_of[*dir].clone();
+            bringing.insert((*content).clone());
+            let module = module_of[*content].clone();
             let theirs: BTreeSet<String> = resolved
                 .context
                 .schema_contexts
@@ -1753,6 +1756,23 @@ mod tests {
         // `basis`, comes first, and `shared`'s path follows.
         assert_eq!(units, ["basis::units"], "once, under the first name it's declared by");
         assert_eq!(imports_of(&context, "shared::geo"), ["basis::units::Coord"]);
+    }
+
+    /// A package reached only through a dependency resolves its own `use`s
+    /// within itself, like a declared one: `p0`'s `s0` is `p0::s0`, never the
+    /// consumer's `s0` (found by the differential fuzzer as an import cycle).
+    #[test]
+    fn a_transitive_packages_own_paths_are_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimal_package(&tmp.path().join("p0"), "p0");
+        std::fs::write(tmp.path().join("p0/src/s0.ids"), "struct A {\n    v: u32\n}\n").unwrap();
+        std::fs::write(tmp.path().join("p0/src/s1.ids"), "use package::s0::A\n\nstruct B {\n    a: A\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("p1"), "p1", &[("p0", "../p0")]);
+        std::fs::write(tmp.path().join("p1/src/s0.ids"), "use p0::s1::B\n\nstruct C {\n    b: B\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("app"), "app", &[("p1", "../p1")]);
+        std::fs::write(tmp.path().join("app/src/s0.ids"), "use p1::s0::C\n\nstruct D {\n    c: C\n}\n").unwrap();
+
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
     }
 
     #[test]

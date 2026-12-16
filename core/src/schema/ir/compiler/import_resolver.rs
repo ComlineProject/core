@@ -477,11 +477,23 @@ pub fn resolve_use_to_schema(
     Ok(ResolvedUseTarget { schema, remaining, resolved })
 }
 
-/// The declared dependency a schema of `namespace` belongs to (its first
-/// segment, as `interpret_schemas` namespaces them), or `None` for the
-/// project's own schemas.
+/// The dependency a schema of `namespace` belongs to (its first segment, as
+/// `interpret_schemas` namespaces them), or `None` for the project's own
+/// schemas. By the schema's provenance, which also names a package one of
+/// the dependencies depends on (core#345); by the declared dependencies for
+/// a namespace no schema has.
 fn dependency_of(project_context: &ProjectContext, namespace: &[String]) -> Option<String> {
     let first = namespace.first()?;
+    let schema = project_context
+        .schema_contexts
+        .iter()
+        .find(|schema| schema.borrow().namespace == namespace);
+    if let Some(schema) = schema {
+        return match &schema.borrow().provenance {
+            crate::schema::ir::provenance::Provenance::Dependency(package) => Some(package.clone()),
+            _ => None,
+        };
+    }
     let dependencies =
         DependencyConfig::parse_dependencies(&project_context.config.assignments).ok()?;
     dependencies.contains_key(first).then(|| first.clone())
