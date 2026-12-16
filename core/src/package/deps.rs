@@ -150,7 +150,7 @@ pub(crate) fn resolve_with(
         eyre!(
             "dependency `{}`, at `{}`, doesn't compile:\n\n{e}",
             dep.name,
-            canonical.display()
+            shown(&resolved_path).display()
         )
     });
     in_progress.remove(&canonical);
@@ -208,9 +208,29 @@ fn declared_at(dep: &DependencyConfig, project_root: &Path) -> String {
     )
 }
 
-/// `path` as a message shows it: canonical when it exists, otherwise [`folded`].
+/// `path` as a message shows it: [`folded`], its longest part that exists
+/// canonical, without Windows' `\\?\`.
 fn shown(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| folded(path))
+    let path = folded(path);
+    let mut existing = path.as_path();
+    let mut rest = Vec::new();
+    let canonical = loop {
+        if let Ok(canonical) = existing.canonicalize() {
+            break canonical;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return path.clone(),
+        }
+    };
+    let canonical = match canonical.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
+        _ => canonical,
+    };
+    rest.iter().rev().fold(canonical, |path, part| path.join(part))
 }
 
 
@@ -1046,10 +1066,12 @@ mod tests {
         )
         .unwrap();
         std::fs::write(app.join("src/api.ids"), "struct Thing {\n    id: u64\n}\n").unwrap();
-        let shapes = tmp.path().canonicalize().unwrap().join("shapes");
+        let shapes = shown(tmp.path()).join("shapes");
+        assert!(!shapes.to_string_lossy().contains(r"\\?\"), "{}", shapes.display());
+        assert_eq!(shown(&app.join("../../thing/../shapes")), shapes);
         let declared = format!(
             "declared as `path = \"../../thing/../shapes\"` in `{}`",
-            app.canonicalize().unwrap().join("config.idp").display()
+            shown(tmp.path()).join("nested").join("app").join("config.idp").display()
         );
 
         let err = crate::package::build::compile_package(&app).unwrap_err().to_string();
