@@ -400,10 +400,11 @@ fn core_deletes_and_moves_no_store() {
         }
     }
 
-    // Only two files delete or rename anything. `package/deps.rs`: the
-    // checkout of one git dependency and its `.partial` staging directory
-    // inside `deps-cache/`, a cache entry that is re-fetched when it is dirty
-    // or half made; it never touches the store or the cache as a whole.
+    // Only two files delete or rename anything. `package/deps/git.rs`: the
+    // checkout of one git dependency, its `.partial` staging directory and
+    // its index file, in the shared cache outside any package (core#346), a
+    // cache entry that is checked out again when it is dirty or half made; it
+    // never touches a store or the cache as a whole.
     // `package/build/cas/migrate/disk.rs`: the one place the engine behind
     // `comline store migrate`, `reset` and `prune` moves or removes anything
     // of a store (core#268), each call reached only from an operation that
@@ -411,7 +412,7 @@ fn core_deletes_and_moves_no_store() {
     // something: review it against the rule before adding it.
     let allowed = std::collections::BTreeSet::from([
         "package/build/cas/migrate/disk.rs".to_string(),
-        "package/deps.rs".to_string(),
+        "package/deps/git.rs".to_string(),
     ]);
     assert_eq!(
         found, allowed,

@@ -8,14 +8,71 @@ use crate::package::build::cas::storage::Hash;
 use crate::schema::ir::frozen::unit::Guarantee;
 pub use crate::schema::ir::unverified::pin::{Acceptance, ChainPin, Pins};
 
-/// Where a package's `Git` dependencies get checked out, relative to the
-/// package's own directory.
-pub const DEPS_CACHE_DIR: &str = ".comline/deps-cache";
+/// Where a package kept its `Git` dependencies' checkouts before they moved
+/// to the shared cache (core#346), relative to the package's own directory.
+/// Nothing reads it any more; `comline store prune` deletes it.
+pub const OLD_DEPS_CACHE_DIR: &str = ".comline/deps-cache";
 
-/// A git pin's checkout directory inside `cache_dir`, keyed by `uri` +
+/// The environment variable that moves the shared cache (see [`cache_root`]).
+pub const CACHE_ENV: &str = "COMLINE_CACHE";
+
+thread_local! {
+    /// The cache [`with_cache_root`] set for this thread, over the one the
+    /// environment names.
+    static CACHE_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The shared cache every package and consumer fetches git dependencies into
+/// (core#346): `COMLINE_CACHE` when it's set, else `comline` in the
+/// platform's cache directory: `$XDG_CACHE_HOME` (or `~/.cache`) on Linux and
+/// other Unixes, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows.
+/// `None` when none of those is known (no home directory, or a wasm build).
+pub fn cache_root() -> Option<PathBuf> {
+    if let Some(root) = CACHE_ROOT.with_borrow(Clone::clone) {
+        return Some(root);
+    }
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    if let Some(root) = var(CACHE_ENV) {
+        return Some(root);
+    }
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Caches"))
+    } else {
+        // The XDG spec ignores a relative `XDG_CACHE_HOME`.
+        var("XDG_CACHE_HOME")
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| var("HOME").map(|home| home.join(".cache")))
+    };
+    base.map(|base| base.join("comline"))
+}
+
+/// Run `f` with [`cache_root`] answering `root` on this thread: a test's
+/// own cache, or one a tool was told to use.
+pub fn with_cache_root<T>(root: &Path, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CACHE_ROOT.set(self.0.take());
+        }
+    }
+    let _restore = Restore(CACHE_ROOT.replace(Some(root.to_path_buf())));
+    f()
+}
+
+/// A git pin's checkout in the cache at `cache_root`, keyed by `uri` +
 /// `commit` so distinct pins never collide.
-pub fn git_checkout_dir(cache_dir: &Path, uri: &str, commit: &str) -> PathBuf {
-    cache_dir.join(Hash::from_bytes(format!("{uri}#{commit}").as_bytes()).to_hex())
+pub fn git_checkout_dir(cache_root: &Path, uri: &str, commit: &str) -> PathBuf {
+    cache_root
+        .join("git/checkouts")
+        .join(Hash::from_bytes(format!("{uri}#{commit}").as_bytes()).to_hex())
+}
+
+/// The bare repository the cache at `cache_root` fetches `uri`'s commits
+/// into, one per repository.
+pub fn git_db_dir(cache_root: &Path, uri: &str) -> PathBuf {
+    cache_root.join("git/db").join(Hash::from_bytes(uri.as_bytes()).to_hex())
 }
 
 /// The keys a dependency entry takes, for the error that names a key it
@@ -89,9 +146,9 @@ fn reserved_dependency_name(name: &str) -> Option<&'static str> {
 impl DependencyConfig {
     /// Where this dependency's package lives once resolved, for a consuming
     /// package at `package_root`: a `Path` dependency's own directory, or a
-    /// `Git` pin's checkout in the deps cache
-    /// (`<package_root>/.comline/deps-cache/<key>`), fetched yet or not.
-    /// `None` for a `Registry` source, which nothing resolves yet.
+    /// `Git` pin's checkout in the shared cache ([`cache_root`]), fetched yet
+    /// or not. `None` for a `Registry` source, which nothing resolves yet, and
+    /// for a `Git` one when there's no cache directory.
     ///
     /// Pure: it only says where, `package::deps` does the fetching. Not behind
     /// the `deps` feature, so the language server finds a fetched pin exactly
@@ -100,7 +157,7 @@ impl DependencyConfig {
         match &self.source {
             DependencySource::Path { path, .. } => Some(package_root.join(path)),
             DependencySource::Git { uri, commit, .. } => {
-                Some(git_checkout_dir(&package_root.join(DEPS_CACHE_DIR), uri, commit))
+                cache_root().map(|root| git_checkout_dir(&root, uri, commit))
             }
             DependencySource::Registry { .. } => None,
         }
@@ -517,14 +574,20 @@ mod tests {
 
         assert_eq!(deps["local"].package_dir(root), Some(root.join("../shared-types")));
 
-        let pinned = deps["pinned"].package_dir(root).expect("a git pin has a checkout dir");
-        assert_eq!(pinned.parent(), Some(root.join(DEPS_CACHE_DIR).as_path()));
+        let cache = Path::new("/cache/comline");
+        let pinned = with_cache_root(cache, || deps["pinned"].package_dir(root))
+            .expect("a git pin has a checkout dir");
+        assert_eq!(pinned.parent(), Some(cache.join("git/checkouts").as_path()));
         assert_eq!(
             pinned,
-            git_checkout_dir(&root.join(DEPS_CACHE_DIR), "https://example.test/acme/net", "4f2c9e1")
+            git_checkout_dir(cache, "https://example.test/acme/net", "4f2c9e1")
         );
         assert_eq!(pinned.file_name().unwrap().len(), 64, "a blake3 hex key");
-
+        assert_ne!(
+            git_db_dir(cache, "https://example.test/acme/net"),
+            git_db_dir(cache, "https://example.test/acme/other"),
+            "one bare repository per repository"
+        );
         assert_eq!(deps["hosted"].package_dir(root), None);
     }
 

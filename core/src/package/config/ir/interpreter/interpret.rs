@@ -115,8 +115,7 @@ pub(crate) fn resolve_cross_package_settings(
         format!("settings = {}: no dependency named `{dep_name}` is declared", ns.value)
     })?;
 
-    let cache_dir = project_root.join(crate::package::config::dependency::DEPS_CACHE_DIR);
-    let resolved = crate::package::deps::resolve_with(dep, project_root, &cache_dir, in_progress)
+    let resolved = crate::package::deps::resolve_with(dep, project_root, in_progress)
         .map_err(|e| format!("settings = {}: {e}", ns.value))?;
 
     match find_named_settings_block(&resolved.context, block_name)? {

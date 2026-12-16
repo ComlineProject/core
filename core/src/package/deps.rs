@@ -1,9 +1,9 @@
 // Dependency resolution — feature = "deps".
 //
 // Turns a declared `DependencyConfig` into an actually-compiled dependency:
-// fetch it (a local path is already "fetched"; a git source is cloned/checked
-// out at its pinned commit into a cache dir, by shelling out to `git` — see
-// `resolve_git`), compile it the same way any Comline package compiles, and
+// fetch it (a local path is already "fetched"; a git source is checked out at
+// its pinned commit into the shared cache, by shelling out to `git` — see
+// `deps::git`), compile it the same way any Comline package compiles, and
 // verify its content against the declared hash. Registry sources are parsed
 // but rejected here — there's no registry server yet to resolve against.
 //
@@ -20,13 +20,16 @@ use std::path::{Path, PathBuf};
 // Crate Uses
 use crate::package::build::cas::storage::{to_cbor, Hash};
 use crate::package::build::compile_package_with;
-use crate::package::config::dependency::{git_checkout_dir, DependencyConfig, DependencySource, DEPS_CACHE_DIR};
+use crate::package::config::dependency::{DependencyConfig, DependencySource};
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::unit::FrozenUnit;
 
 // External Uses
 use eyre::{bail, eyre, Result};
+
+mod git;
+pub use git::MANIFEST as GIT_CHECKOUT_MANIFEST;
 
 /// A dependency, fetched and compiled.
 pub struct ResolvedDependency {
@@ -74,15 +77,11 @@ pub fn without_fetching<T>(f: impl FnOnce() -> T) -> T {
 
 /// Resolve one dependency: fetch its source (if needed), compile it, and
 /// verify its content hash. `project_root` is the *consuming* package's
-/// directory (a `Path` dependency resolves relative to it); `cache_dir` is
-/// where `Git` sources get cloned/checked out (conventionally
-/// `<project_root>/.comline/deps-cache/`).
-pub fn resolve(
-    dep: &DependencyConfig,
-    project_root: &Path,
-    cache_dir: &Path,
-) -> Result<ResolvedDependency> {
-    resolve_with(dep, project_root, cache_dir, &mut HashSet::new())
+/// directory (a `Path` dependency resolves relative to it). `Git` sources are
+/// fetched into the shared cache (`config::dependency::cache_root`; a test
+/// picks its own with `with_cache_root`).
+pub fn resolve(dep: &DependencyConfig, project_root: &Path) -> Result<ResolvedDependency> {
+    resolve_with(dep, project_root, &mut HashSet::new())
 }
 
 /// [`resolve`], threading a set of package roots currently being compiled
@@ -95,12 +94,11 @@ pub fn resolve(
 pub(crate) fn resolve_with(
     dep: &DependencyConfig,
     project_root: &Path,
-    cache_dir: &Path,
     in_progress: &mut HashSet<PathBuf>,
 ) -> Result<ResolvedDependency> {
     let resolved_path = match &dep.source {
         DependencySource::Path { path, .. } => project_root.join(path),
-        DependencySource::Git { uri, commit, .. } => resolve_git(uri, commit, cache_dir)?,
+        DependencySource::Git { uri, commit, .. } => git::resolve(uri, commit)?,
         DependencySource::Registry { .. } => bail!(
             "dependency '{}': registry dependencies aren't supported yet — \
              no registry server exists to resolve against",
@@ -258,14 +256,12 @@ pub(crate) fn resolve_all(
         return Ok(Vec::new());
     }
 
-    let cache_dir = project_root.join(DEPS_CACHE_DIR);
-
     let mut names: Vec<&String> = deps.keys().collect();
     names.sort();
 
     names
         .into_iter()
-        .map(|name| resolve_with(&deps[name], project_root, &cache_dir, in_progress))
+        .map(|name| resolve_with(&deps[name], project_root, in_progress))
         .collect()
 }
 
@@ -572,199 +568,15 @@ fn mismatch_message(
     }
 }
 
-/// Fetch (or reuse a cached checkout of) a git dependency at its pinned
-/// commit, by shelling out to the system `git` binary. Cache key is a hash of
-/// `uri` + `commit`, so distinct pins never collide and re-resolving the same
-/// pin is a no-op after the first fetch.
-///
-/// Deliberately not a `git2`/`libgit2` dependency: `libgit2`'s HTTPS
-/// transport links OpenSSL, a C library that isn't reliably available to
-/// build against everywhere this crate builds (and would need vendoring or a
-/// system install either way). Shelling out to `git` needs nothing but `git`
-/// itself already being on `PATH` — true of essentially every dev machine
-/// and CI image, and the same assumption the rest of this toolchain already
-/// makes (`comline new --git` runs `git init` the same way).
-///
-/// The checkout is made next to its final place and renamed into it only once
-/// `git checkout` succeeded, so a fetch that dies partway (remote unreachable,
-/// dropped connection, a commit that doesn't exist) leaves nothing behind for
-/// the next attempt to mistake for a finished checkout. A checkout in the
-/// cache that is *not* at the pinned commit (one an earlier version left
-/// half-made) is thrown away and fetched again rather than reused.
-///
-/// A checkout is reused only if it is also *clean* (see [`is_clean`]): the
-/// commit pins what the dependency is, but not what is on disk in the cache,
-/// and what gets compiled is the files. One that was edited, or has files
-/// added to it, is thrown away the same way and fetched again, and the log
-/// says so. Not repaired in place: it is the checkout's own `.git` that
-/// would do the repairing, and the cache is already managed by being deleted
-/// and fetched again.
-fn resolve_git(uri: &str, commit: &str, cache_dir: &Path) -> Result<PathBuf> {
-    let checkout_path = git_checkout_dir(cache_dir, uri, commit);
-
-    if checkout_path.join(".git").exists() {
-        // Already fetched for this exact uri+commit pin — reuse it. The pin
-        // is the commit, which is immutable, so there is nothing to update.
-        if is_checked_out_at(&checkout_path, commit) {
-            if is_clean(&checkout_path) {
-                return Ok(checkout_path);
-            }
-            if !FETCHING.get() {
-                bail!(
-                    "'{uri}' at {commit} has been changed in the dependency cache — run `comline check` to restore it"
-                );
-            }
-            tracing::warn!(
-                "the cached checkout of '{uri}' at {commit} had been changed; restoring it from the pinned commit"
-            );
-        } else if !FETCHING.get() {
-            bail!("'{uri}' at {commit} isn't fetched correctly — run `comline check` to fetch it again");
-        }
-        remove_dir(&checkout_path)?;
-    }
-    if !FETCHING.get() {
-        bail!("'{uri}' at {commit} isn't fetched yet — run `comline check` to fetch it");
-    }
-
-    let mut staging_name = checkout_path.file_name().unwrap_or_default().to_os_string();
-    staging_name.push(".partial");
-    let staging_path = checkout_path.with_file_name(staging_name);
-
-    // A staging dir left by an interrupted run (killed mid-fetch) starts over.
-    remove_dir(&staging_path)?;
-    std::fs::create_dir_all(&staging_path).map_err(|e| {
-        eyre!(
-            "failed to create dependency checkout dir '{}': {e}",
-            staging_path.display()
-        )
-    })?;
-
-    if let Err(error) = fetch_commit(&staging_path, uri, commit) {
-        let _ = std::fs::remove_dir_all(&staging_path);
-        return Err(error);
-    }
-
-    // `rename` won't replace an existing directory on every platform.
-    remove_dir(&checkout_path)?;
-    std::fs::rename(&staging_path, &checkout_path).map_err(|e| {
-        eyre!(
-            "failed to move dependency checkout '{}' into place at '{}': {e}",
-            staging_path.display(),
-            checkout_path.display()
-        )
-    })?;
-
-    Ok(checkout_path)
-}
-
-/// Fetch `commit` from `uri` into a new repository at `dir` and check it out.
-fn fetch_commit(dir: &Path, uri: &str, commit: &str) -> Result<()> {
-    run_git(dir, &["init", "--quiet"])?;
-    run_git(dir, &["remote", "add", "origin", uri])?;
-    // `--depth 1` works for a branch/tag ref on most forges; a bare commit
-    // SHA needs the full history on servers that don't support fetching an
-    // arbitrary commit directly (classic `git`/`smart HTTP` does; some do
-    // not) — fall back to a full fetch if the shallow one fails.
-    if run_git_allow_failure(dir, &["fetch", "--depth", "1", "origin", commit]).is_err() {
-        run_git(dir, &["fetch", "origin"])?;
-    }
-    run_git(dir, &["checkout", "--quiet", commit])
-}
-
-/// Whether the repository at `dir` has `commit` checked out: its `HEAD` is
-/// the commit `commit` names. A repository that was `init`ed but never
-/// checked out has an unborn `HEAD` and answers no.
-fn is_checked_out_at(dir: &Path, commit: &str) -> bool {
-    let rev_parse = |rev: &str| git_output(dir, &["rev-parse", "--verify", "--quiet", rev]);
-    match (rev_parse("HEAD"), rev_parse(&format!("{commit}^{{commit}}"))) {
-        (Ok(head), Ok(pinned)) => head == pinned,
-        _ => false,
-    }
-}
-
-/// Whether the working tree at `dir` is exactly what `HEAD` has: nothing
-/// edited, nothing deleted, nothing added. Added includes what git is told to
-/// ignore (`--ignored`): a `.gitignore` in the dependency is the
-/// dependency's to write, so it can't be what decides which files in it are
-/// looked at. Nested git dependencies are the one exception: compiling a
-/// dependency fetches *its* git dependencies into its own
-/// `.comline/deps-cache`, and each of those is checked the same way when it
-/// is resolved.
-///
-/// Anything that goes wrong asking is "not clean".
-fn is_clean(dir: &Path) -> bool {
-    let nested = format!(":(exclude){DEPS_CACHE_DIR}");
-    git_output(
-        dir,
-        &[
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--ignored",
-            "--",
-            ".",
-            &nested,
-        ],
-    )
-    .is_ok_and(|changes| changes.is_empty())
-}
-
-/// Remove `dir` and everything in it; a directory that isn't there is fine.
-fn remove_dir(dir: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(eyre!("failed to remove '{}': {e}", dir.display())),
-    }
-}
-
-fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
-    run_git_allow_failure(dir, args)
-        .map_err(|e| eyre!("git {} (in '{}'): {e}", args.join(" "), dir.display()))
-}
-
-fn run_git_allow_failure(dir: &Path, args: &[&str]) -> Result<()> {
-    git_output(dir, args).map(|_| ())
-}
-
-/// Run `git` with `args` in `dir`: its trimmed stdout, or an error carrying
-/// its stderr.
-///
-/// A checkout in the cache is somebody else's repository, and its
-/// `.git/config` is read by every command run in it. `core.fsmonitor` names a
-/// program git runs whenever it looks at the index (`status`, `reset`,
-/// `checkout`), so it is set off on the command line, which wins over the
-/// config. (Hooks are not a way in here: none of these commands runs one,
-/// and a fresh `git init` has none.) `GIT_OPTIONAL_LOCKS=0` keeps `status`
-/// from refreshing, and so writing, the index.
-fn git_output(dir: &Path, args: &[&str]) -> Result<String> {
-    let output = std::process::Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false"])
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .current_dir(dir)
-        .output()
-        .map_err(|e| {
-            eyre!(
-                "failed to run `git {}`: {e} (is git installed and on PATH?)",
-                args.join(" ")
-            )
-        })?;
-
-    if !output.status.success() {
-        bail!(
-            "`git {}` failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::config::dependency::{Acceptance, ChainPin};
+    use crate::package::config::dependency::{git_checkout_dir, with_cache_root, Acceptance, ChainPin, OLD_DEPS_CACHE_DIR};
+
+    /// [`super::resolve`], fetching git dependencies into `cache`.
+    fn resolve(dep: &DependencyConfig, project_root: &Path, cache: &Path) -> Result<ResolvedDependency> {
+        with_cache_root(cache, || super::resolve(dep, project_root))
+    }
     use crate::schema::ir::frozen::unit::Guarantee;
     use crate::schema::ir::frozen::unit_items;
 
@@ -1552,18 +1364,16 @@ mod tests {
             },
         };
 
-        let resolved = resolve(
-            &dep,
-            consumer.path(),
-            &consumer.path().join(".comline/deps-cache"),
-        )
-        .expect("resolves a pinned commit from a local remote");
+        let cache = consumer.path().join("cache");
+        let resolved = resolve(&dep, consumer.path(), &cache).expect("resolves a pinned commit from a local remote");
         assert_eq!(resolved.context.schema_contexts.len(), 1);
         assert_eq!(
-            Some(resolved.resolved_path),
-            dep.package_dir(consumer.path()),
+            Some(resolved.resolved_path.clone()),
+            with_cache_root(&cache, || dep.package_dir(consumer.path())),
             "fetched exactly where `package_dir` says, so an editor finds it there"
         );
+        assert!(!resolved.resolved_path.join(".git").exists(), "a checkout has no `.git` of its own");
+        assert!(!consumer.path().join(OLD_DEPS_CACHE_DIR).exists(), "nothing in the consumer's own tree");
     }
 
     fn git_dep(repo: &Path, sha: &str) -> DependencyConfig {
@@ -1579,53 +1389,30 @@ mod tests {
         }
     }
 
-    /// A fetch that fails partway (remote unreachable, flaky network) must
-    /// not leave a checkout the next attempt mistakes for a finished one.
+    /// A checkout without its manifest (made by hand, or left by something
+    /// else) is checked out again, not trusted.
     #[test]
-    fn a_failed_fetch_is_retried_instead_of_reusing_a_half_made_checkout() {
+    fn a_checkout_without_its_manifest_is_checked_out_again() {
         let (repo, sha) = local_git_fixture();
         let consumer = tempfile::tempdir().unwrap();
-        let cache = consumer.path().join(".comline/deps-cache");
-        let dep = git_dep(repo.path(), &sha);
-
-        // Take the remote away: `git init` and `remote add` succeed, the fetch fails.
-        let away = repo.path().with_extension("away");
-        std::fs::rename(repo.path(), &away).unwrap();
-        let Err(error) = resolve(&dep, consumer.path(), &cache) else { panic!("the remote is gone") };
-        assert!(error.to_string().contains("git fetch"), "names the failing git step: {error}");
-
-        // Bring it back: the same pin now resolves, with nothing left over.
-        std::fs::rename(&away, repo.path()).unwrap();
-        resolve(&dep, consumer.path(), &cache).expect("the retry fetches again");
-        let leftovers: Vec<_> = std::fs::read_dir(&cache)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
-            .collect();
-        assert_eq!(leftovers.len(), 1, "only the finished checkout remains: {leftovers:?}");
-    }
-
-    /// Checkouts an older version left half-made are repaired, not trusted.
-    #[test]
-    fn a_checkout_that_never_reached_the_commit_is_fetched_again() {
-        let (repo, sha) = local_git_fixture();
-        let consumer = tempfile::tempdir().unwrap();
-        let cache = consumer.path().join(".comline/deps-cache");
+        let cache = consumer.path().join("cache");
         let dep = git_dep(repo.path(), &sha);
 
         let checkout = git_checkout_dir(&cache, &repo.path().to_string_lossy(), &sha);
-        std::fs::create_dir_all(&checkout).unwrap();
-        run_git(&checkout, &["init", "--quiet"]).unwrap();
-        run_git(&checkout, &["remote", "add", "origin", &repo.path().to_string_lossy()]).unwrap();
+        std::fs::create_dir_all(checkout.join("src")).unwrap();
+        std::fs::write(checkout.join("src/planted.ids"), "struct Planted {\n    id: u64\n}\n").unwrap();
 
         let resolved = resolve(&dep, consumer.path(), &cache).expect("repairs the half-made checkout");
         assert_eq!(resolved.context.schema_contexts.len(), 1);
+        assert!(!checkout.join("src/planted.ids").exists());
+        assert!(checkout.join(GIT_CHECKOUT_MANIFEST).exists());
     }
 
     #[test]
     fn without_fetching_an_unfetched_git_dependency_is_an_error_not_a_fetch() {
         let (repo, sha) = local_git_fixture();
         let consumer = tempfile::tempdir().unwrap();
-        let cache = consumer.path().join(".comline/deps-cache");
+        let cache = consumer.path().join("cache");
         let dep = git_dep(repo.path(), &sha);
 
         let Err(error) = without_fetching(|| resolve(&dep, consumer.path(), &cache)) else {
@@ -1645,18 +1432,18 @@ mod tests {
     fn without_fetching_a_half_made_checkout_is_left_alone() {
         let (repo, sha) = local_git_fixture();
         let consumer = tempfile::tempdir().unwrap();
-        let cache = consumer.path().join(".comline/deps-cache");
+        let cache = consumer.path().join("cache");
         let dep = git_dep(repo.path(), &sha);
 
         let checkout = git_checkout_dir(&cache, &repo.path().to_string_lossy(), &sha);
         std::fs::create_dir_all(&checkout).unwrap();
-        run_git(&checkout, &["init", "--quiet"]).unwrap();
+        std::fs::write(checkout.join("config.idp"), "").unwrap();
 
         let Err(error) = without_fetching(|| resolve(&dep, consumer.path(), &cache)) else {
-            panic!("the checkout never reached the commit")
+            panic!("the checkout has no manifest")
         };
         assert!(error.to_string().contains("isn't fetched correctly"), "{error}");
-        assert!(checkout.join(".git").exists(), "the checkout is left for `comline check` to repair");
+        assert!(checkout.join("config.idp").exists(), "the checkout is left for `comline check` to repair");
     }
 
     /// What the editor needs: a dependency whose schemas import its own
@@ -1687,7 +1474,7 @@ mod tests {
     fn a_wrong_commit_reports_the_git_error_every_time() {
         let (repo, _) = local_git_fixture();
         let consumer = tempfile::tempdir().unwrap();
-        let cache = consumer.path().join(".comline/deps-cache");
+        let cache = consumer.path().join("cache");
         let dep = git_dep(repo.path(), &"0".repeat(40));
 
         for _ in 0..2 {
@@ -1704,7 +1491,7 @@ mod tests {
 
         let dep = path_dep("shared_types", "shared-types", None);
 
-        let resolved = resolve(&dep, tmp.path(), &tmp.path().join(".comline/deps-cache"))
+        let resolved = resolve(&dep, tmp.path(), &tmp.path().join("cache"))
             .expect("resolves cleanly");
         assert_eq!(resolved.name, "shared_types");
         assert_eq!(resolved.context.schema_contexts.len(), 1);
@@ -1723,13 +1510,13 @@ mod tests {
         let first = resolve(
             &unpinned,
             tmp.path(),
-            &tmp.path().join(".comline/deps-cache"),
+            &tmp.path().join("cache"),
         )
         .expect("resolves cleanly");
         let pin = format!("blake3:{}", first.content_hash.to_hex());
 
         let pinned = path_dep("shared_types", "shared-types", Some(&pin));
-        let second = resolve(&pinned, tmp.path(), &tmp.path().join(".comline/deps-cache"))
+        let second = resolve(&pinned, tmp.path(), &tmp.path().join("cache"))
             .expect("the just-computed pin must verify against itself");
         assert_eq!(second.content_hash.to_hex(), first.content_hash.to_hex());
     }
@@ -1746,7 +1533,7 @@ mod tests {
             Some("blake3:0000000000000000000000000000000000000000000000000000000000000000"),
         );
 
-        let err = match resolve(&dep, tmp.path(), &tmp.path().join(".comline/deps-cache")) {
+        let err = match resolve(&dep, tmp.path(), &tmp.path().join("cache")) {
             Err(e) => e,
             Ok(_) => panic!("a wrong pin must fail the build, not silently pass"),
         };
@@ -1815,7 +1602,7 @@ mod tests {
             },
         };
         let tmp = tempfile::tempdir().unwrap();
-        let err = match resolve(&dep, tmp.path(), &tmp.path().join(".comline/deps-cache")) {
+        let err = match resolve(&dep, tmp.path(), &tmp.path().join("cache")) {
             Err(e) => e,
             Ok(_) => panic!("registry sources aren't supported yet"),
         };

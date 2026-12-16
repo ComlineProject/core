@@ -54,9 +54,9 @@ fn format_version_path(project_root: &Path) -> PathBuf {
 /// What [`ensure_compatible_store`] found, when the store can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreState {
-    /// No `.comline/`, or one with no history in it yet (a dependency's
-    /// `deps-cache/` is fetched into `.comline/` before anything is built):
-    /// the next build is the first and stamps it.
+    /// No `.comline/`, or one with no history in it yet (a `deps-cache/`
+    /// from before git checkouts moved to the shared cache, core#346, may
+    /// be all it holds): the next build is the first and stamps it.
     Fresh,
     /// Stamped with [`CURRENT_IR_FORMAT_VERSION`].
     Current,

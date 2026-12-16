@@ -1,7 +1,8 @@
 //! A git dependency's cached checkout is reused only while it is what its
-//! pinned commit has (core#254): HEAD at the commit and nothing edited,
-//! added or ignored-and-planted in the working tree. Anything else is
-//! restored from the pin, and the log says so.
+//! pinned commit has (core#254): nothing edited, deleted, added or
+//! ignored-and-planted since it was checked out. Anything else is restored
+//! from the pin, and the log says so. Checkouts live in the shared cache
+//! (core#346), one per pin, whoever asks for them.
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use comline_core::package::config::dependency::{
-    git_checkout_dir, DependencyConfig, DependencySource,
+    git_checkout_dir, git_db_dir, with_cache_root, DependencyConfig, DependencySource,
 };
 use comline_core::package::deps::{resolve, ResolvedDependency};
 use tracing::field::{Field, Visit};
@@ -131,20 +132,25 @@ fn dependency(repo: &Path, sha: &str, hash: Option<&str>) -> DependencyConfig {
     }
 }
 
-/// What the consumer in `root` makes of `dep`, and what it logged.
+/// What the consumer in `root` makes of `dep`, with `root/cache` as the
+/// shared cache, and what it logged.
 fn resolve_in(
     root: &Path,
     dep: &DependencyConfig,
 ) -> (eyre::Result<ResolvedDependency>, Vec<String>) {
-    Log::capture(|| resolve(dep, root, &root.join(".comline/deps-cache")))
+    resolve_with_cache(root, &root.join("cache"), dep)
+}
+
+fn resolve_with_cache(
+    root: &Path,
+    cache: &Path,
+    dep: &DependencyConfig,
+) -> (eyre::Result<ResolvedDependency>, Vec<String>) {
+    Log::capture(|| with_cache_root(cache, || resolve(dep, root)))
 }
 
 fn checkout_of(root: &Path, repo: &Path, sha: &str) -> PathBuf {
-    git_checkout_dir(
-        &root.join(".comline/deps-cache"),
-        &repo.to_string_lossy(),
-        sha,
-    )
+    git_checkout_dir(&root.join("cache"), &repo.to_string_lossy(), sha)
 }
 
 /// A dependency fetched once and pinned to what it was then, so that a
@@ -205,7 +211,6 @@ fn an_edited_file_in_the_cached_checkout_is_restored() {
     assert_eq!(restored, SCHEMA, "back to the pinned commit");
     assert_eq!(resolved.context.schema_contexts.len(), 1);
     assert_eq!(restores(&lines).len(), 1, "one line says so: {lines:?}");
-    assert_eq!(git(&fetched.checkout, &["rev-parse", "HEAD"]), fetched.sha);
 }
 
 #[test]
@@ -240,18 +245,10 @@ fn an_added_schema_in_the_cached_checkout_is_removed() {
 #[test]
 fn an_ignored_planted_schema_is_cleaned_too() {
     let fetched = Fetched::new();
-    // The dependency's own `.gitignore` names this file, so `git status`
-    // without `--ignored` doesn't see it.
+    // The dependency's own `.gitignore` names this file: it's still a file
+    // that isn't the commit's.
     let planted = fetched.checkout.join("src/planted.ids");
     std::fs::write(&planted, "struct Planted {\n    id: u64\n}\n").unwrap();
-    assert!(
-        git(
-            &fetched.checkout,
-            &["status", "--porcelain", "--untracked-files=all"]
-        )
-        .is_empty(),
-        "the test's own premise: plain status can't see it"
-    );
 
     let (resolved, lines) = fetched.resolve_again();
 
@@ -267,55 +264,67 @@ fn an_ignored_planted_schema_is_cleaned_too() {
 #[test]
 fn a_clean_cached_checkout_is_reused_as_it_is() {
     let fetched = Fetched::new();
-    // A file the restore would take away, if it were taken for a restore:
-    // the checkout's own `.git` records that it was not re-cloned.
-    let marker = fetched.checkout.join(".git/reused");
-    std::fs::write(&marker, "").unwrap();
+    // Reusing the checkout needs nothing from the repository it came from:
+    // with the bare repository gone, a restore would have to fetch again.
+    let db = git_db_dir(
+        &fetched.consumer.path().join("cache"),
+        &fetched.repo.path().to_string_lossy(),
+    );
+    std::fs::remove_dir_all(&db).unwrap();
 
     let (_, lines) = fetched.resolve_again();
     let (_, again) = fetched.resolve_again();
 
-    assert!(marker.exists(), "not cloned again");
+    assert!(!db.exists(), "not fetched again");
     assert!(restores(&lines).is_empty(), "{lines:?}");
     assert!(restores(&again).is_empty(), "{again:?}");
 }
 
 #[test]
-fn a_fsmonitor_in_the_checkouts_config_is_not_run() {
+fn a_checkout_has_no_git_directory_of_its_own() {
     let fetched = Fetched::new();
-    let marker = fetched.consumer.path().join("fsmonitor-ran");
-    let hook = format!(
-        "echo ran > '{}'",
-        marker.to_string_lossy().replace('\\', "/")
+    assert!(fetched.checkout.join("config.idp").is_file());
+    assert!(
+        !fetched.checkout.join(".git").exists(),
+        "nothing in it is read as git configuration"
     );
-    git(&fetched.checkout, &["config", "core.fsmonitor", &hook]);
-
-    // The premise: left to its config, git does run it.
-    git(&fetched.checkout, &["status", "--porcelain"]);
-    assert!(marker.exists(), "the hook is set up to run");
-    std::fs::remove_file(&marker).unwrap();
-
-    // Clean, so reused: through the status check, and the compile.
-    let (_, lines) = fetched.resolve_again();
-    assert!(!marker.exists(), "the checkout's fsmonitor ran");
-    assert!(restores(&lines).is_empty(), "{lines:?}");
-
-    // Changed, so restored: the checkout is thrown away, never reset in place.
-    std::fs::write(fetched.checkout.join("src/api.ids"), "struct Other {\n}\n").unwrap();
-    git(&fetched.checkout, &["config", "core.fsmonitor", &hook]);
-    let (_, lines) = fetched.resolve_again();
-    assert!(!marker.exists(), "the checkout's fsmonitor ran");
-    assert_eq!(restores(&lines).len(), 1, "{lines:?}");
 }
 
-/// What a dependency's own git dependency leaves in it: its checkout, under
-/// the dependency's `.comline/deps-cache`. Not a change to the dependency.
-// Not on Windows: the dependency's checkout holds the nested one, so the nested
-// `.git/hooks/...` paths pass MAX_PATH from a runner's temp dir. That limit
-// is the cache layout's, and is the same with or without this check.
-#[cfg(not(windows))]
+/// Two consumers pinning the same commit share one checkout, and a second
+/// commit of the same repository is fetched into the same bare repository.
 #[test]
-fn a_dependencys_own_git_dependency_is_not_a_change_to_it() {
+fn consumers_share_checkouts_and_repositories() {
+    let (repo, first) = fixture();
+    let cache = tempfile::tempdir().unwrap();
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+
+    let (from_a, _) = resolve_with_cache(a.path(), cache.path(), &dependency(repo.path(), &first, None));
+    let (from_b, _) = resolve_with_cache(b.path(), cache.path(), &dependency(repo.path(), &first, None));
+    assert_eq!(
+        from_a.unwrap().resolved_path,
+        from_b.unwrap().resolved_path,
+        "one checkout for one pin"
+    );
+
+    std::fs::write(repo.path().join("src/more.ids"), "struct More {\n    id: u64\n}\n").unwrap();
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "--quiet", "-m", "more"]);
+    let second = git(repo.path(), &["rev-parse", "HEAD"]);
+    let (newer, _) = resolve_with_cache(a.path(), cache.path(), &dependency(repo.path(), &second, None));
+    assert_eq!(newer.unwrap().context.schema_contexts.len(), 2);
+
+    let repositories = std::fs::read_dir(cache.path().join("git/db"))
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(repositories, 1, "one bare repository for both commits");
+    assert_eq!(std::fs::read_dir(cache.path().join("git/checkouts")).unwrap().count(), 2);
+}
+
+/// A dependency's own git dependency goes to the same cache, not inside the
+/// dependency's checkout, so the checkout stays what was checked out.
+#[test]
+fn a_dependencys_own_git_dependency_goes_to_the_shared_cache() {
     let inner = tempfile::tempdir().unwrap();
     let inner_sha = commit_repo(
         inner.path(),
@@ -340,10 +349,8 @@ fn a_dependencys_own_git_dependency_is_not_a_change_to_it() {
     assert!(restores(&lines).is_empty(), "{lines:?}");
 
     let checkout = checkout_of(consumer.path(), outer.path(), &outer_sha);
-    assert!(
-        checkout.join(".comline/deps-cache").is_dir(),
-        "the premise: the inner checkout is inside the outer one"
-    );
+    assert!(!checkout.join(".comline").exists(), "nothing written inside the checkout");
+    assert!(git_checkout_dir(&consumer.path().join("cache"), &inner_uri, &inner_sha).is_dir());
 
     let (again, lines) = resolve_in(consumer.path(), &dep);
     again.expect("resolves again");
@@ -351,4 +358,30 @@ fn a_dependencys_own_git_dependency_is_not_a_change_to_it() {
         restores(&lines).is_empty(),
         "reused, not restored: {lines:?}"
     );
+}
+
+/// A fetch that fails partway (remote unreachable, flaky network) must
+/// not leave a checkout the next attempt mistakes for a finished one.
+#[test]
+fn a_failed_fetch_is_retried_instead_of_reusing_a_half_made_checkout() {
+    let (repo, sha) = fixture();
+    let consumer = tempfile::tempdir().unwrap();
+    let dep = dependency(repo.path(), &sha, None);
+
+    // Take the remote away: the bare repository is made, the fetch fails.
+    let away = repo.path().with_extension("away");
+    std::fs::rename(repo.path(), &away).unwrap();
+    let (result, _) = resolve_in(consumer.path(), &dep);
+    let Err(error) = result else { panic!("the remote is gone") };
+    assert!(error.to_string().contains("git fetch"), "names the failing git step: {error}");
+
+    // Bring it back: the same pin now resolves, with nothing left over.
+    std::fs::rename(&away, repo.path()).unwrap();
+    let (result, _) = resolve_in(consumer.path(), &dep);
+    result.expect("the retry fetches again");
+    let leftovers: Vec<_> = std::fs::read_dir(consumer.path().join("cache/git/checkouts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(leftovers.len(), 1, "only the finished checkout remains: {leftovers:?}");
 }
