@@ -1,38 +1,38 @@
 {
-  "commit": "fc2aad63095e0441825d3231cd87f687ded2781f",
-  "date": "2026-12-16T05:08:53Z",
+  "commit": "a1a14047dc331f472a9570cef8eab70e9992a5d6",
+  "date": "2026-12-16T05:27:34Z",
   "proptest": null,
-  "run": "https://github.com/ComlineProject/core/actions/runs/49721962148",
+  "run": "https://github.com/ComlineProject/core/actions/runs/49722141650",
   "targets": {
     "idp_parse": {
-      "corpus": 1468,
-      "executions": 137613,
+      "corpus": 1493,
+      "executions": 83334,
       "findings": 0,
-      "seconds": 605
+      "seconds": 620
     },
     "ids_compile": {
-      "corpus": 1734,
-      "executions": 124330,
+      "corpus": 1772,
+      "executions": 158292,
       "findings": 0,
-      "seconds": 611
+      "seconds": 607
     },
     "ids_parse": {
-      "corpus": 1544,
-      "executions": 80407,
+      "corpus": 1565,
+      "executions": 115137,
       "findings": 0,
-      "seconds": 601
+      "seconds": 612
     },
     "store_migrate": {
-      "corpus": 3825,
-      "executions": 38786,
+      "corpus": 4022,
+      "executions": 66355,
       "findings": 1,
-      "seconds": 253
+      "seconds": 485
     },
     "unverified_oracle": {
-      "corpus": 616,
-      "executions": 42844,
+      "corpus": 646,
+      "executions": 40768,
       "findings": 0,
-      "seconds": 606
+      "seconds": 603
     }
   },
   "toolchain": "rustc 1.102.0-nightly (ac8310ba6 2026-11-09)"
