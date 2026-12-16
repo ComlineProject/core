@@ -99,12 +99,12 @@ fn dependency(path: &str, pin: Option<&str>) -> DependencyConfig {
 
 /// The pin `dir`'s dependency (at `path`, from `root`) has now.
 fn pin_of(root: &Path, path: &str) -> String {
-    let resolved = resolve(&dependency(path, None), root, &root.join("cache")).unwrap();
+    let resolved = resolve(&dependency(path, None), root).unwrap();
     format!("blake3:{}", resolved.content_hash.to_hex())
 }
 
 fn resolve_pinned(root: &Path, path: &str, pin: &str) -> Result<(), String> {
-    resolve(&dependency(path, Some(pin)), root, &root.join("cache"))
+    resolve(&dependency(path, Some(pin)), root)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
