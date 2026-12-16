@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use crate::package::build::cas::storage::{to_cbor, Hash};
 use crate::package::build::compile_package_with;
 use crate::package::config::dependency::{DependencyConfig, DependencySource};
-use crate::package::config::ir::context::ProjectContext;
+use crate::package::config::ir::context::{DependencyPackage, ProjectContext};
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::unit::FrozenUnit;
 
@@ -37,6 +37,9 @@ pub struct ResolvedDependency {
     /// Where it ended up on disk — a `Path` dependency's target directory, or
     /// a `Git` dependency's cache checkout.
     pub resolved_path: PathBuf,
+    /// Its source as declared, for messages: a path as written, or
+    /// `<uri> at <commit>`.
+    pub source: String,
     /// The compiled dependency — its own schemas, ready to be merged into
     /// the consuming project's or vendored into its CAS tree.
     pub context: ProjectContext,
@@ -157,9 +160,15 @@ pub(crate) fn resolve_with(
 
     let version = resolved_version(&resolved_path);
 
+    let source = match &dep.source {
+        DependencySource::Path { path, .. } => path.display().to_string(),
+        DependencySource::Git { uri, commit, .. } => format!("{uri} at {commit}"),
+        DependencySource::Registry { uri, version, .. } => format!("{uri} {version}"),
+    };
     Ok(ResolvedDependency {
         name: dep.name.clone(),
         resolved_path,
+        source,
         context,
         content_hash,
         version,
@@ -283,6 +292,8 @@ pub(crate) struct DependencySchemas {
     /// Each dependency's frozen config under its declared name, then its
     /// own dependencies' (see `ProjectContext::dependency_configs`).
     pub configs: Vec<(String, Vec<crate::package::config::ir::frozen::FrozenUnit>)>,
+    /// Every package in the graph (see `ProjectContext::dependency_packages`).
+    pub packages: Vec<DependencyPackage>,
 }
 
 /// For every declared dependency: resolve it, verify its hash, and take its
@@ -299,10 +310,21 @@ pub(crate) fn resolve_dependency_schemas(
     project_root: &Path,
     in_progress: &mut HashSet<PathBuf>,
 ) -> Result<DependencySchemas> {
-    let mut found = DependencySchemas { schemas: Vec::new(), sources: Vec::new(), configs: Vec::new() };
+    let mut found =
+        DependencySchemas { schemas: Vec::new(), sources: Vec::new(), configs: Vec::new(), packages: Vec::new() };
     for resolved in resolve_all(context, project_root, in_progress)? {
         found.configs.push((resolved.name.clone(), resolved.context.config_frozen.clone().unwrap_or_default()));
         found.configs.extend(resolved.context.dependency_configs.iter().cloned());
+        found.packages.push(DependencyPackage {
+            chain: vec![resolved.name.clone()],
+            dir: canonical(&resolved.resolved_path),
+            content: resolved.content_hash.to_hex(),
+            source: resolved.source.clone(),
+        });
+        found.packages.extend(resolved.context.dependency_packages.iter().map(|package| DependencyPackage {
+            chain: std::iter::once(resolved.name.clone()).chain(package.chain.iter().cloned()).collect(),
+            ..package.clone()
+        }));
         // Its own schemas only: the std schemas and any dependencies of its
         // own that its compile pulled in aren't part of what it publishes.
         for (namespace, source) in
@@ -333,7 +355,51 @@ pub(crate) fn resolve_dependency_schemas(
             found.sources.push((prefixed, source));
         }
     }
+    one_package_per_name(&found.packages)?;
     Ok(found)
+}
+
+/// One name stands for one package anywhere in a dependency graph
+/// (core#296): a schema's `base::x::T` is resolved by name, so two
+/// different packages called `base` would be read as one. Refused, naming
+/// the chain to each. Packages are told apart by their content hash: the same
+/// package reached by several chains, under several names, or from two
+/// directories with the same content (a vendored copy) is fine.
+fn one_package_per_name(packages: &[DependencyPackage]) -> Result<()> {
+    let mut first: std::collections::BTreeMap<&str, &DependencyPackage> = Default::default();
+    let mut problems = Vec::new();
+    for package in packages {
+        match first.get(package.name()) {
+            None => {
+                first.insert(package.name(), package);
+            }
+            Some(seen) if seen.content != package.content && !problems.iter().any(|(name, _)| *name == package.name()) => {
+                problems.push((package.name(), format!(
+                    "two different packages are named `{}` in the dependency graph:\n  \
+                     {} ({})\n  {} ({})",
+                    package.name(),
+                    seen.chain.join(" → "),
+                    seen.source,
+                    package.chain.join(" → "),
+                    package.source,
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let mut message = problems.into_iter().map(|(_, problem)| problem).collect::<Vec<_>>().join("\n");
+    message.push_str(
+        "\n  help: a name stands for one package across the graph, since schemas refer to each other's \
+         types by it. Point both at the same package, or rename one of the dependencies where it's declared",
+    );
+    Err(eyre!(message))
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// A resolved dependency's effective version: whatever its own `.comline/`
@@ -1452,6 +1518,65 @@ mod tests {
         };
         assert!(error.to_string().contains("isn't fetched correctly"), "{error}");
         assert!(checkout.join("config.idp").exists(), "the checkout is left for `comline check` to repair");
+    }
+
+    /// A package at `dir` declaring `dependencies` (`name = path` pairs).
+    fn package_depending_on(dir: &Path, name: &str, dependencies: &[(&str, &str)]) {
+        write_minimal_package(dir, name);
+        let entries: String = dependencies
+            .iter()
+            .map(|(alias, path)| format!("    {alias} = {{\n        path = \"{path}\"\n    }}\n"))
+            .collect();
+        std::fs::write(
+            dir.join("config.idp"),
+            format!("congregation {name}\nspecification_version = 1\n\ndependencies = {{\n{entries}}}\n"),
+        )
+        .unwrap();
+    }
+
+    /// core#296: `app`'s `base` and `p0`'s `base` are different packages, so
+    /// a `base::…` path in `p0`'s schemas would be read against `app`'s.
+    #[test]
+    fn two_different_packages_with_one_name_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimal_package(&tmp.path().join("base-a"), "base");
+        write_minimal_package(&tmp.path().join("base-b"), "base");
+        std::fs::write(tmp.path().join("base-b/src/more.ids"), "struct More {\n    id: u64\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("p0"), "p0", &[("base", "../base-b")]);
+        package_depending_on(&tmp.path().join("app"), "app", &[("base", "../base-a"), ("p0", "../p0")]);
+
+        let error = crate::package::build::compile_package(&tmp.path().join("app")).unwrap_err().to_string();
+        assert!(error.contains("two different packages are named `base`"), "{error}");
+        assert!(error.contains("base (../base-a)"), "the direct one: {error}");
+        assert!(error.contains("p0 → base (../base-b)"), "the transitive one: {error}");
+    }
+
+    /// One package reached by two chains, and under another name, is one
+    /// package.
+    #[test]
+    fn one_package_reached_twice_or_renamed_is_fine() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimal_package(&tmp.path().join("base"), "base");
+        package_depending_on(&tmp.path().join("p0"), "p0", &[("base", "../base")]);
+        package_depending_on(&tmp.path().join("app"), "app", &[("base", "../base"), ("p0", "./../p0")]);
+        let context = crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+        let chains: Vec<_> = context.dependency_packages.iter().map(|package| package.chain.join(" → ")).collect();
+        assert_eq!(chains, ["base", "p0", "p0 → base"]);
+
+        // `app` calls `p0`'s `base` something else; still one package.
+        package_depending_on(&tmp.path().join("app"), "app", &[("b", "../base"), ("p0", "../p0")]);
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+
+        // And a different package under the other name is fine too.
+        write_minimal_package(&tmp.path().join("other"), "base");
+        std::fs::write(tmp.path().join("other/src/more.ids"), "struct More {\n    id: u64\n}\n").unwrap();
+        package_depending_on(&tmp.path().join("app"), "app", &[("b", "../other"), ("p0", "../p0")]);
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
+
+        // A copy of `base` elsewhere, with the same content, is `base`.
+        write_minimal_package(&tmp.path().join("vendored"), "base");
+        package_depending_on(&tmp.path().join("app"), "app", &[("base", "../vendored"), ("p0", "../p0")]);
+        crate::package::build::compile_package(&tmp.path().join("app")).unwrap();
     }
 
     /// What the editor needs: a dependency whose schemas import its own
