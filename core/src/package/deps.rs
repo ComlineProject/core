@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 // Crate Uses
 use crate::package::build::cas::storage::{to_cbor, Hash};
 use crate::package::build::compile_package_with;
-use crate::package::config::dependency::{DependencyConfig, DependencySource};
+use crate::package::config::idl::PACKAGE_CONFIG_FILENAME;
+use crate::package::config::dependency::{folded, DependencyConfig, DependencySource};
 use crate::package::config::ir::context::{DependencyPackage, ProjectContext};
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::unit::FrozenUnit;
@@ -109,7 +110,7 @@ pub(crate) fn resolve_with(
     in_progress: &mut HashSet<PathBuf>,
 ) -> Result<ResolvedDependency> {
     let resolved_path = match &dep.source {
-        DependencySource::Path { path, .. } => project_root.join(path),
+        DependencySource::Path { path, .. } => folded(&project_root.join(path)),
         DependencySource::Git { uri, commit, .. } => git::resolve(uri, commit)?,
         DependencySource::Registry { .. } => bail!(
             "dependency '{}': registry dependencies aren't supported yet — \
@@ -117,6 +118,23 @@ pub(crate) fn resolve_with(
             dep.name
         ),
     };
+
+    if !resolved_path.is_dir() {
+        bail!(
+            "dependency `{}`: there's no directory at `{}`\n{}",
+            dep.name,
+            shown(&resolved_path).display(),
+            declared_at(dep, project_root)
+        );
+    }
+    if !resolved_path.join(PACKAGE_CONFIG_FILENAME).is_file() {
+        bail!(
+            "dependency `{}`: `{}` isn't a Comline package, it has no `{PACKAGE_CONFIG_FILENAME}`\n{}",
+            dep.name,
+            shown(&resolved_path).display(),
+            declared_at(dep, project_root)
+        );
+    }
 
     let canonical = resolved_path.canonicalize().unwrap_or_else(|_| resolved_path.clone());
     if !in_progress.insert(canonical.clone()) {
@@ -130,9 +148,9 @@ pub(crate) fn resolve_with(
 
     let context = compile_package_with(&resolved_path, in_progress).map_err(|e| {
         eyre!(
-            "dependency '{}': failed to compile at '{}': {e}",
+            "dependency `{}`, at `{}`, doesn't compile:\n\n{e}",
             dep.name,
-            resolved_path.display()
+            canonical.display()
         )
     });
     in_progress.remove(&canonical);
@@ -175,6 +193,26 @@ pub(crate) fn resolve_with(
         version,
     })
 }
+
+/// The line of a message saying where `dep` is declared: what its source
+/// says, in the `config.idp` it's written in.
+fn declared_at(dep: &DependencyConfig, project_root: &Path) -> String {
+    let source = match &dep.source {
+        DependencySource::Path { path, .. } => format!("path = \"{}\"", path.display()),
+        DependencySource::Git { uri, commit, .. } => format!("uri = \"{uri}\" commit = \"{commit}\""),
+        DependencySource::Registry { uri, version, .. } => format!("uri = \"{uri}\" version = \"{version}\""),
+    };
+    format!(
+        "declared as `{source}` in `{}`",
+        shown(&project_root.join(PACKAGE_CONFIG_FILENAME)).display()
+    )
+}
+
+/// `path` as a message shows it: canonical when it exists, otherwise [`folded`].
+fn shown(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| folded(path))
+}
+
 
 /// Every `@unverified` protocol in a dependency has to be accepted by the
 /// consumer, under that dependency in its `config.idp`: pinned to the chains to
@@ -992,6 +1030,43 @@ mod tests {
         let err = crate::package::build::compile_package(&a_dir)
             .expect_err("A depends on B depends on A should be a clean error");
         assert!(err.to_string().contains("cycle"), "got: {err}");
+    }
+
+    /// A path dependency that's missing, or isn't a package, says which of
+    /// the two, at its path with the `..`s resolved, and where it's declared.
+    #[test]
+    fn a_path_dependency_missing_or_not_a_package_says_which_and_where() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("nested/app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(
+            app.join("config.idp"),
+            "congregation app\nspecification_version = 1\n\
+             dependencies = {\n    shapes = { path = \"../../thing/../shapes\" }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(app.join("src/api.ids"), "struct Thing {\n    id: u64\n}\n").unwrap();
+        let shapes = tmp.path().canonicalize().unwrap().join("shapes");
+        let declared = format!(
+            "declared as `path = \"../../thing/../shapes\"` in `{}`",
+            app.canonicalize().unwrap().join("config.idp").display()
+        );
+
+        let err = crate::package::build::compile_package(&app).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!("dependency `shapes`: there's no directory at `{}`\n{declared}", shapes.display())
+        );
+
+        std::fs::create_dir_all(&shapes).unwrap();
+        let err = crate::package::build::compile_package(&app).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!(
+                "dependency `shapes`: `{}` isn't a Comline package, it has no `config.idp`\n{declared}",
+                shapes.display()
+            )
+        );
     }
 
     /// A package whose `Billing` protocol runs no handshake, marked.
