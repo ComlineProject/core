@@ -33,6 +33,31 @@ pub struct ProjectContext {
     /// but what it declares about itself (`code_generation.languages`, say)
     /// is only here. Empty without the `deps` feature.
     pub dependency_configs: Vec<(String, Vec<FrozenUnit>)>,
+    /// Every package in the dependency graph: the direct dependencies, then
+    /// theirs, each with the chain of declared names that reaches it. One
+    /// name stands for one package in a graph (core#296). Empty without the
+    /// `deps` feature.
+    pub dependency_packages: Vec<DependencyPackage>,
+}
+
+/// A package somewhere in a package's dependency graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyPackage {
+    /// The declared names from the package to it, `["shared", "base"]`; the
+    /// last is the name it's declared by.
+    pub chain: Vec<String>,
+    /// Its directory, canonical: what says two entries are one package.
+    pub dir: PathBuf,
+    /// Its source as declared, for messages: a path as written, or
+    /// `<uri> at <commit>`.
+    pub source: String,
+}
+
+impl DependencyPackage {
+    /// The name it's declared by.
+    pub fn name(&self) -> &str {
+        self.chain.last().map(String::as_str).unwrap_or_default()
+    }
 }
 
 
@@ -44,6 +69,7 @@ impl ProjectContext {
             config, config_frozen: None,
             relative_projects: vec![],
             dependency_configs: vec![],
+            dependency_packages: vec![],
             schema_contexts: vec![],
         }
     }
@@ -54,6 +80,7 @@ impl ProjectContext {
             config, config_frozen: None,
             relative_projects: vec![],
             dependency_configs: vec![],
+            dependency_packages: vec![],
             schema_contexts: vec![],
         }
     }

@@ -323,6 +323,7 @@ fn interpret_schemas(
     let std = crate::package::stdlib::used_by(&all);
 
     context.dependency_configs = dependencies.configs;
+    context.dependency_packages = dependencies.packages;
 
     // Same order as before: local, dependencies, std.
     add_schema_sources(context, &local)?;
