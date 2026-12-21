@@ -14,7 +14,10 @@
 //!   the whole format and not over the versions a build happens to make. A
 //!   configuration value is drawn only up to `MAX_VALUE_DEPTH` dictionaries
 //!   (core#312): past it a value is refused by both parsers and by the
-//!   encoders, so it is not part of the format, and the input is dropped.
+//!   encoders, so it is not part of the format, and the input is dropped. So
+//!   is a value of any type nested past the codec's `MAX_DECODE_DEPTH` arrays
+//!   and maps (core#327), which the encoder refuses: it could be written and
+//!   never read back.
 //!   The bytes form has no such bound: it must refuse what doesn't decode,
 //!   whatever it is.
 //!

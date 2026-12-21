@@ -163,6 +163,22 @@ settings = {
 }
 
 #[test]
+fn a_publish_registry_without_a_uri_is_rejected_not_panicked() {
+    // Found by the `idp_parse` fuzz target: a registry written as a
+    // dictionary that names no `uri` panicked on the missing value.
+    let source = "congregation registries\nspecification_version = 1\npublish_registries = { local = { } }\n";
+
+    let context = ProjectInterpreter::from_config_source(source).expect("should parse");
+    let err = comline_core::package::config::ir::interpreter::interpret::interpret_context(
+        &context, None,
+    )
+    .expect_err("a publish registry with no uri is an error");
+
+    let text = err.to_string();
+    assert!(text.contains("publish registry 'local' needs a 'uri'"), "got: {text}");
+}
+
+#[test]
 fn a_misspelled_settings_key_in_idp_is_rejected_not_panicked() {
     // The `.idp` path now runs the same registry check as `.ids`, and
     // reports it as an error rather than panicking.

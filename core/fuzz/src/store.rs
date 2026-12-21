@@ -109,7 +109,9 @@ impl Role {
     /// A value of the frozen type this role holds, drawn from `u` and
     /// encoded. The value has to encode and decode back to itself. A
     /// configuration value nested past `MAX_VALUE_DEPTH` dictionaries is not
-    /// drawn (the input is refused): it is not part of the format.
+    /// drawn (the input is refused): it is not part of the format. Nor is a
+    /// value nested past `codec::MAX_DECODE_DEPTH` arrays and maps, which the
+    /// encoder refuses as one that could be written and never read back.
     pub fn draw(self, u: &mut Unstructured) -> arbitrary::Result<Vec<u8>> {
         match self {
             Role::Unit => drawn::<SchemaUnit>(u),
@@ -130,6 +132,11 @@ where
 {
     let value = T::arbitrary(u)?;
     if dictionaries(&value) > MAX_VALUE_DEPTH {
+        return Err(arbitrary::Error::IncorrectFormat);
+    }
+    let mut cbor = Vec::new();
+    ciborium::into_writer(&value, &mut cbor).expect("a frozen value serializes");
+    if codec::depth(&cbor) > codec::MAX_DECODE_DEPTH {
         return Err(arbitrary::Error::IncorrectFormat);
     }
     let content =

@@ -758,13 +758,11 @@ fn interpret_assigment_publish_registries(
                     }
                 }
 
-                FrozenUnit::PublishRegistry((
-                    key_str,
-                    PublishRegistry {
-                        kind: registry_kind.unwrap(),
-                        uri: url.unwrap(),
-                    },
-                ))
+                let (Some(kind), Some(uri)) = (registry_kind, url) else {
+                    return Err(format!("publish registry '{key_str}' needs a 'uri'").into());
+                };
+
+                FrozenUnit::PublishRegistry((key_str, PublishRegistry { kind, uri }))
             }
             other => {
                 return Err(format!(
