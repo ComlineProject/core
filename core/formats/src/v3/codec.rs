@@ -26,13 +26,21 @@ impl fmt::Display for CodecError {
 
 impl std::error::Error for CodecError {}
 
-/// How many arrays and maps the decoder reads nested in one another:
-/// ciborium's recursion limit, which [`decode`] doesn't change. A value
-/// nested deeper than this can be written and not read back, so [`encode`]
-/// refuses it. This adds a refusal and changes no bytes: every value that
-/// decodes is under it. What a configuration value may nest is far below it
-/// (`MAX_VALUE_DEPTH` in core's `config_value`: 64 levels, at most 201 here).
+/// How many arrays and maps a value may nest in one another: ciborium's
+/// default recursion limit. A value nested deeper than this can be written and
+/// not read back, so [`encode`] refuses it. This adds a refusal and changes no
+/// bytes: every value that decodes is under it. What a configuration value may
+/// nest is far below it (`MAX_VALUE_DEPTH` in core's `config_value`: 64
+/// levels, at most 201 here).
 pub const MAX_DECODE_DEPTH: usize = 256;
+
+/// How deep [`decode`] recurses: one level past [`MAX_DECODE_DEPTH`].
+/// ciborium spends a level on each array and map and on each enum it reads.
+/// An enum written as a map costs that map's level, but a unit variant,
+/// written as a string, costs one more than the arrays and maps around it,
+/// once, at the bottom (core#327). Without that level, a value [`encode`]
+/// writes at the limit doesn't read back.
+const RECURSION_LIMIT: usize = MAX_DECODE_DEPTH + 1;
 
 /// `value` as CBOR, or why it can't be read back: nested deeper than
 /// [`MAX_DECODE_DEPTH`].
@@ -128,7 +136,7 @@ pub fn check_depth(cbor: &[u8]) -> Result<(), CodecError> {
 
 /// A `T` from CBOR, naming `what` it was meant to be when it isn't one.
 pub fn decode<T: DeserializeOwned>(what: &'static str, bytes: &[u8]) -> Result<T, CodecError> {
-    ciborium::de::from_reader(bytes).map_err(|e| CodecError {
+    ciborium::de::from_reader_with_recursion_limit(bytes, RECURSION_LIMIT).map_err(|e| CodecError {
         what,
         reason: e.to_string(),
     })
@@ -196,14 +204,40 @@ mod tests {
     }
 
     #[test]
-    fn the_decoders_limit_is_the_one_encode_enforces() {
-        // The decoder reads 256 nested arrays and refuses 257: `encode`
-        // refuses exactly what it would.
-        let read = |bytes: &[u8]| ciborium::de::from_reader::<ciborium::value::Value, _>(bytes);
-        assert!(read(&nested(MAX_DECODE_DEPTH)).is_ok());
-        assert!(read(&nested(MAX_DECODE_DEPTH + 1)).is_err());
+    fn encode_refuses_past_the_limit_and_the_decoder_stays_bounded() {
         assert!(check_depth(&nested(MAX_DECODE_DEPTH)).is_ok());
         assert!(check_depth(&nested(MAX_DECODE_DEPTH + 1)).is_err());
+        // The decoder reads the one level a unit variant adds, and no more.
+        let read = |bytes: &[u8]| decode::<ciborium::value::Value>("value", bytes);
+        assert!(read(&nested(RECURSION_LIMIT)).is_ok());
+        assert!(read(&nested(RECURSION_LIMIT + 1)).is_err());
+    }
+
+    /// Each `Node` is two levels by both counts (the variant's map, the
+    /// array in it); a `Leaf`, written as a string, is none to [`depth`] and
+    /// one to the decoder.
+    #[derive(Debug, PartialEq, Serialize, serde::Deserialize)]
+    enum Tree {
+        Leaf,
+        Node(Vec<Tree>),
+    }
+
+    fn tree(nodes: usize) -> Tree {
+        (0..nodes).fold(Tree::Leaf, |inside, _| Tree::Node(vec![inside]))
+    }
+
+    #[test]
+    fn what_encode_writes_at_the_limit_reads_back() {
+        // A unit variant at the bottom of a value exactly at the limit: what
+        // the store_migrate fuzz target found (core#327).
+        let value = tree(MAX_DECODE_DEPTH / 2);
+        let bytes = encode(&value).expect("at the limit");
+        assert_eq!(depth(&bytes), MAX_DECODE_DEPTH);
+        assert_eq!(decode::<Tree>("value", &bytes).unwrap(), value);
+        // ciborium's own limit is a level short for it.
+        assert!(ciborium::de::from_reader::<Tree, _>(&bytes[..]).is_err());
+        // One node more is past the limit, and refused.
+        assert!(encode(&tree(MAX_DECODE_DEPTH / 2 + 1)).is_err());
     }
 
     fn record() -> UnknownRecord {
