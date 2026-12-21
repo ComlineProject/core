@@ -59,7 +59,7 @@ jobs:
     # the only one that asks for it, and it never runs on a pull request.
     permissions:
       contents: write
-    uses: ComlineProject/.github/.github/workflows/bench.yml@916ecf481bbe9d88275673390ffa2dc81299e67e # main, no release tag yet
+    uses: ComlineProject/.github/.github/workflows/bench.yml@f7cec6b8c7c74cd48d32adc4220a3c3f29d2c2cf # main, no release tag yet
     with:
       image: ghcr.io/comlineproject/ci-bench@sha256:235555448c3c6027960cd95c0b2974014484e0c4f2808f064eb4cb3df91cebc0
       ledger: core/benches/accepted-regressions.toml

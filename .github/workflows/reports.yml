@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: Kinflou/langsframew/.github/actions/report-rust-coverage@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+      - uses: Kinflou/langsframew/.github/actions/report-rust-coverage@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           output: reports/core.coverage.json
           args: --workspace
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Kinflou/langsframew/.github/actions/report-rust-compile@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+      - uses: Kinflou/langsframew/.github/actions/report-rust-compile@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           output: reports/core.compile.json
           args: --workspace --release
@@ -90,7 +90,7 @@ jobs:
           pattern: report-*
           path: reports
           merge-multiple: true
-      - uses: Kinflou/langsframew/.github/actions/publish-report@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+      - uses: Kinflou/langsframew/.github/actions/publish-report@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           reports: reports/core.coverage.json reports/core.compile.json
           readme: .github/reports-branch.md
