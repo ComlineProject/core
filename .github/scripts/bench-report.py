@@ -24,18 +24,18 @@ mapped (`parse_simple_idl` is `parse/simple`, `parse_large_idl/10` is
     bench-report.py --home DIR --commit SHA --toolchain TEXT \
         --report OUT.json [--run URL] [--criterion DIR] [--markdown OUT.md] \
         [--limit PCT --pr N --base-home DIR \
-         --ledger HEAD.toml --base-ledger BASE.toml]
+         --ledger HEAD.yaml --base-ledger BASE.yaml]
 
 With `--limit`, it's the gate. `--base-home` holds the base's own summaries,
 which say what benchmarks the base had and their counts. Then:
 - a benchmark whose count grew by more than `--limit` percent over the base
-  fails, unless this pull request accepts it (`[[accepted]]`);
+  fails, unless this pull request accepts it (an `accepted` entry);
 - a benchmark the base had and the head doesn't run fails, unless this pull
-  request removes it (`[[removed]]`). One removed with `renamed_to` is
+  request removes it (a `removed` entry). One removed with `renamed_to` is
   compared under its new id against its old count, like any other;
 - a benchmark that's new, and not a rename, is recorded only. So is every
   benchmark when the base has no instruction-count bench yet.
-The ledger is `core/benches/accepted-regressions.toml` (see its header).
+The ledger is `core/benches/accepted-regressions.yaml` (see its header).
 Only entries the pull request adds count: entries already on the base are
 history, and loosen nothing. The exit status is the verdict: 0 passes, 1
 fails.
@@ -49,6 +49,8 @@ import math
 import pathlib
 import sys
 import tomllib
+
+import yaml
 
 # The instruction-count bench targets, `(package, bench)`: what CI runs and
 # this reads.
@@ -149,16 +151,25 @@ def change(head, base):
 def read_ledger(path):
     """`{table: [entry, ...]}`; empty tables if there's no ledger."""
     ledger = {table: [] for table in TABLES}
-    if path is None or not path.exists():
+    if path is None:
         return ledger
-    data = tomllib.loads(path.read_text())
+    if path.exists():
+        data = yaml.safe_load(path.read_text()) or {}
+    elif path.with_suffix(".toml").exists():
+        # The base before the ledger moved to YAML, whose entries are history
+        # all the same. Drop once no base predates the move.
+        data = tomllib.loads(path.with_suffix(".toml").read_text())
+    else:
+        return ledger
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: not a mapping of `accepted` and `removed`")
     unknown = data.keys() - TABLES.keys()
     if unknown:
         raise ValueError(f"{path}: unknown tables {sorted(unknown)}")
     for table in TABLES:
         entries = data.get(table, [])
         if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-            raise ValueError(f"{path}: `{table}` must be an array of tables ([[{table}]])")
+            raise ValueError(f"{path}: `{table}` must be a list of entries")
         ledger[table] = entries
     return ledger
 
@@ -191,7 +202,7 @@ def new_entries(table, head, base, pr, problems):
         if key(entry) not in head_keys:
             problems.append(
                 (entry.get("bench"), f"the ledger is append-only: this pull request "
-                 f"changes or removes a [[{table}]] entry the base has "
+                 f"changes or removes a `{table}` entry the base has "
                  f"(PR {entry.get('pr')})"))
     base_keys = {key(e) for e in base}
     added = {}
@@ -202,23 +213,23 @@ def new_entries(table, head, base, pr, problems):
         missing = required - entry.keys()
         extra = entry.keys() - required - optional
         if missing or extra:
-            problems.append((bench, f"a [[{table}]] entry needs {sorted(required)}"
+            problems.append((bench, f"a `{table}` entry needs {sorted(required)}"
                              f"{f', may have {sorted(optional)}' if optional else ''}; "
                              f"missing {sorted(missing)}, unknown {sorted(extra)}"))
             continue
         if not isinstance(bench, str):
-            problems.append((None, f"[[{table}]]: `bench` must be a benchmark id string"))
+            problems.append((None, f"`{table}`: `bench` must be a benchmark id string"))
             continue
         if entry["pr"] != pr:
-            problems.append((bench, f"[[{table}]] `pr = {entry['pr']}`, but this is pull "
+            problems.append((bench, f"`{table}` `pr: {entry['pr']}`, but this is pull "
                              f"request {pr}: an entry only counts in the pull request "
                              "that adds it"))
             continue
         if not isinstance(entry["reason"], str) or not entry["reason"].strip():
-            problems.append((bench, f"[[{table}]]: `reason` must say why"))
+            problems.append((bench, f"`{table}`: `reason` must say why"))
             continue
         if bench in added:
-            problems.append((bench, f"this pull request has two [[{table}]] entries for it"))
+            problems.append((bench, f"this pull request has two `{table}` entries for it"))
             continue
         added[bench] = entry
     return added
@@ -240,7 +251,7 @@ def pair(head, base, removed, problems):
     """The rows to judge, `(bench, head, base, renamed_from)`, with each
     rename's new id given its old id's base count; and the removed benchmarks
     `(bench, base, entry)`. A base benchmark the head lacks, with no
-    `[[removed]]` entry, fails here."""
+    `removed` entry, fails here."""
     renamed = {}
     for old, entry in removed.items():
         new = entry.get("renamed_to")
@@ -250,20 +261,20 @@ def pair(head, base, removed, problems):
             problems.append((old, "removed, but the head still runs it"))
         elif new is not None:
             if not isinstance(new, str) or new not in head:
-                problems.append((old, f"`renamed_to = {new!r}`, but the head runs no "
+                problems.append((old, f"`renamed_to: {new!r}`, but the head runs no "
                                  "benchmark with that id"))
             elif new in base:
-                problems.append((old, f"`renamed_to = {json.dumps(new)}`, but the base "
+                problems.append((old, f"`renamed_to: {json.dumps(new)}`, but the base "
                                  "already had that id; a rename must be to a new one"))
             elif new in renamed:
-                problems.append((old, f"`renamed_to = {json.dumps(new)}`, and so is "
+                problems.append((old, f"`renamed_to: {json.dumps(new)}`, and so is "
                                  f"`{renamed[new]}`"))
             else:
                 renamed[new] = old
     for bench in sorted(base.keys() - head.keys()):
         if bench not in removed:
             problems.append((bench, "the base has this benchmark and the head doesn't run "
-                             "it; if that's intended, say so with a [[removed]] entry "
+                             "it; if that's intended, say so with a `removed` entry "
                              "(with `renamed_to` for a rename)"))
     rows = []
     for bench, (count, baseline) in sorted(head.items()):
@@ -365,7 +376,7 @@ def main():
         try:
             head_ledger = read_ledger(a.ledger)
             base_ledger = read_ledger(a.base_ledger)
-        except (ValueError, tomllib.TOMLDecodeError) as error:
+        except (ValueError, yaml.YAMLError, tomllib.TOMLDecodeError) as error:
             problems.append((None, f"the ledger doesn't parse: {error}"))
             head_ledger = base_ledger = read_ledger(None)
         new = {t: new_entries(t, head_ledger[t], base_ledger[t], a.pr, problems)
@@ -522,19 +533,18 @@ def markdown(rows, gone, verdicts, accepted, problems, a):
         lines += [
             "",
             "If the cost is the price of a fix, and reviewed as such, accept it by",
-            f"appending to `{a.ledger}` (see its header):",
+            f"appending to `accepted`, at the end of `{a.ledger}` (see its header):",
             "",
-            "```toml",
+            "```yaml",
         ]
         for bench in sorted(failing):
             _, head, base, _ = counts[bench]
             cap = math.ceil(change(head, base) * 100) / 100
             lines += [
-                "[[accepted]]",
-                f"pr = {a.pr}",
-                f"bench = {json.dumps(bench)}",
-                f"max_percent = {cap}",
-                'reason = "<why this cost is the price of the change>"',
+                f"  - pr: {a.pr}",
+                f"    bench: {json.dumps(bench)}",
+                f"    max_percent: {cap}",
+                '    reason: "<why this cost is the price of the change>"',
                 "",
             ]
         lines[-1] = "```"

@@ -18,10 +18,10 @@ name: Benchmarks
 # the inputs below.
 #
 # Accepting a regression: a benchmark that grows past the limit fails, unless
-# the pull request appends an `[[accepted]]` entry for it to the ledger,
-# core/benches/accepted-regressions.toml, naming the benchmark, the most it
+# the pull request appends an `accepted` entry for it to the ledger,
+# core/benches/accepted-regressions.yaml, naming the benchmark, the most it
 # may grow, and why. Likewise a benchmark the base had and the head doesn't
-# run fails, unless the pull request appends a `[[removed]]` entry; one with
+# run fails, unless the pull request appends a `removed` entry; one with
 # `renamed_to` is compared under its new id against its old count. A new
 # benchmark has nothing to regress from, and is recorded only, as is
 # everything when the base has no instruction-count bench at all. Entries
@@ -61,8 +61,8 @@ jobs:
       contents: write
     uses: ComlineProject/.github/.github/workflows/bench.yml@f7cec6b8c7c74cd48d32adc4220a3c3f29d2c2cf # main, no release tag yet
     with:
-      image: ghcr.io/comlineproject/ci-bench@sha256:235555448c3c6027960cd95c0b2974014484e0c4f2808f064eb4cb3df91cebc0
-      ledger: core/benches/accepted-regressions.toml
+      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
+      ledger: core/benches/accepted-regressions.yaml
       report-path: reports/core.bench.json
       # A benchmark fails when its instruction count grows by more than this
       # many percent, unless the ledger accepts it (see the top). With one
