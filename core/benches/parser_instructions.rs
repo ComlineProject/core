@@ -5,7 +5,7 @@
 //! Run them with `cargo bench -p comline-core --bench parser_instructions`.
 //! They need Valgrind and `iai-callgrind-runner` at the same version as the
 //! `iai-callgrind` dev-dependency. CI fails a pull request when one grows by
-//! more than 1%, unless it accepts the cost in `accepted-regressions.toml`
+//! more than 1%, unless it accepts the cost in `accepted-regressions.yaml`
 //! (see its header).
 //!
 //! Ids: the group, the function and the case, `parse/simple`,
