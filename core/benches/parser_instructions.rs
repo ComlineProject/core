@@ -1,12 +1,11 @@
-//! Instruction-count benchmarks of the parser, by Callgrind through
-//! `iai-callgrind`, over the same inputs as the wall-time bench
-//! (`parser_benchmark.rs`).
+//! Instruction-count benchmarks of the parser, by Callgrind through Gungraun,
+//! over the same inputs as the wall-time bench (`parser_benchmark.rs`).
 //!
 //! Run them with `cargo bench -p comline-core --bench parser_instructions`.
-//! They need Valgrind and `iai-callgrind-runner` at the same version as the
-//! `iai-callgrind` dev-dependency. CI fails a pull request when one grows by
-//! more than 1%, unless it accepts the cost in `accepted-regressions.yaml`
-//! (see its header).
+//! They need Valgrind and `gungraun-runner` at the same version as the
+//! `gungraun` dev-dependency. CI fails a pull request when one grows by more
+//! than the limit in `accepted-regressions.yaml`, unless it accepts the cost
+//! there (see its header).
 //!
 //! Ids: the group, the function and the case, `parse/simple`,
 //! `parse/complex`, `parse/large/<n>` (the case `n10` is `10`). Each input is
@@ -16,7 +15,7 @@
 use std::hint::black_box;
 
 use comline_core::schema::idl::grammar;
-use iai_callgrind::{library_benchmark, library_benchmark_group, main};
+use gungraun::{library_benchmark, library_benchmark_group, main};
 
 mod inputs;
 
@@ -46,9 +45,6 @@ fn large(idl: String) -> String {
     idl
 }
 
-library_benchmark_group!(
-    name = parse;
-    benchmarks = simple, complex, large
-);
+library_benchmark_group!(name = parse, benchmarks = [simple, complex, large]);
 
 main!(library_benchmark_groups = parse);

@@ -4,9 +4,8 @@
 //! gated: wall time on shared runners is noise); the instruction counts,
 //! which are gated, are `parser_instructions.rs`, over the same inputs.
 //!
-//! Criterion's names map to the report's ids: `parse_simple_idl` is
-//! `parse/simple`, `parse_complex_idl` is `parse/complex`, and
-//! `parse_large_idl/<n>` is `parse/large/<n>`.
+//! Criterion's ids are the report's: `parse/simple`, `parse/complex` and
+//! `parse/large/<n>`, as the instruction counts'.
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use comline_core::schema::idl::grammar;
@@ -16,19 +15,19 @@ mod inputs;
 use inputs::*;
 
 fn parse_simple(c: &mut Criterion) {
-    c.bench_function("parse_simple_idl", |b| {
+    c.bench_function("parse/simple", |b| {
         b.iter(|| grammar::parse(black_box(SIMPLE_IDL)))
     });
 }
 
 fn parse_complex(c: &mut Criterion) {
-    c.bench_function("parse_complex_idl", |b| {
+    c.bench_function("parse/complex", |b| {
         b.iter(|| grammar::parse(black_box(COMPLEX_IDL)))
     });
 }
 
 fn parse_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("parse_large_idl");
+    let mut group = c.benchmark_group("parse/large");
     for size in LARGE_SIZES {
         let idl = generate_large_idl(size);
         group.bench_with_input(BenchmarkId::from_parameter(size), &idl, |b, idl| {

@@ -93,14 +93,14 @@ pretty_assertions = "1.4.0"
 criterion = { version = "0.5", features = ["html_reports"] }
 tempfile = "3.8"
 # Instruction-count benches (`benches/parser_instructions.rs`). The
-# `iai-callgrind-runner` binary that runs them must be this exact version too
-# (`IAI_CALLGRIND_RUNNER_VERSION` in .github/workflows/bench.yml):
-#   cargo install iai-callgrind-runner --version 0.16.1 --locked
-iai-callgrind = "=0.16.1"
+# `gungraun-runner` binary that runs them must be this exact version too; CI
+# installs it unless the image has it (.github/workflows/bench.yml):
+#   cargo install gungraun-runner --version 0.20.2 --locked
+gungraun = "=0.20.2"
 
 # The guarantee-safety property test (tests/package/unverified_oracle.rs): the
 # strategies and the oracle live in `oracle/`, which doesn't depend on this
-# crate. Exact pin on proptest, like iai-callgrind.
+# crate. Exact pin on proptest, like gungraun.
 proptest = "=1.5.0"
 comline-core-oracle = { path = "oracle", features = ["proptest", "arbitrary"] }
 # `live == frozen(current)` over values no real build produces

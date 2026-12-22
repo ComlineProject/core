@@ -1,8 +1,8 @@
 //! The parser benchmarks' inputs, shared by the wall-time bench
 //! (`parser_benchmark.rs`, Criterion) and the instruction-count bench
-//! (`parser_instructions.rs`, iai-callgrind), so both measure the same work.
-//! Each is reported under one id: `parse/simple`, `parse/complex` and
-//! `parse/large/<n>` (see .github/scripts/bench-report.py).
+//! (`parser_instructions.rs`, Gungraun), so both measure the same work. Each
+//! is reported under one id: `parse/simple`, `parse/complex` and
+//! `parse/large/<n>`.
 
 #![allow(dead_code)]
 
