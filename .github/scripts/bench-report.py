@@ -48,7 +48,6 @@ import json
 import math
 import pathlib
 import sys
-import tomllib
 
 import yaml
 
@@ -151,16 +150,9 @@ def change(head, base):
 def read_ledger(path):
     """`{table: [entry, ...]}`; empty tables if there's no ledger."""
     ledger = {table: [] for table in TABLES}
-    if path is None:
+    if path is None or not path.exists():
         return ledger
-    if path.exists():
-        data = yaml.safe_load(path.read_text()) or {}
-    elif path.with_suffix(".toml").exists():
-        # The base before the ledger moved to YAML, whose entries are history
-        # all the same. Drop once no base predates the move.
-        data = tomllib.loads(path.with_suffix(".toml").read_text())
-    else:
-        return ledger
+    data = yaml.safe_load(path.read_text()) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{path}: not a mapping of `accepted` and `removed`")
     unknown = data.keys() - TABLES.keys()
@@ -376,7 +368,7 @@ def main():
         try:
             head_ledger = read_ledger(a.ledger)
             base_ledger = read_ledger(a.base_ledger)
-        except (ValueError, yaml.YAMLError, tomllib.TOMLDecodeError) as error:
+        except (ValueError, yaml.YAMLError) as error:
             problems.append((None, f"the ledger doesn't parse: {error}"))
             head_ledger = base_ledger = read_ledger(None)
         new = {t: new_entries(t, head_ledger[t], base_ledger[t], a.pr, problems)
