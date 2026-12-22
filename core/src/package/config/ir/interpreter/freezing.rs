@@ -19,7 +19,7 @@ pub fn interpret_node_into_frozen(
     context: &ProjectContext,
     node: &Assignment,
     cross_package_settings: Option<&crate::settings::SettingsDict>,
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     interpret_assignment(context, node, cross_package_settings)
 }
 
@@ -27,7 +27,7 @@ pub fn interpret_assignment(
     context: &ProjectContext,
     node: &Assignment,
     cross_package_settings: Option<&crate::settings::SettingsDict>,
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     let key_str = node.key.text();
 
     let result = match key_str.as_str() {
@@ -184,7 +184,7 @@ pub fn interpret_assignment(
 fn interpret_assignment_handshake(
     at: &str,
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     use crate::package::config::dependency::strip_quotes;
     use crate::schema::idl::annotations::{check_handshake_or_namespaced, check_handshake_params};
 
@@ -237,7 +237,7 @@ pub struct SetWire {
 /// package's.
 pub fn connections_table(
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<(String, SetWire)>, Box<dyn snafu::Error>> {
+) -> Result<Vec<(String, SetWire)>, Box<dyn std::error::Error>> {
     let mut sets: Vec<(String, SetWire)> = vec![];
     for entry in items {
         let set = entry.value.key.text();
@@ -293,7 +293,7 @@ pub fn connections_table(
 /// as `@unverified` freezes, a reason or a dictionary of them. What the keys
 /// and reasons say is judged where the guarantees are known, so an entry that
 /// isn't a string is kept for that to report, not refused here.
-fn interpret_assignment_unverified(value: &Value) -> Result<ConfigValue, Box<dyn snafu::Error>> {
+fn interpret_assignment_unverified(value: &Value) -> Result<ConfigValue, Box<dyn std::error::Error>> {
     use crate::package::config::dependency::strip_quotes;
 
     match value {
@@ -335,7 +335,7 @@ fn interpret_assignment_wire(
     context: Option<&ProjectContext>,
     at: &str,
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     use crate::package::config::dependency::strip_quotes;
     use crate::schema::idl::annotations::check_handshake_or_namespaced;
 
@@ -420,7 +420,7 @@ fn interpret_assignment_wire(
 fn interpret_wire_declares(
     context: &ProjectContext,
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     use crate::diagnostics::Diagnostic;
     use crate::wire::{self, Profile, ProfileKind};
     use crate::package::config::dependency::strip_quotes;
@@ -430,7 +430,7 @@ fn interpret_wire_declares(
         Origin::Disk(path) => Some(path.as_path()),
         Origin::Virtual | Origin::Official => None,
     };
-    let fail = |code, message: String, span: (usize, usize)| -> Box<dyn snafu::Error> {
+    let fail = |code, message: String, span: (usize, usize)| -> Box<dyn std::error::Error> {
         let diagnostic = Diagnostic::new(code, message).with_span(span);
         let source = config_path.and_then(|p| std::fs::read_to_string(p).ok());
         match source {
@@ -644,7 +644,7 @@ fn interpret_wire_mapping(
 
 fn interpret_assignment_code_generation(
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     let mut languages = vec![];
 
     for assignment in items {
@@ -698,7 +698,7 @@ fn interpret_assignment_code_generation(
 
 fn interpret_assigment_publish_registries(
     items: &[rust_sitter::Spanned<Assignment>],
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     let mut targets = vec![];
 
     for assignment in items {
@@ -787,10 +787,10 @@ fn interpret_assigment_publish_registries(
 /// version once it resolves it (see `compile_package`).
 fn interpret_assignment_dependencies(
     dict: &crate::package::config::idl::grammar::Dictionary,
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>> {
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     use crate::package::config::dependency::DependencyConfig;
 
-    let deps = DependencyConfig::parse_dict(dict).map_err(|msg| -> Box<dyn snafu::Error> {
+    let deps = DependencyConfig::parse_dict(dict).map_err(|msg| -> Box<dyn std::error::Error> {
         msg.into()
     })?;
 
@@ -817,7 +817,7 @@ fn interpret_assignment_dependencies(
 /// the same shared tree `.ids`'s dotted-key settings desugar into.
 fn interpret_settings_dict(
     dict: &crate::package::config::idl::grammar::Dictionary,
-) -> Result<crate::settings::SettingsDict, Box<dyn snafu::Error>> {
+) -> Result<crate::settings::SettingsDict, Box<dyn std::error::Error>> {
     use crate::settings::value::SettingsDict;
 
     let mut out = SettingsDict::new();
@@ -831,7 +831,7 @@ fn interpret_settings_dict(
 
 fn interpret_settings_value(
     value: &Value,
-) -> Result<crate::settings::SettingsValue, Box<dyn snafu::Error>> {
+) -> Result<crate::settings::SettingsValue, Box<dyn std::error::Error>> {
     use crate::package::config::dependency::strip_quotes;
     use crate::settings::value::SettingsValue;
 

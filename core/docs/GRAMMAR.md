@@ -415,19 +415,3 @@ protocol AuthService {
 
 **Coming Soon:**
 These features are planned for future releases.
-
----
-
-## Migration from Old Parser
-
-If migrating from the old pest/lalrpop parser:
-
-**Key Changes:**
-- Whitespace handling improved
-- Multi-declaration files now supported
-- Array syntax added
-- Negative numbers in constants supported
-- More consistent error messages
-
-**No Breaking Changes:**
-All valid old IDL should parse correctly with the new parser.
