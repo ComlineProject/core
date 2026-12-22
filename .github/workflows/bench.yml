@@ -47,7 +47,8 @@ env:
 
 jobs:
   gate:
-    name: instruction-count gate
+    # The ruleset on `master` requires the check by this name.
+    name: bench / instruction-count gate
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
