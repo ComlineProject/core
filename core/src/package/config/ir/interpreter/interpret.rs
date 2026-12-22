@@ -26,7 +26,7 @@ use crate::settings::SettingsDict;
 pub fn interpret_context(
     context: &ProjectContext,
     cross_package_override: Option<&SettingsDict>,
-) -> Result<Vec<FrozenUnit>, Box<dyn snafu::Error>>
+) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>>
 {
     let mut interpreted = vec![];
 

@@ -9,11 +9,8 @@ use std::fmt::Debug;
 // Crate Uses
 use crate::package::config::ir::frozen::{Dependency, FrozenUnit, FrozenWhole};
 
-// External Uses
-use downcast_rs::{Downcast, impl_downcast};
 
-
-pub trait Differ: Downcast + Debug {
+pub trait Differ: Debug {
     fn on_namespace_changed(&mut self, old: &str, new: &str);
     fn on_specification_changed(&mut self, old: u8, new: u8);
     fn on_schema_paths_changed(&mut self, old: &[String], new: &[String]);
@@ -29,7 +26,6 @@ pub trait Differ: Downcast + Debug {
         // differ(previous, next, document_gen, auto_version)
     }
 }
-impl_downcast!(Differ);
 
 #[allow(unused)]
 pub fn match_differ(
