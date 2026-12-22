@@ -1,42 +1,32 @@
 name: Benchmarks
 # The parser benches, two metrics over the same inputs (core/benches/inputs/):
 #
-# - instructions: iai-callgrind (core/benches/parser_instructions.rs). On a
-#   pull request it's the gate: the base and then the head, benched in the
-#   same job on the same machine. Instruction counts are deterministic, so a
-#   fine limit holds without flaking. The comparison goes to the job summary.
+# - instructions: Gungraun (core/benches/parser_instructions.rs). On a pull
+#   request it's the gate: the base and then the head, benched in the same
+#   job on the same machine. Instruction counts are deterministic, so a fine
+#   limit holds without flaking. The comparison goes to the job summary.
 # - wall time: Criterion (core/benches/parser_benchmark.rs), run once on the
-#   head for the report. Never gated: wall time on shared runners is noise.
+#   head. Never gated: wall time on shared runners is noise.
 #
-# Both land in `core.bench.json` (the Observatory's bench format 2), written
-# by .github/scripts/bench-report.py; on a pull request it's an artifact.
+# Both land in a bench report, written by langsframew's actions:
+# `gate-rust-bench` on a pull request, which also gates it, and
+# `report-rust-bench` on `master`. They run in the bench CI image, which has
+# valgrind; the seccomp option lets valgrind turn address randomization off.
+# Each checkout gets the `gungraun-runner` of its `gungraun`: the image's if
+# it's that version, else one the action builds.
 #
-# The jobs are the shared reusable workflow's (ComlineProject/.github,
-# bench.yml), run in the bench CI image (valgrind and iai-callgrind-runner in
-# it, nothing installed here; the container's default options lift the seccomp
-# profile valgrind needs). What is core's is the report script, the ledger and
-# the inputs below.
-#
-# Accepting a regression: a benchmark that grows past the limit fails, unless
-# the pull request appends an `accepted` entry for it to the ledger,
-# core/benches/accepted-regressions.yaml, naming the benchmark, the most it
-# may grow, and why. Likewise a benchmark the base had and the head doesn't
-# run fails, unless the pull request appends a `removed` entry; one with
-# `renamed_to` is compared under its new id against its old count. A new
-# benchmark has nothing to regress from, and is recorded only, as is
-# everything when the base has no instruction-count bench at all. Entries
-# count only in the pull request that adds them (`pr` must be its number);
-# see the ledger's header. Nothing is accepted by a label, a setting or a
-# default.
+# The limit and the accepted regressions are the ledger's,
+# core/benches/accepted-regressions.yaml (see its header). With one codegen
+# unit (`[profile.bench]` in Cargo.toml) a change to one function leaves the
+# others' counts alone.
 #
 # Plain `pull_request`, not `pull_request_target`: a fork's pull request runs
 # with a read-only token and no secrets.
 #
-# Publishing: on every push to `master` (and a manual run), the publish job
-# benches the head alone (nothing to gate) and commits `core.bench.json` to
-# the `reports` branch with the Observatory's publish-report action. Only
-# that job can write, and only from `master`: a manual run from another
-# branch does a dry run of the publish.
+# Publishing: on every push to `master` (and a manual run), `report` benches
+# the head alone and `publish` commits its `core.bench.json` to the `reports`
+# branch. Only `publish` can write, and only from `master`: a manual run from
+# another branch does a dry run.
 on:
   pull_request:
   push:
@@ -52,23 +42,74 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  bench:
-    name: bench
-    # `contents: write` is the ceiling for the reusable workflow's publish job,
-    # the only one that asks for it, and it never runs on a pull request.
+  gate:
+    # The ruleset on `master` requires the check by this name.
+    name: bench / instruction-count gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
+      options: --security-opt seccomp=unconfined
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Kinflou/langsframew/.github/actions/gate-rust-bench@5673036816bcc833217feb8a9546c59665faaa0f # v0.8.2
+        with:
+          targets: comline-core parser_instructions
+          ledger: core/benches/accepted-regressions.yaml
+          wall-time: cargo bench -p comline-core --bench parser_benchmark
+
+  report:
+    name: bench report
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
+      options: --security-opt seccomp=unconfined
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Kinflou/langsframew/.github/actions/report-rust-bench@5673036816bcc833217feb8a9546c59665faaa0f # v0.8.2
+        with:
+          output: reports/core.bench.json
+          targets: comline-core parser_instructions
+          wall-time: cargo bench -p comline-core --bench parser_benchmark
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-bench
+          path: reports/core.bench.json
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: report
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
-    uses: ComlineProject/.github/.github/workflows/bench.yml@f7cec6b8c7c74cd48d32adc4220a3c3f29d2c2cf # main, no release tag yet
-    with:
-      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
-      ledger: core/benches/accepted-regressions.yaml
-      report-path: reports/core.bench.json
-      # A benchmark fails when its instruction count grows by more than this
-      # many percent, unless the ledger accepts it (see the top). With one
-      # codegen unit (`[profile.bench]` in Cargo.toml) a change to one
-      # function leaves the others' counts alone.
-      limit-percent: '1'
-      wall-time-command: cargo bench -p comline-core --bench parser_benchmark
-      publish: true
-      default-branch: master
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      # The one checkout that keeps its credentials: publish-report pushes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report-bench
+          path: reports
+      - uses: Kinflou/langsframew/.github/actions/publish-report@5673036816bcc833217feb8a9546c59665faaa0f # v0.8.2
+        with:
+          reports: reports/core.bench.json
+          readme: .github/reports-branch.md
+          dry-run: ${{ github.ref != 'refs/heads/master' }}

@@ -1,18 +1,22 @@
 # $schema: https://kinflou.github.io/langsframew/schema/bench-ledger.json
 #
-# Accepted instruction-count regressions: the ledger.
+# The ledger: the parser benchmarks' limits, and the regressions pull requests
+# accepted.
 #
 # CI's gate (.github/workflows/bench.yml) fails a pull request when any
 # parser benchmark's instruction count (core/benches/parser_instructions.rs)
-# grows by more than 1% over its base. Benchmarks are named by their ids
-# (`parse/simple`, `parse/complex`, `parse/large/<n>`); the job summary names
-# each one. No standard is lowered to let a change through; but a fix can
-# cost instructions, and when that cost is the price of being right, a pull
+# grows over its base by more than its limit in `limits` (below). The limits
+# are the base's: one a pull request changes holds from the next pull
+# request. Benchmarks are named by their ids (`parse/simple`,
+# `parse/complex`, `parse/large/<n>`); the job summary names each one. No
+# standard is lowered to let a change through; but a fix can cost
+# instructions, and when that cost is the price of being right, a pull
 # request accepts it here, in the diff, where it's reviewed, by appending to
 # `accepted` (the end of this file):
 #
 #   - pr: 123                                 # the pull request that pays it
 #     bench: "parse/complex"                  # one benchmark id, exactly
+#     metric: "instructions"                  # the metric that grew
 #     max_percent: 2.37                       # the most it may grow, in %
 #     reason: "keep each struct's doc comments in the tree (#120)"
 #
@@ -20,9 +24,10 @@
 #   that pull request's number. Once merged it's history: later pull requests
 #   compare against a base that already includes the cost, and the entry
 #   loosens nothing for them.
-# - It covers one benchmark, up to `max_percent`. Any other benchmark, or a
-#   bigger growth, still fails. The gate's job summary prints the entry to
-#   paste, with the measured growth rounded up.
+# - It covers one benchmark's metric, up to `max_percent`, which is above the
+#   limit. Any other benchmark, or a bigger growth, still fails. The gate's
+#   job summary prints the entry to paste, with the measured growth rounded
+#   up.
 # - An entry for a benchmark that didn't grow beyond the limit fails the gate:
 #   the ledger records only costs that were paid.
 # - Append only. Changing or removing an existing entry fails the gate.
@@ -43,15 +48,20 @@
 # it's held to the limit, or to an `accepted` entry for the new id. A new
 # benchmark, not a rename, has nothing to regress from: it's recorded only.
 #
-# Wall time (Criterion, `wall_ns` in the report) is never gated. The
-# observatory reads this file too (langsframew's bench ledger), to tell
-# accepted steps from unexplained ones.
+# Wall time (Criterion, `wall_ns` in the report) has no limit, so it's never
+# gated: wall time on shared runners is noise. The observatory reads this file
+# too (langsframew's bench ledger): the limits mark its charts' steps, and the
+# entries tell accepted steps from unexplained ones.
 
+
+limits:
+  instructions: 1
 
 removed: []
 
 accepted:
   - pr: 265
     bench: "parse/complex"
+    metric: "instructions"
     max_percent: 17.63
     reason: "annotations on function arguments and the keyed @key(...) form add parse states (#222). parse/complex's input doesn't parse (`returns` and no `;`), so it measures error recovery, which walks them; the valid benchmarks grew 0.25% (parse/large) and 0.98% (parse/simple)"
