@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
-      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
+      image: ghcr.io/comlineproject/ci-bench@sha256:263bb3be014376bae491f8d5c7e2f2975d0d317bc66c66836f4175092d054ea6
       options: --security-opt seccomp=unconfined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
-      image: ghcr.io/comlineproject/ci-bench@sha256:40230f27ae039ee31fa0890ecc4df2611a6929aef26b2ec7e0ea26128fa667f1
+      image: ghcr.io/comlineproject/ci-bench@sha256:263bb3be014376bae491f8d5c7e2f2975d0d317bc66c66836f4175092d054ea6
       options: --security-opt seccomp=unconfined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
