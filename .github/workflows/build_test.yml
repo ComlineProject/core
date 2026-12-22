@@ -2,12 +2,13 @@ name: Cargo Build & Test
 
 on:
   push:
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
 
-# A newer push to the same pull request supersedes this run; a branch's runs
+# A newer push to the same pull request supersedes this run; `master`'s runs
 # queue instead.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
