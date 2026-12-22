@@ -1,58 +1,58 @@
 {
-  "format": 2,
-  "commit": "99da833c003d1eacfc38c643f324f4a0014b864b",
-  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
-  "run": "https://github.com/ComlineProject/core/actions/runs/51003731962",
   "benches": {
     "parse/complex": {
       "instructions": {
-        "value": 3569948
+        "value": 3569679
       },
       "wall_ns": {
-        "value": 350928.8,
-        "spread": 0.0091,
-        "runner": "github-hosted"
+        "runner": "github-hosted",
+        "spread": 0.0019,
+        "value": 256806.4
       }
     },
     "parse/large/10": {
       "instructions": {
-        "value": 3733649
+        "value": 3734641
       },
       "wall_ns": {
-        "value": 360737.5,
-        "spread": 0.0063,
-        "runner": "github-hosted"
+        "runner": "github-hosted",
+        "spread": 0.0022,
+        "value": 261719.1
       }
     },
     "parse/large/100": {
       "instructions": {
-        "value": 36800833
+        "value": 36807618
       },
       "wall_ns": {
-        "value": 3453393.6,
-        "spread": 0.0033,
-        "runner": "github-hosted"
+        "runner": "github-hosted",
+        "spread": 0.0009,
+        "value": 2466944.5
       }
     },
     "parse/large/50": {
       "instructions": {
-        "value": 18426213
+        "value": 18429563
       },
       "wall_ns": {
-        "value": 1739434.0,
-        "spread": 0.0049,
-        "runner": "github-hosted"
+        "runner": "github-hosted",
+        "spread": 0.002,
+        "value": 1244873.3
       }
     },
     "parse/simple": {
       "instructions": {
-        "value": 277154
+        "value": 276920
       },
       "wall_ns": {
-        "value": 26651.4,
-        "spread": 0.0141,
-        "runner": "github-hosted"
+        "runner": "github-hosted",
+        "spread": 0.0041,
+        "value": 18282.0
       }
     }
-  }
+  },
+  "commit": "8f8a87835567b4395dbfb74f26eb3f37a53c7fe8",
+  "format": 2,
+  "run": "https://github.com/ComlineProject/core/actions/runs/51066918203",
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
 }
