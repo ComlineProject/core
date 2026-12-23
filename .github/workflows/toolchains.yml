@@ -1,0 +1,24 @@
+name: Toolchains
+
+# build_test.yml's `rust` job on beta and nightly, once a week. A failure
+# opens an issue here, so a compiler change can't block a pull request. The
+# inputs are that job's: keep them the same.
+
+on:
+  schedule:
+    - cron: "11 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchains:
+    name: toolchains
+    permissions:
+      contents: read
+      issues: write
+    uses: ComlineProject/.github/.github/workflows/toolchains.yml@d32bdfb31c54b085eb9257e0613e566248472f0e # main, no release tag yet
+    with:
+      features: deps
+      features-package: comline-core
