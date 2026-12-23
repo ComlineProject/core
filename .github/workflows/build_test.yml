@@ -21,12 +21,12 @@ jobs:
   # paths and line endings are where they're expected to differ), and a canary
   # on ubuntu-26.04 that may fail without failing the run. The reusable
   # workflow's own jobs set the runner, the timeouts and the pinned actions.
-  # toolchains.yml tests beta and nightly.
+  # toolchains.yml tests beta, nightly and Apple silicon.
   rust:
     name: rust
     permissions:
       contents: read
-    uses: ComlineProject/.github/.github/workflows/rust-ci.yml@d32bdfb31c54b085eb9257e0613e566248472f0e # main, no release tag yet
+    uses: ComlineProject/.github/.github/workflows/rust-ci.yml@1b17b628f69d8a613507009f25db731fea19bb4d # main, no release tag yet
     with:
       # Dependency resolution is behind `deps` (the CLI turns it on), and so
       # are its tests.
