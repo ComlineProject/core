@@ -17,16 +17,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The toolchain matrix (stable, beta, nightly), the same build and tests on
-  # the other platforms (core#9: paths and line endings are where they're
-  # expected to differ), and a stable canary on ubuntu-26.04 that may fail
-  # without failing the run. The reusable workflow's own jobs set the runner,
-  # the timeouts and the pinned actions.
+  # The build and tests on stable, the same on the other platforms (core#9:
+  # paths and line endings are where they're expected to differ), and a canary
+  # on ubuntu-26.04 that may fail without failing the run. The reusable
+  # workflow's own jobs set the runner, the timeouts and the pinned actions.
+  # toolchains.yml tests beta and nightly.
   rust:
     name: rust
     permissions:
       contents: read
-    uses: ComlineProject/.github/.github/workflows/rust-ci.yml@807dd25bcbf848275f5f2bc5dcdd15070dcc321b # main, no release tag yet
+    uses: ComlineProject/.github/.github/workflows/rust-ci.yml@d32bdfb31c54b085eb9257e0613e566248472f0e # main, no release tag yet
     with:
       # Dependency resolution is behind `deps` (the CLI turns it on), and so
       # are its tests.
