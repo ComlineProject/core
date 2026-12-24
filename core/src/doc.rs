@@ -655,6 +655,8 @@ fn dependencies(
     own: &[Vec<FrozenUnit>],
     others: Vec<(Vec<String>, Vec<FrozenUnit>)>,
 ) -> Vec<Dependency> {
+    let all: Vec<Vec<FrozenUnit>> = others.iter().map(|(_, units)| units.clone()).collect();
+    let reach = reached_by(&[own], &[&all]);
     let mut packages: BTreeMap<String, Vec<(Vec<String>, Vec<FrozenUnit>)>> = BTreeMap::new();
     for (namespace, units) in others {
         let package = index.split(&namespace).0.to_string();
@@ -663,7 +665,6 @@ fn dependencies(
     let mut dependencies = vec![];
     for (package, schemas) in packages {
         let all: Vec<Vec<FrozenUnit>> = schemas.iter().map(|(_, units)| units.clone()).collect();
-        let reach = reached_by(&[own], &[&all]);
         let kept = within_reach(&all, &reach);
         let modules: Vec<Module> = schemas
             .iter()
@@ -1797,6 +1798,42 @@ mod tests {
         let json = serde_json::to_value(&model).unwrap();
         let back: DocModel = serde_json::from_value(json).unwrap();
         assert_eq!(back, model);
+    }
+
+    /// A dependency's protocol is listed with the errors it throws, which its
+    /// functions name and link to.
+    #[cfg(feature = "deps")]
+    #[test]
+    fn a_dependencys_protocol_is_listed_with_what_it_throws() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules = tmp.path().join("rules");
+        std::fs::create_dir_all(rules.join("src")).unwrap();
+        std::fs::write(rules.join("config.idp"), CONFIG.replace("congregation shop", "congregation rules")).unwrap();
+        std::fs::write(
+            rules.join("src/checks.ids"),
+            "error Refused {\n    message = \"refused\"\n}\n\nerror Unused {\n    message = \"unused\"\n}\n\nprotocol Checks {\n    function check(id: u64) ! Refused;\n}\n",
+        )
+        .unwrap();
+        let dir = package(&tmp.path().join("shop"), TYPES);
+        let config = format!("{CONFIG}dependencies = {{\n    rules = {{ path = \"../rules\" }}\n}}\n");
+        std::fs::write(dir.join("config.idp"), config).unwrap();
+        std::fs::write(dir.join("src/web.ids"), "use rules::checks::Checks\n").unwrap();
+        let context = crate::package::build::compile_package(&dir).unwrap();
+        let model = model(&context, None);
+
+        let [dependency] = model.dependencies.as_slice() else { panic!("{:?}", model.dependencies) };
+        let mut names = vec![];
+        let mut thrown = vec![];
+        for unit in &dependency.modules[0].units {
+            match unit {
+                Unit::Error { name, .. } => names.push(name.as_str()),
+                Unit::Protocol { functions, .. } => thrown.extend(functions.iter().flat_map(|f| &f.throws)),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(names, ["Refused"]);
+        let refused = UnitRef { package: "rules".into(), schema: "checks".into(), name: "Refused".into() };
+        assert_eq!(thrown, [&Type::Named { name: "Refused".into(), target: Some(refused) }]);
     }
 
     #[test]
