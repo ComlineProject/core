@@ -514,6 +514,37 @@
             }
         },
         {
+            "id": "references/namespace-undeclared-refused",
+            "description": "after use package::types, types::Nowhere, which types doesn't declare, is not in scope",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/types.ids",
+                            "text": "struct User {\n    id: u32\n}\n\nstruct Order {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::types\n\nstruct Account {\n    owner: types::Nowhere\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
             "id": "references/defined-twice-local-and-use",
             "description": "use package::billing::Invoice and struct Invoice in the same schema define Invoice twice (fix: rename one, or import with an alias: use package::billing::Invoice as BillingInvoice)",
             "packages": [
@@ -1358,6 +1389,1536 @@
                     {
                         "code": "unverified::bounded-size",
                         "severity": "warning"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/values-not-names",
+            "description": "an enum's variant, an integer type's bound and the word default name no constant: nothing has to be in scope for them",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/roles.ids",
+                            "text": "enum Role {\n    Admin\n    Guest\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::roles\n\nstruct Doc {\n    role: roles::Role = Guest\n    top: u64 = u32::MAX\n    count: u32 = default\n    title: char[max u8::MAX]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-full-std",
+            "description": "std::validators::StringBounds in @validators needs no use",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/api.ids",
+                            "text": "struct Doc {\n    @validators = [std::validators::StringBounds(min_chars = 1, max_chars = 8)]\n    title: char[max 8]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-by-two-names",
+            "description": "after use package::common and use package::common::Failed, Failed and common::Failed are one error",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\nuse package::common::Failed\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Failed;\n    function last() -> u32 ! common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-defined-twice-refused",
+            "description": "a::Failed and b::Failed, both thrown in one schema, define Failed twice there (fix: rename one where it is declared)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a\nuse package::b\n\nprotocol Api {\n    function get(id: u32) -> u32 ! a::Failed;\n    function last() -> u32 ! b::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::defined-twice",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-defined-twice-local-refused",
+            "description": "common::Failed, thrown in a schema that declares a struct Failed, defines Failed twice there (fix: rename one where it is declared)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Failed {\n    id: u32\n}\n\nprotocol Api {\n    function get(id: u32) -> u32 ! common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::defined-twice",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-full-dependency",
+            "description": "a dependency's greeting::common::LIMIT reaches its constant, with no use",
+            "packages": [
+                {
+                    "name": "greeting",
+                    "config": "congregation greeting\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    greeting = {\n        path = \"../greeting\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "struct Doc {\n    title: char[max greeting::common::LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "greeting"
+                        }
+                    ]
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-glob-ambiguous-refused",
+            "description": "after use package::a::* and use package::b::*, which both declare LIMIT, a bare LIMIT is ambiguous (fix: use package::a::LIMIT or use package::b::LIMIT, whichever is meant, or write its path)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\n\nstruct Doc {\n    title: char[max LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::ambiguous",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-full-dependency",
+            "description": "a dependency's greeting::common::Failed reaches its error, with no use",
+            "packages": [
+                {
+                    "name": "greeting",
+                    "config": "congregation greeting\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    greeting = {\n        path = \"../greeting\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "protocol Api {\n    function get(id: u32) -> u32 ! greeting::common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "greeting"
+                        }
+                    ]
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-glob-ambiguous-refused",
+            "description": "after use package::a::* and use package::b::*, which both declare Failed, a bare Failed is ambiguous (fix: use package::a::Failed or use package::b::Failed, whichever is meant, or write its path)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::ambiguous",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/validator-full-dependency",
+            "description": "a dependency's greeting::common::Short reaches its validator, with no use",
+            "packages": [
+                {
+                    "name": "greeting",
+                    "config": "congregation greeting\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                },
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    greeting = {\n        path = \"../greeting\"\n    }\n}\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "struct Doc {\n    @validators = [greeting::common::Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": [
+                        {
+                            "name": "greeting"
+                        }
+                    ]
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-glob-ambiguous-refused",
+            "description": "after use package::a::* and use package::b::*, which both declare Short, a bare Short is ambiguous (fix: use package::a::Short or use package::b::Short, whichever is meant, or write its path)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/a.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/b.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::a::*\nuse package::b::*\n\nstruct Doc {\n    @validators = [Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::ambiguous",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-as-default",
+            "description": "after use package::common, common::LIMIT as a field's default reaches the constant",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    count: u32 = common::LIMIT\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-as-value",
+            "description": "after use package::common, common::LIMIT as a constant's value reaches the constant",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nconst MOST: u32 = common::LIMIT\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-as-argument",
+            "description": "after use package::common, common::LIMIT as a validator's argument reaches the constant",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nvalidator Max for string {\n    most: u32\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n\nstruct Doc {\n    @validators = [Max(most = common::LIMIT)]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-as-default-refused",
+            "description": "after use package::common, a bare LIMIT as a field's default is not in scope (fix, offered because LIMIT is declared in common: add use package::common::LIMIT, or write common::LIMIT)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    count: u32 = LIMIT\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-as-value-refused",
+            "description": "after use package::common, a bare LIMIT as a constant's value is not in scope (fix, offered because LIMIT is declared in common: add use package::common::LIMIT, or write common::LIMIT)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nconst MOST: u32 = LIMIT\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-as-argument-refused",
+            "description": "after use package::common, a bare LIMIT as a validator's argument is not in scope (fix, offered because LIMIT is declared in common: add use package::common::LIMIT, or write common::LIMIT)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nvalidator Max for string {\n    most: u32\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n\nstruct Doc {\n    @validators = [Max(most = LIMIT)]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-item-bare",
+            "description": "after use package::common::LIMIT, LIMIT reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::LIMIT\n\nstruct Doc {\n    title: char[max LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-alias-bare",
+            "description": "after use package::common::LIMIT as Renamed, Renamed reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::LIMIT as Renamed\n\nstruct Doc {\n    title: char[max Renamed]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-glob-bare",
+            "description": "after use package::common::*, LIMIT reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::*\n\nstruct Doc {\n    title: char[max LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-namespace-qualified",
+            "description": "after use package::common, common::LIMIT reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    title: char[max common::LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-namespace-alias-qualified",
+            "description": "after use package::common as c, c::LIMIT reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common as c\n\nstruct Doc {\n    title: char[max c::LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-full-package",
+            "description": "package::common::LIMIT reaches the constant common::LIMIT",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "const LIMIT: string = \"none\"\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "struct Doc {\n    title: char[max package::common::LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/constant-namespace-bare-refused",
+            "description": "after use package::common, a bare LIMIT is not in scope: the use brings in only common (fix, offered because LIMIT is declared in common: add use package::common::LIMIT, or write common::LIMIT)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    title: char[max LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-item-qualified-refused",
+            "description": "after use package::common::LIMIT, common is not in scope (fix: write LIMIT)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::LIMIT\n\nstruct Doc {\n    title: char[max common::LIMIT]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::qualifier-not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-nowhere-bare-refused",
+            "description": "after use package::common, a bare Nowhere that nothing declares is not in scope (no fix that adds a use is offered)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    title: char[max Nowhere]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/constant-undeclared-refused",
+            "description": "after use package::common, common::Nowhere, which common doesn't declare, is not in scope",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "const LIMIT: u32 = 64\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    title: char[max common::Nowhere]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-item-bare",
+            "description": "after use package::common::Failed, Failed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Failed\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-alias-bare",
+            "description": "after use package::common::Failed as Renamed, Renamed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Failed as Renamed\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Renamed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-glob-bare",
+            "description": "after use package::common::*, Failed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::*\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-namespace-qualified",
+            "description": "after use package::common, common::Failed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nprotocol Api {\n    function get(id: u32) -> u32 ! common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-namespace-alias-qualified",
+            "description": "after use package::common as c, c::Failed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common as c\n\nprotocol Api {\n    function get(id: u32) -> u32 ! c::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-full-package",
+            "description": "package::common::Failed reaches the error common::Failed",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "struct Failed {\n    id: u32\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "protocol Api {\n    function get(id: u32) -> u32 ! package::common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [
+                    {
+                        "name": "Api",
+                        "given_up": []
+                    }
+                ],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/error-namespace-bare-refused",
+            "description": "after use package::common, a bare Failed is not in scope: the use brings in only common (fix, offered because Failed is declared in common: add use package::common::Failed, or write common::Failed)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-item-qualified-refused",
+            "description": "after use package::common::Failed, common is not in scope (fix: write Failed)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Failed\n\nprotocol Api {\n    function get(id: u32) -> u32 ! common::Failed;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::qualifier-not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-nowhere-bare-refused",
+            "description": "after use package::common, a bare Nowhere that nothing declares is not in scope (no fix that adds a use is offered)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nprotocol Api {\n    function get(id: u32) -> u32 ! Nowhere;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/error-undeclared-refused",
+            "description": "after use package::common, common::Nowhere, which common doesn't declare, is not in scope",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "error Failed {\n    message = \"failed\"\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nprotocol Api {\n    function get(id: u32) -> u32 ! common::Nowhere;\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/validator-item-bare",
+            "description": "after use package::common::Short, Short reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Short\n\nstruct Doc {\n    @validators = [Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-alias-bare",
+            "description": "after use package::common::Short as Renamed, Renamed reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Short as Renamed\n\nstruct Doc {\n    @validators = [Renamed()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-glob-bare",
+            "description": "after use package::common::*, Short reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::*\n\nstruct Doc {\n    @validators = [Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-namespace-qualified",
+            "description": "after use package::common, common::Short reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    @validators = [common::Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-namespace-alias-qualified",
+            "description": "after use package::common as c, c::Short reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common as c\n\nstruct Doc {\n    @validators = [c::Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-full-package",
+            "description": "package::common::Short reaches the validator common::Short",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/archive.ids",
+                            "text": "validator Short for u32 {\n    validate {\n        assert(value <= 8, \"too big\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "struct Doc {\n    @validators = [package::common::Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "protocols": [],
+                "builds": true,
+                "diagnostics": []
+            }
+        },
+        {
+            "id": "references/validator-namespace-bare-refused",
+            "description": "after use package::common, a bare Short is not in scope: the use brings in only common (fix, offered because Short is declared in common: add use package::common::Short, or write common::Short)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    @validators = [Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/validator-item-qualified-refused",
+            "description": "after use package::common::Short, common is not in scope (fix: write Short)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common::Short\n\nstruct Doc {\n    @validators = [common::Short()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::qualifier-not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/validator-nowhere-bare-refused",
+            "description": "after use package::common, a bare Nowhere that nothing declares is not in scope (no fix that adds a use is offered)",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    @validators = [Nowhere()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "references/validator-undeclared-refused",
+            "description": "after use package::common, common::Nowhere, which common doesn't declare, is not in scope",
+            "packages": [
+                {
+                    "name": "app",
+                    "config": "congregation app\nspecification_version = 1\n",
+                    "schemas": [
+                        {
+                            "path": "src/common.ids",
+                            "text": "validator Short for string {\n    validate {\n        assert(value.length <= 8, \"too long\")\n    }\n}\n"
+                        },
+                        {
+                            "path": "src/api.ids",
+                            "text": "use package::common\n\nstruct Doc {\n    @validators = [common::Nowhere()]\n    title: char[max 64]\n}\n"
+                        }
+                    ],
+                    "dependencies": []
+                }
+            ],
+            "build": "app",
+            "expect": {
+                "builds": false,
+                "diagnostics": [
+                    {
+                        "code": "reference::not-in-scope",
+                        "severity": "error"
                     }
                 ]
             }

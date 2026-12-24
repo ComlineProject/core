@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // Crate Uses
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
-use crate::schema::ir::frozen::unit::FrozenUnit;
+use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 
 // External Uses
 use eyre::{bail, Result};
@@ -116,7 +116,12 @@ fn each_path(units: &mut [FrozenUnit], f: &mut impl FnMut(&mut String)) {
             }
             FrozenUnit::ValidatorRef(validator) => {
                 f(&mut validator.name);
-                each_path(&mut validator.args, f);
+                // An argument can name a constant.
+                for argument in &mut validator.args {
+                    if let FrozenUnit::Property { value: ConfigValue::Path(path), .. } = argument {
+                        f(path);
+                    }
+                }
             }
             FrozenUnit::Field(field) => {
                 each_path(&mut field.parameters, f);
@@ -149,7 +154,7 @@ fn each_literal(literal: Option<&mut Literal>, f: &mut impl FnMut(&mut String)) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::ir::frozen::unit_items::{Field, Import, Struct};
+    use crate::schema::ir::frozen::unit_items::{Field, Import, Struct, ValidatorRef};
 
     fn field(ty: &str) -> FrozenUnit {
         FrozenUnit::Field(Field {
@@ -165,6 +170,10 @@ mod tests {
             default: None,
             span: (0, 0),
         })
+    }
+
+    fn argument(value: ConfigValue) -> FrozenUnit {
+        FrozenUnit::Property { name: "most".into(), value }
     }
 
     #[test]
@@ -192,6 +201,16 @@ mod tests {
                 ],
                 span: (0, 0),
             }),
+            FrozenUnit::ValidatorRef(ValidatorRef {
+                name: "base::text::Short".into(),
+                args: vec![
+                    argument(ConfigValue::Path("base::limits::MAX".into())),
+                    argument(ConfigValue::Path("u32::MAX".into())),
+                    argument(ConfigValue::Name("base".into())),
+                ],
+                span: (0, 0),
+                arg_spans: vec![],
+            }),
         ];
         let own = BTreeSet::from(["geo".to_string()]);
         let renames = BTreeMap::from([("base".to_string(), "b".to_string())]);
@@ -208,7 +227,10 @@ mod tests {
                 "geo::shapes::Square",
                 "b::units::Coord",
                 "std::time::Instant",
-                "package::geo::shapes::Square"
+                "package::geo::shapes::Square",
+                "b::text::Short",
+                "b::limits::MAX",
+                "u32::MAX"
             ]
         );
     }

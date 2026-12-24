@@ -300,7 +300,9 @@ pub enum Literal {
     Bool(bool),
     String(String),
     /// A reference to another value - `MAX_NAME`, `u32::MAX`,
-    /// `limits::DEFAULT` - as written; not resolved yet.
+    /// `limits::DEFAULT` - by its name: another schema's constant by its path
+    /// from the package's root, or by the name a `use` of it brings in.
+    /// `validation::constants` says what value it stands for.
     Reference(String),
 }
 

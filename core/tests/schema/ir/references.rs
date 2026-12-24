@@ -4,7 +4,8 @@
 // a qualified reference starts with a name in scope or a root, and freezes as
 // its path from the package's root. The specification's `references` cases hold
 // the outcomes (`package/compiler_cases.rs`); these hold what they don't say:
-// the diagnostics' fixes, every error at once, and what freezes.
+// the diagnostics' fixes, every error at once, and what freezes. `names.rs`
+// holds the same rule for constants, errors and validators.
 
 use comline_core::diagnostics::Diagnostic;
 use comline_core::package::build::PackageSources;
@@ -23,13 +24,13 @@ use comline_core::utils::codemap::CodeMap;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn build_project() -> ProjectContext {
+pub(super) fn build_project() -> ProjectContext {
     let congregation = config_grammar::parse("congregation test\nspecification_version = 1")
         .expect("congregation should parse");
     ProjectContext::with_config(congregation)
 }
 
-fn add_schema(project: &mut ProjectContext, namespace: &[&str], source: &str) {
+pub(super) fn add_schema(project: &mut ProjectContext, namespace: &[&str], source: &str) {
     let document = grammar::parse(source).expect("schema should parse");
     let mut codemap = CodeMap::new();
     codemap.insert_file(namespace.join("/"), source.to_string());
@@ -39,7 +40,7 @@ fn add_schema(project: &mut ProjectContext, namespace: &[&str], source: &str) {
 }
 
 /// What the reference check says of the schema `namespace`.
-fn reference_errors(project: &ProjectContext, namespace: &[&str]) -> Vec<Diagnostic> {
+pub(super) fn reference_errors(project: &ProjectContext, namespace: &[&str]) -> Vec<Diagnostic> {
     let namespace: Vec<String> = namespace.iter().map(|s| s.to_string()).collect();
     let declarations = project
         .schema_contexts

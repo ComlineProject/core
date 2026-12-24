@@ -120,6 +120,12 @@ impl<'a> SymbolTable<'a> {
         self.imports.iter().any(|import| import.brings(name))
     }
 
+    /// The `use`s whose bare name is `name`: its alias, or the last segment of
+    /// its path.
+    pub fn imports_of<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s Import<'a>> {
+        self.imports.iter().filter(move |import| import.bare() == Some(name))
+    }
+
     /// Record a bare name made available by a `use`.
     pub fn add_bare_import(&mut self, name: &'a str) {
         self.bare_imports.insert(name);

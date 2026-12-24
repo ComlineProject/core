@@ -13,3 +13,4 @@ pub mod compat_rules;
 pub mod bounds;
 pub mod type_resolution;
 pub mod references;
+pub mod names;

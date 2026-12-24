@@ -7,12 +7,13 @@ use crate::schema::idl::grammar::{
     self, Annotation, AnnotationValue, Declaration, Expression, UsePath,
 };
 use crate::schema::ir::compiler::alias_resolution::check_aliases;
-use crate::schema::ir::compiler::references::{check_references, Scope};
+use crate::schema::ir::compiler::references::{check_references, declaration_of, Scope};
 use crate::schema::ir::compiler::settings::resolution::check_settings_conflicts;
-use crate::schema::ir::compiler::import_resolver::{size_constant, 
-    check_imports, declared_symbol_names, find_schema_bringing_into_scope, resolve_use_to_schema,
-    importable_names, ImportResolver,
+use crate::schema::ir::compiler::import_resolver::{
+    check_imports, declared_symbol_names, importable_names, resolve_use_to_schema, size_constant,
+    ImportResolver,
 };
+use crate::schema::ir::resolve::{declared_name, Import};
 use crate::schema::ir::frozen::types::{Condition, Literal, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::compiler::Compile;
@@ -99,21 +100,24 @@ impl IncrementalInterpreter {
     ) -> Vec<FrozenUnit> {
         tracing::debug!("Processing {} declarations...", declarations.len());
 
+        // What the names written in the schema mean, in a project
+        // (`references`). On its own, a schema has only what it declares.
+        let written = declarations.clone();
+        let scope = use_context
+            .map(|(namespace, project)| Scope::new(&written, namespace, project));
+
         // Resolve the schema's error space up front: every locally-declared
         // `error` gets an ordinal in declaration order, then every distinct
-        // `! Name` a function throws that *isn't* local gets the next slot as
-        // a re-exported import (resolved through the in-scope `use`s, or a
-        // `<unresolved: Name>` marker slot). `throws` then freezes as `u16`s.
+        // error a function throws that *isn't* local gets the next slot, as
+        // a re-exported import. `throws` then freezes as `u16`s.
         let ErrorPlan {
             ordinals: error_ordinals,
-            reexports,
-        } = plan_error_space(&declarations, use_context);
+            foreign: foreign_errors,
+        } = plan_error_space(&written, scope.as_ref());
 
         // A size that names a constant (`char[max MAX_NAME]`, core#98) is
-        // stored resolved: this schema's constants, or with a project, one a
-        // `use` brings in.
-        let size_declarations = declarations.clone();
-        let size = |name: &str| size_constant(&size_declarations, use_context, name);
+        // stored resolved.
+        let size = |name: &str| size_constant(&written, scope.as_ref(), name);
 
         let mut frozen_units: Vec<FrozenUnit> = vec![];
 
@@ -372,21 +376,23 @@ impl IncrementalInterpreter {
             }
         }
 
-        // A qualified type is frozen as its path from the package's root
+        // A qualified name is frozen as its path from the package's root
         // (core#290): `api::Invoice` after `use package::billing::api`, an
         // alias's `b::Invoice` and a full `package::billing::api::Invoice` are
-        // all `billing::api::Invoice`. A bare name is frozen as written.
-        if let Some((namespace, project)) = use_context {
-            let scope = Scope::new(&size_declarations, namespace, project);
-            for unit in &mut frozen_units {
-                unit.for_each_type_mut(&mut |ty| {
-                    *ty = ty.map_named(&mut |name| scope.frozen(name).map(TypeRef::Named));
-                });
-            }
+        // all `billing::api::Invoice`. A bare name is frozen as written, but
+        // for a constant or a validator that a `use` renamed.
+        if let Some(scope) = &scope {
+            scope.freeze(&mut frozen_units);
         }
 
         // Re-exported foreign errors named by a `throws`, in ordinal order,
         // after the local declarations.
+        let reexports: Vec<FrozenUnit> = foreign_errors
+            .iter()
+            .map(|(name, ordinal)| {
+                reexported_error(name, *ordinal, &written, scope.as_ref(), &frozen_units)
+            })
+            .collect();
         frozen_units.extend(reexports);
 
         tracing::debug!("Generated {} IR units", frozen_units.len());
@@ -398,23 +404,22 @@ impl IncrementalInterpreter {
     }
 }
 
-/// The resolved error space of one schema: every error name this schema can
-/// throw, mapped to its schema-global ordinal, plus the `FrozenUnit::Error`
-/// re-export slots for the foreign ones (in ordinal order).
+/// The error space of one schema: every name it throws an error by, mapped to
+/// the error's schema-global ordinal, and the names (with their ordinals, in
+/// order) of the errors it doesn't declare, each a slot after its own.
 struct ErrorPlan {
     ordinals: HashMap<String, u16>,
-    reexports: Vec<FrozenUnit>,
+    foreign: Vec<(String, u16)>,
 }
 
 /// Assign schema-global error ordinals: locally-declared `error`s take
-/// `0..N` in declaration order; each distinct `! Name` a function throws that
-/// isn't local is appended as a re-exported import - resolved through the
-/// in-scope `use`s when there's a project context, or a `<unresolved: Name>`
-/// marker slot otherwise. Either way every throw name ends up with a stable
-/// `u16`.
+/// `0..N` in declaration order; each distinct error a function throws that
+/// isn't local takes the next. Every throw name ends up with a stable `u16`,
+/// and two names of one error (`Failed` and `common::Failed`, which `scope`
+/// says are the same) with one.
 fn plan_error_space(
     declarations: &[rust_sitter::Spanned<Declaration>],
-    use_context: Option<(&[String], &ProjectContext)>,
+    scope: Option<&Scope>,
 ) -> ErrorPlan {
     let mut ordinals: HashMap<String, u16> = HashMap::new();
     let mut next: u16 = 0;
@@ -430,9 +435,13 @@ fn plan_error_space(
             });
         }
     }
+    let own = |name: &String| (scope.map(|s| s.namespace.clone()).unwrap_or_default(), name.clone());
+    // Each error's slot, by where it is declared.
+    let mut slots: HashMap<(Vec<String>, String), u16> =
+        ordinals.iter().map(|(name, ordinal)| (own(name), *ordinal)).collect();
 
     // Foreign errors named by a `throws`, first-reference order.
-    let mut reexports: Vec<FrozenUnit> = Vec::new();
+    let mut foreign = vec![];
     for decl in declarations {
         let Declaration::Protocol(protocol) = &decl.value else {
             continue;
@@ -442,79 +451,89 @@ fn plan_error_space(
                 if ordinals.contains_key(&name) {
                     continue;
                 }
-                let ord = next;
-                next += 1;
-                ordinals.insert(name.clone(), ord);
-                reexports.push(
-                    resolve_foreign_error(&name, declarations, use_context, ord).unwrap_or_else(
-                        || {
-                            // It isn't a local `error` (those are already in
-                            // `ordinals`) and no `use` brought a foreign one
-                            // in. Either the name is declared here as
-                            // something else - a `struct`, an `enum` - or it
-                            // names nothing at all. The two deserve different
-                            // messages, so mark which it is and let
-                            // `validate` phrase it; see
-                            // `NOT_AN_ERROR_PREFIX` / `UNRESOLVED_PREFIX`.
-                            let marker = match local_declaration_kind(declarations, &name) {
-                                Some(kind) => format!("{NOT_AN_ERROR_PREFIX}{name}: {kind}>"),
-                                None => format!("{UNRESOLVED_PREFIX}{name}>"),
-                            };
-                            FrozenUnit::Error(unit_items::Error {
-                                docstring: None,
-                                parameters: vec![],
-                                ordinal: ord,
-                                imported_from: Some(marker),
-                                name: name.clone(),
-                                message: String::new(),
-                                fields: vec![],
-                                span: None,
-                                message_span: None,
-                                uninterpolated: vec![],
-                            })
-                        },
-                    ),
-                );
+                let target = scope.and_then(|scope| scope.resolve(&name).ok()?.target);
+                let slot = target.as_ref().and_then(|target| slots.get(target).copied());
+                let ordinal = slot.unwrap_or_else(|| {
+                    foreign.push((name.clone(), next));
+                    next += 1;
+                    next - 1
+                });
+                slots.extend(target.map(|target| (target, ordinal)));
+                ordinals.insert(name, ordinal);
             }
         }
     }
 
-    ErrorPlan { ordinals, reexports }
+    ErrorPlan { ordinals, foreign }
 }
 
-/// Locate a foreign `error` named by a bare `! Name` throw: walk the schema's
-/// `use` declarations, and for each that brings `name` into scope, look for a
-/// matching `error` declaration in the target schema. `None` if there's no
-/// project context, or nothing matches.
-fn resolve_foreign_error(
+/// The slot of an error the schema with these `declarations` throws as `name`
+/// and doesn't declare: a re-export of the one `scope` says the name is, or a
+/// `<unresolved: Name>` marker. `units` are the schema's own.
+///
+/// The names in a re-exported error are its own schema's, and are read in this
+/// one, so they are frozen as paths, but for those this schema has the same
+/// thing by: a type it imports too is `Data` in both.
+fn reexported_error(
     name: &str,
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    use_context: Option<(&[String], &ProjectContext)>,
     ordinal: u16,
-) -> Option<FrozenUnit> {
-    let (current_namespace, project_context) = use_context?;
-    let schema =
-        find_schema_bringing_into_scope(name, declarations, current_namespace, project_context)?;
-
-    let schema_ref = schema.borrow();
-    for target_decl in &schema_ref.declarations {
-        if let Declaration::Error(error_decl) = &target_decl.value {
-            if error_decl.name() == name {
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    scope: Option<&Scope>,
+    units: &[FrozenUnit],
+) -> FrozenUnit {
+    let known = match scope {
+        Some(scope) => scope.declared(name, |declaring, declaration| match declaration {
+            Declaration::Error(error_decl) => {
                 // Sized by the declaring schema's own constants.
-                let declaring = (&schema_ref.namespace[..], project_context);
-                let size = |n: &str| size_constant(&schema_ref.declarations, Some(declaring), n);
-                return Some(frozen_error(
-                    error_decl,
-                    ordinal,
-                    Some(schema_ref.namespace_joined()),
-                    None,
-                    &size,
-                ));
+                let size = |n: &str| size_constant(declaring.declarations, Some(declaring), n);
+                let from = Some(declaring.namespace.join("::"));
+                let mut error = frozen_error(error_decl, ordinal, from, None, &size);
+                declaring.freeze_reexported(&mut error, &|name, path| {
+                    scope.path_to(name).as_deref() == Some(path) || brings(units, name, path)
+                });
+                Ok(error)
             }
-        }
-    }
+            other => Err(declaration_kind(other)),
+        }),
+        None => declaration_of(declarations, name).map(|other| Err(declaration_kind(other))),
+    };
+    // It names something that isn't an `error` - a `struct`, an `enum` - or
+    // nothing at all. The two deserve different messages, so mark which it is
+    // and let `validate` phrase it; see `NOT_AN_ERROR_PREFIX` /
+    // `UNRESOLVED_PREFIX`.
+    let marker = match known {
+        Some(Ok(error)) => return error,
+        Some(Err(Some(kind))) => format!("{NOT_AN_ERROR_PREFIX}{name}: {kind}>"),
+        Some(Err(None)) | None => format!("{UNRESOLVED_PREFIX}{name}>"),
+    };
+    FrozenUnit::Error(unit_items::Error {
+        docstring: None,
+        parameters: vec![],
+        ordinal,
+        imported_from: Some(marker),
+        name: name.to_string(),
+        message: String::new(),
+        fields: vec![],
+        span: None,
+        message_span: None,
+        uninterpolated: vec![],
+    })
+}
 
-    None
+/// Whether what reads `units` takes the bare `name` for the declaration at
+/// `path`: an import of theirs, and no other, brings it in. A whole-namespace
+/// `use` is frozen as one import for each name the namespace has, so this is
+/// wider than what the schema may write.
+fn brings(units: &[FrozenUnit], name: &str, path: &str) -> bool {
+    let mut paths = units
+        .iter()
+        .filter_map(Import::of)
+        .filter(|import| import.bare() == Some(name))
+        .map(|import| import.path)
+        .peekable();
+    !units.iter().any(|unit| declared_name(unit) == Some(name))
+        && paths.peek().is_some()
+        && paths.all(|brought| brought == path)
 }
 
 /// Freeze one `error` declaration - shared by a local declaration and a
@@ -683,27 +702,24 @@ fn deprecated_value(annotation: &Annotation) -> crate::schema::ir::frozen::unit:
 /// diagnostic. Freeze cannot report, so it records.
 pub(crate) const UNRESOLVED_PREFIX: &str = "<unresolved: ";
 
-/// Marks a `! Name` that names a declaration in this schema which is not an
-/// `error` - a `struct`, an `enum`. Only an `error` has a slot in the schema's
+/// Marks a `! Name` that names a declaration which is not an `error` - a
+/// `struct`, an `enum`. Only an `error` has a slot in the schema's
 /// error space, so nothing else can be raised.
 pub(crate) const NOT_AN_ERROR_PREFIX: &str = "<not an error: ";
 
-/// What this schema declares `name` as, if it declares it at all - the words
-/// an author would recognise, article included so a diagnostic reads
-/// "is an enum" rather than "is a enum".
-fn local_declaration_kind(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-) -> Option<&'static str> {
-    declarations.iter().find_map(|decl| match &decl.value {
-        Declaration::Struct(d) if d.name() == name => Some("a struct"),
-        Declaration::Enum(d) if d.name() == name => Some("an enum"),
-        Declaration::Const(d) if d.name() == name => Some("a constant"),
-        Declaration::Protocol(d) if d.name() == name => Some("a protocol"),
-        Declaration::Validator(d) if d.name() == name => Some("a validator"),
-        Declaration::TypeAlias(d) if d.name() == name => Some("a type alias"),
+/// What `declaration` is, where it isn't an `error` - the words an author
+/// would recognise, article included so a diagnostic reads "is an enum" rather
+/// than "is a enum".
+fn declaration_kind(declaration: &Declaration) -> Option<&'static str> {
+    match declaration {
+        Declaration::Struct(_) => Some("a struct"),
+        Declaration::Enum(_) => Some("an enum"),
+        Declaration::Const(_) => Some("a constant"),
+        Declaration::Protocol(_) => Some("a protocol"),
+        Declaration::Validator(_) => Some("a validator"),
+        Declaration::TypeAlias(_) => Some("a type alias"),
         _ => None,
-    })
+    }
 }
 
 /// A validator's properties as `FrozenUnit::Field`s - its own schema's

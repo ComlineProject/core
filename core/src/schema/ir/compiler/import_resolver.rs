@@ -1,7 +1,7 @@
 // Import resolution for use statements
 // Handles resolving imports from same package, stdlib, and external dependencies
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,7 +10,8 @@ use crate::package::config::dependency::DependencyConfig;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::stdlib;
 use crate::schema::idl::constants::SCHEMA_EXTENSION;
-use crate::schema::idl::grammar::{Declaration, UsePath, RelativePrefix};
+use crate::schema::idl::grammar::{Const, Declaration, RelativePrefix, Type, UsePath};
+use crate::schema::ir::compiler::references::{declaration_of, Scope};
 use crate::schema::ir::context::SchemaContext;
 use crate::utils::text::closest;
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
@@ -21,6 +22,7 @@ use crate::schema::ir::frozen::unit::FrozenUnit;
 use crate::schema::ir::compiler::interpreter::incremental::freeze_validator_properties_sized;
 use crate::schema::ir::validation::ImportLookup;
 use crate::schema::ir::validation::data::{carries_data, Answers};
+use crate::schema::ir::validation::symbols::SymbolType;
 
 const UNRESOLVED: DiagnosticCode = DiagnosticCode::error("import::unresolved");
 
@@ -482,7 +484,10 @@ pub fn resolve_use_to_schema(
 /// schemas. By the schema's provenance, which also names a package one of
 /// the dependencies depends on (core#345); by the declared dependencies for
 /// a namespace no schema has.
-fn dependency_of(project_context: &ProjectContext, namespace: &[String]) -> Option<String> {
+pub(crate) fn dependency_of(
+    project_context: &ProjectContext,
+    namespace: &[String],
+) -> Option<String> {
     let first = namespace.first()?;
     let schema = project_context
         .schema_contexts
@@ -499,18 +504,9 @@ fn dependency_of(project_context: &ProjectContext, namespace: &[String]) -> Opti
     dependencies.contains_key(first).then(|| first.clone())
 }
 
-/// Whether a schema declares a top-level symbol
-/// (struct/enum/protocol/const/type-alias) by name.
-pub fn schema_declares_symbol(schema_context: &SchemaContext, symbol: &str) -> bool {
-    schema_context.declarations.iter().any(|decl| match &decl.value {
-        Declaration::Struct(s) => s.name.text == symbol,
-        Declaration::Enum(e) => e.name.text == symbol,
-        Declaration::Protocol(p) => p.name.text == symbol,
-        Declaration::Const(c) => c.name.text == symbol,
-        Declaration::TypeAlias(t) => t.name.text == symbol,
-        _ => false,
-    })
-}
+/// What a size that names a constant comes to ([`size_constant`]), for the
+/// types a schema writes.
+type Size<'s> = &'s dyn Fn(&str) -> Option<u64>;
 
 /// The `for` targets of the validator `name` declared in `declarations`,
 /// with that schema's own aliases resolved. `None` when it declares no such
@@ -520,11 +516,19 @@ pub fn declared_validator_targets(
     declarations: &[rust_sitter::Spanned<Declaration>],
     name: &str,
 ) -> Option<Vec<TypeRef>> {
+    validator_targets_sized(declarations, name, &|n| size_constant(declarations, None, n))
+}
+
+fn validator_targets_sized(
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    name: &str,
+    size: Size,
+) -> Option<Vec<TypeRef>> {
     declarations.iter().find_map(|decl| match &decl.value {
         Declaration::Validator(v) if v.name() == name => Some(
             v.targets()
                 .into_iter()
-                .map(|t| resolve_local_aliases(declarations, &TypeRef::from_grammar_sized(t, &|n| size_constant(declarations, None, n))))
+                .map(|t| resolve_local_aliases(declarations, &TypeRef::from_grammar_sized(t, size), size))
                 .collect(),
         ),
         _ => None,
@@ -539,13 +543,21 @@ pub fn declared_validator_properties(
     declarations: &[rust_sitter::Spanned<Declaration>],
     name: &str,
 ) -> Option<Vec<FrozenUnit>> {
+    validator_properties_sized(declarations, name, &|n| size_constant(declarations, None, n))
+}
+
+fn validator_properties_sized(
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    name: &str,
+    size: Size,
+) -> Option<Vec<FrozenUnit>> {
     declarations.iter().find_map(|decl| match &decl.value {
         Declaration::Validator(v) if v.name() == name => Some(
-            freeze_validator_properties_sized(v, &|n| size_constant(declarations, None, n))
+            freeze_validator_properties_sized(v, size)
                 .into_iter()
                 .map(|mut field| {
                     if let FrozenUnit::Field(unit_items::Field { ty, .. }) = &mut field {
-                        *ty = resolve_local_aliases(declarations, ty);
+                        *ty = resolve_local_aliases(declarations, ty, size);
                     }
                     field
                 })
@@ -561,10 +573,19 @@ pub fn declared_alias_target(
     declarations: &[rust_sitter::Spanned<Declaration>],
     name: &str,
 ) -> Option<TypeRef> {
+    alias_target_sized(declarations, name, &|n| size_constant(declarations, None, n))
+}
+
+fn alias_target_sized(
+    declarations: &[rust_sitter::Spanned<Declaration>],
+    name: &str,
+    size: Size,
+) -> Option<TypeRef> {
     declarations.iter().find_map(|decl| match &decl.value {
         Declaration::TypeAlias(a) if a.name() == name => Some(resolve_local_aliases(
             declarations,
-            &TypeRef::from_grammar_sized(a.target_type(), &|n| size_constant(declarations, None, n)),
+            &TypeRef::from_grammar_sized(a.target_type(), size),
+            size,
         )),
         _ => None,
     })
@@ -575,10 +596,12 @@ pub fn declared_alias_target(
 fn resolve_local_aliases(
     declarations: &[rust_sitter::Spanned<Declaration>],
     ty: &TypeRef,
+    size: Size,
 ) -> TypeRef {
     fn go(
         declarations: &[rust_sitter::Spanned<Declaration>],
         ty: &TypeRef,
+        size: Size,
         depth: usize,
     ) -> TypeRef {
         if depth == 32 {
@@ -588,48 +611,54 @@ fn resolve_local_aliases(
             declarations.iter().find_map(|decl| match &decl.value {
                 Declaration::TypeAlias(a) if a.name() == name => Some(go(
                     declarations,
-                    &TypeRef::from_grammar_sized(a.target_type(), &|n| size_constant(declarations, None, n)),
+                    &TypeRef::from_grammar_sized(a.target_type(), size),
+                    size,
                     depth + 1,
                 )),
                 _ => None,
             })
         })
     }
-    go(declarations, ty, 0)
+    go(declarations, ty, size, 0)
 }
 
-/// [`ImportLookup`] for a build: follows a schema's `use` statements through
-/// its [`ProjectContext`] (std included) to the schema that declares a name.
+/// [`ImportLookup`] for a build: what a schema's names mean in its
+/// [`ProjectContext`] (std included), by the schema's [`Scope`].
 pub struct ProjectImports<'a> {
-    pub declarations: &'a [rust_sitter::Spanned<Declaration>],
-    pub namespace: &'a [String],
-    pub project: &'a ProjectContext,
+    scope: Scope<'a>,
+    namespace: &'a [String],
+    project: &'a ProjectContext,
 }
 
-impl ProjectImports<'_> {
-    /// The schema that declares what `name` names, and its name there. A
-    /// qualified type is frozen as its path from the package's root (core#290),
-    /// so it is the schema by that namespace; one that isn't (a validator
-    /// called `validators::StringBounds`, as written) and a bare name are read
-    /// through the schema's `use`s.
-    fn declaring_schema(&self, name: &str) -> Option<(Rc<RefCell<SchemaContext>>, String)> {
-        let bare = name.rsplit("::").next()?.to_string();
-        if let Some(schema) = self.by_path(name) {
-            return Some((schema, bare));
-        }
-        let schema =
-            find_schema_bringing_into_scope(&bare, self.declarations, self.namespace, self.project)?;
-        Some((schema, bare))
+impl<'a> ProjectImports<'a> {
+    /// The lookup for the schema `namespace` with these `declarations`.
+    pub fn new(
+        declarations: &'a [rust_sitter::Spanned<Declaration>],
+        namespace: &'a [String],
+        project: &'a ProjectContext,
+    ) -> Self {
+        Self { scope: Scope::new(declarations, namespace, project), namespace, project }
     }
 
-    /// The schema whose namespace is the qualifier of `name`, when it
-    /// declares the name.
-    fn by_path(&self, name: &str) -> Option<Rc<RefCell<SchemaContext>>> {
-        let (qualifier, bare) = name.rsplit_once("::")?;
-        let parts: Vec<String> = qualifier.split("::").map(str::to_string).collect();
-        let (schema, remaining) = self.project.find_schema_by_import_namespace_parts(&parts)?;
-        let declared = remaining.is_empty() && importable_names(&schema.borrow()).iter().any(|n| n == bare);
-        declared.then_some(schema)
+    /// `read` of the schema that declares what `name`, as the schema's units
+    /// hold it, names: with the name it has there, and what a size that names
+    /// a constant comes to there. `None` where one of those can't be told (that
+    /// schema's own build says why): it would be read as a size of 0.
+    fn declaring<T>(
+        &self,
+        name: &str,
+        read: impl FnOnce(&SchemaContext, &str, Size) -> Option<T>,
+    ) -> Option<T> {
+        let (schema, declared) = self.scope.frozen_elsewhere(name)?;
+        let schema = schema.borrow();
+        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
+        let sized = Cell::new(true);
+        let answer = read(&schema, &declared, &|n| {
+            let size = size_constant(&schema.declarations, Some(&scope), n);
+            sized.set(sized.get() && size.is_some());
+            size
+        });
+        answer.filter(|_| sized.get())
     }
 }
 
@@ -644,76 +673,105 @@ impl ImportLookup for ProjectImports<'_> {
         self.project.protocol_chains(self.namespace, protocol)
     }
     fn reaches(&self, name: &str) -> bool {
-        self.by_path(name).is_some()
+        name.contains("::") && self.scope.frozen_elsewhere(name).is_some()
+    }
+
+    fn kind(&self, name: &str) -> Option<SymbolType> {
+        self.declaring(name, |schema, name, _| {
+            Some(match declaration_of(&schema.declarations, name)? {
+                Declaration::Const(_) => SymbolType::Constant,
+                Declaration::Struct(_) => SymbolType::Struct,
+                Declaration::Enum(_) => SymbolType::Enum,
+                Declaration::Protocol(_) => SymbolType::Protocol,
+                Declaration::Error(_) => SymbolType::Error,
+                Declaration::Validator(_) => SymbolType::Validator,
+                Declaration::TypeAlias(_) => SymbolType::TypeAlias,
+                _ => return None,
+            })
+        })
     }
 
     fn validator_targets(&self, name: &str) -> Option<Vec<TypeRef>> {
-        let (schema, bare) = self.declaring_schema(name)?;
-        let schema = schema.borrow();
-        declared_validator_targets(&schema.declarations, &bare)
+        self.declaring(name, |schema, name, size| {
+            validator_targets_sized(&schema.declarations, name, size)
+        })
     }
 
     fn alias_target(&self, name: &str) -> Option<TypeRef> {
-        let (schema, bare) = self.declaring_schema(name)?;
-        let schema = schema.borrow();
-        declared_alias_target(&schema.declarations, &bare)
+        self.declaring(name, |schema, name, size| {
+            alias_target_sized(&schema.declarations, name, size)
+        })
     }
 
     fn validator_properties(&self, name: &str) -> Option<Vec<FrozenUnit>> {
-        let (schema, bare) = self.declaring_schema(name)?;
-        let schema = schema.borrow();
-        declared_validator_properties(&schema.declarations, &bare)
+        self.declaring(name, |schema, name, size| {
+            validator_properties_sized(&schema.declarations, name, size)
+        })
     }
 
     fn carries_data(&self, name: &str) -> Option<bool> {
-        let (schema, bare) = self.declaring_schema(name)?;
+        let (schema, name) = self.scope.frozen_elsewhere(name)?;
         let schema = schema.borrow();
-        let mut declared = DeclaredData { project: self.project, answers: Answers::new() };
-        Some(declared.named(&schema.declarations, &schema.namespace, &bare))
+        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
+        Some(DeclaredData { answers: Answers::new() }.named(&scope, &name))
     }
 
     fn constant(&self, name: &str) -> Option<ResolvedConstant> {
-        let (schema, bare) = self.declaring_schema(name)?;
+        let (schema, name) = self.scope.frozen_elsewhere(name)?;
         let schema = schema.borrow();
-        declared_constant(Some(self.project), &schema.declarations, &schema.namespace, &bare, 0)
+        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
+        constant_in(&scope, &name, 0)
     }
 }
 
-/// The constant `name` names from a schema with these `declarations`: one it
-/// declares, or one its own `use`s bring in, with its value followed through
-/// further constants the same way. `None` when there's no such constant, or
-/// its value doesn't come to one its type holds: that schema's own build
-/// says why. Bounded, so a cycle (reported where it's declared) ends.
-fn declared_constant(
-    project: Option<&ProjectContext>,
+/// How many constants in a row are followed: a cycle, reported where it is
+/// declared, ends here.
+const MAX_CONSTANTS: usize = 32;
+
+/// The constant `name` names in the schema `scope` is of: one it declares, or
+/// one of another schema, with its value followed through further constants
+/// the same way, each in the schema that declares it. `None` when there's no
+/// such constant, or its value doesn't come to one its type holds: that
+/// schema's own build says why.
+fn constant_in(scope: &Scope, name: &str, depth: usize) -> Option<ResolvedConstant> {
+    if depth == MAX_CONSTANTS {
+        return None;
+    }
+    scope.declared(name, |scope, declaration| match declaration {
+        Declaration::Const(constant) => {
+            constant_value(constant, |next| constant_in(scope, next, depth + 1))
+        }
+        _ => None,
+    })?
+}
+
+/// [`constant_in`], of a schema on its own: the constants it declares.
+fn own_constant(
     declarations: &[rust_sitter::Spanned<Declaration>],
-    namespace: &[String],
     name: &str,
     depth: usize,
 ) -> Option<ResolvedConstant> {
-    if depth == 32 {
+    if depth == MAX_CONSTANTS {
         return None;
     }
-    let (prefix, bare) = match name.rsplit_once("::") {
-        Some((prefix, bare)) => (Some(prefix), bare),
-        None => (None, name),
-    };
-    // Declared here: written bare, or with this schema's own path.
-    let here = prefix.is_none_or(|prefix| prefix == namespace.join("::"));
-    let constant = declarations.iter().find_map(|decl| match &decl.value {
-        Declaration::Const(c) if here && c.name() == bare => Some(c),
+    match declaration_of(declarations, name)? {
+        Declaration::Const(constant) => {
+            constant_value(constant, |next| own_constant(declarations, next, depth + 1))
+        }
         _ => None,
-    });
-    let Some(constant) = constant else {
-        let schema = find_schema_bringing_into_scope(bare, declarations, namespace, project?)?;
-        let schema = schema.borrow();
-        return declared_constant(project, &schema.declarations, &schema.namespace, bare, depth + 1);
-    };
+    }
+}
+
+/// The value of `constant`, `follow` answering for a constant it names.
+fn constant_value(
+    constant: &Const,
+    follow: impl FnOnce(&str) -> Option<ResolvedConstant>,
+) -> Option<ResolvedConstant> {
     let ty = TypeRef::from_grammar(constant.type_def()).as_primitive()?;
     let value = match Literal::from_grammar(constant.value())? {
         Literal::Reference(reference) => match primitive_bound(&reference) {
             Some(bound) => bound.ok()?,
-            None => declared_constant(project, declarations, namespace, &reference, depth + 1)?,
+            None => follow(&reference)?,
         },
         literal => ResolvedConstant { ty, value: literal_value(ty, &literal)? },
     };
@@ -721,29 +779,28 @@ fn declared_constant(
 }
 
 /// The size a constant named as an array's length or maximum stands for
-/// (`char[max MAX_NAME]`, core#98), read from a schema with these
-/// `declarations`: one it declares, or with `project`, one its `use`s
-/// bring in. `None` unless it's an unsigned integer constant whose value
-/// comes to a size; the build says why.
+/// (`char[max MAX_NAME]`, core#98), written in a schema with these
+/// `declarations`: what `scope` says the name is, or for a schema on its own,
+/// one it declares. `None` unless it's an unsigned integer constant whose
+/// value comes to a size; the build says why.
 pub fn size_constant(
     declarations: &[rust_sitter::Spanned<Declaration>],
-    use_context: Option<(&[String], &ProjectContext)>,
+    scope: Option<&Scope>,
     name: &str,
 ) -> Option<u64> {
     use crate::schema::ir::frozen::types::PrimitiveType as P;
     use crate::schema::ir::validation::constants::ConstantValue;
     // An integer type's bound: `char[max u16::MAX]`.
-    if let Some(bound) = crate::schema::ir::validation::constants::primitive_bound(name) {
+    if let Some(bound) = primitive_bound(name) {
         return match bound.ok()?.value {
             ConstantValue::Integer(n) if bound_is_unsigned(name) => u64::try_from(n).ok(),
             _ => None,
         };
     }
-    let (namespace, project) = match use_context {
-        Some((namespace, project)) => (namespace, Some(project)),
-        None => (&[][..], None),
-    };
-    let resolved = declared_constant(project, declarations, namespace, name, 0)?;
+    let resolved = match scope {
+        Some(scope) => constant_in(scope, name, 0),
+        None => own_constant(declarations, name, 0),
+    }?;
     match (resolved.ty, resolved.value) {
         (P::U8 | P::U16 | P::U32 | P::U64, ConstantValue::Integer(n)) => u64::try_from(n).ok(),
         _ => None,
@@ -757,57 +814,44 @@ fn bound_is_unsigned(name: &str) -> bool {
 }
 
 /// [`carries_data`] for a type declared in another schema, read from its
-/// declarations and following its own `use`s on to further schemas. Answers
-/// are keyed by `namespace::Name`, so a cycle through several schemas ends
-/// the same way one inside a schema does.
-struct DeclaredData<'p> {
-    project: &'p ProjectContext,
+/// declarations and on through what they name in further schemas. Answers are
+/// keyed by `namespace::Name`, so a cycle through several schemas ends the
+/// same way one inside a schema does.
+struct DeclaredData {
     answers: Answers,
 }
 
-impl DeclaredData<'_> {
-    fn named(
-        &mut self,
-        declarations: &[rust_sitter::Spanned<Declaration>],
-        namespace: &[String],
-        name: &str,
-    ) -> bool {
-        let bare = name.rsplit("::").next().unwrap_or(name);
-        let key = format!("{}::{bare}", namespace.join("::"));
+impl DeclaredData {
+    /// Whether the type `name`, written in the schema `scope` is of, carries
+    /// data. One that nothing declares does.
+    fn named(&mut self, scope: &Scope, name: &str) -> bool {
+        let Some((namespace, declared)) = scope.resolve(name).ok().and_then(|found| found.target) else {
+            return true;
+        };
+        let key = format!("{}::{declared}", namespace.join("::"));
         match self.answers.get(&key) {
             Some(Some(known)) => return *known,
             Some(None) => return true,
             None => {}
         }
         self.answers.insert(key.clone(), None);
-        let declared = declarations.iter().find(|decl| match &decl.value {
-            Declaration::Struct(s) => s.name() == bare,
-            Declaration::TypeAlias(a) => a.name() == bare,
-            Declaration::Enum(e) => e.name() == bare,
-            _ => false,
-        });
-        let carries = |ty: &TypeRef, this: &mut Self| {
-            carries_data(ty, &mut |name| this.named(declarations, namespace, name))
-        };
-        let answer = match declared.map(|decl| &decl.value) {
-            Some(Declaration::Struct(s)) => s.fields().iter().any(|field| {
-                field.value.optional()
-                    || carries(&TypeRef::from_grammar(field.value.field_type()), self)
-            }),
-            Some(Declaration::TypeAlias(a)) => {
-                carries(&TypeRef::from_grammar_sized(a.target_type(), &|n| size_constant(declarations, None, n)), self)
-            }
-            Some(_) => true,
-            None => {
-                match find_schema_bringing_into_scope(bare, declarations, namespace, self.project) {
-                    Some(schema) => {
-                        let schema = schema.borrow();
-                        self.named(&schema.declarations, &schema.namespace, bare)
-                    }
-                    None => true,
+        let answer = scope
+            .declared(name, |scope, declaration| {
+                // A size is at least 1, whichever constant it names.
+                let mut carries = |ty: &Type| {
+                    let ty = TypeRef::from_grammar_sized(ty, &|_| Some(1));
+                    carries_data(&ty, &mut |name| self.named(scope, name))
+                };
+                match declaration {
+                    Declaration::Struct(s) => s
+                        .fields()
+                        .iter()
+                        .any(|field| field.value.optional() || carries(field.value.field_type())),
+                    Declaration::TypeAlias(alias) => carries(alias.target_type()),
+                    _ => true,
                 }
-            }
-        };
+            })
+            .unwrap_or(true);
         self.answers.insert(key, Some(answer));
         answer
     }
@@ -830,78 +874,6 @@ pub fn declared_symbol_names(schema_context: &SchemaContext) -> Vec<String> {
             _ => None,
         })
         .collect()
-}
-
-/// Whether a `use` resolving to `resolved` (with `remaining` path segments
-/// left over after the longest-prefix schema match, and an optional `as`
-/// `alias`) brings the bare name `name` into scope. This is the older, wider
-/// reading, where a whole-namespace `use` brings in every name the schema has:
-/// the names a schema's `use`s are still read for (validators, constants, the
-/// errors a function throws). A type's name is read by
-/// [`references::Scope`](super::references::Scope), where it brings in its own
-/// name only (core#290). The branch order is
-/// load-bearing - glob, then explicit multi-import symbols, then a
-/// whole-namespace `use`, then the remaining path/alias - and is the only
-/// correct statement of this rule; shared by [`find_schema_bringing_into_scope`]
-/// below and by the language server's own `use`-scoped symbol resolution,
-/// so neither has to re-derive it by hand.
-pub fn use_brings_into_scope(
-    resolved: &ResolvedImport,
-    remaining: &[String],
-    alias: Option<&str>,
-    name: &str,
-) -> bool {
-    if resolved.symbols == ["*".to_string()] {
-        true
-    } else if !resolved.symbols.is_empty() {
-        resolved.symbols.iter().any(|s| s == name)
-    } else if remaining.is_empty() {
-        // `use ns;` - the whole namespace; a bare name resolves if `ns`
-        // declares it.
-        true
-    } else {
-        let symbol = remaining.join("::");
-        symbol == name || alias == Some(name)
-    }
-}
-
-/// Walk `declarations`' `use` statements for one that brings `name` into
-/// scope, returning the schema it resolves to (if part of this project).
-/// Shared by `resolve_foreign_error` (`incremental.rs`, for `! Name`
-/// throws) and the alias-resolution pass (`alias_resolution.rs`) - both
-/// need to answer "does some `use` here bring a bare name into scope, and
-/// if so from which schema."
-pub fn find_schema_bringing_into_scope(
-    name: &str,
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    current_namespace: &[String],
-    project_context: &ProjectContext,
-) -> Option<Rc<RefCell<SchemaContext>>> {
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
-
-    for decl in declarations {
-        let Declaration::Use(use_stmt) = &decl.value else {
-            continue;
-        };
-        let Ok(target) =
-            resolve_use_to_schema(project_context, &resolver, current_namespace, &use_stmt.path)
-        else {
-            continue;
-        };
-        let Some(schema) = &target.schema else {
-            continue;
-        };
-
-        let alias = use_stmt.alias.as_ref().map(|a| a.name.text.as_str());
-        let brings_into_scope =
-            use_brings_into_scope(&target.resolved, &target.remaining, alias, name);
-
-        if brings_into_scope {
-            return Some(Rc::clone(schema));
-        }
-    }
-
-    None
 }
 
 /// The error for a `std::` path no std schema matches, with the closest std
@@ -1516,51 +1488,5 @@ mod tests {
         let resolved = resolver.resolve(&path, &[]).expect("std resolves without a root");
         assert_eq!(resolved.absolute_namespace, vec!["std", "http", "Request"]);
         assert_eq!(resolved.schema_path, None);
-    }
-
-    fn resolved_with_symbols(symbols: Vec<&str>) -> ResolvedImport {
-        ResolvedImport {
-            absolute_namespace: vec![],
-            schema_path: None,
-            symbols: symbols.into_iter().map(String::from).collect(),
-            alias: None,
-        }
-    }
-
-    #[test]
-    fn use_brings_into_scope_glob_matches_anything() {
-        let r = resolved_with_symbols(vec!["*"]);
-        assert!(use_brings_into_scope(&r, &["Unrelated".to_string()], None, "AnyName"));
-    }
-
-    #[test]
-    fn use_brings_into_scope_multi_only_matches_listed_symbols() {
-        let r = resolved_with_symbols(vec!["User", "Post"]);
-        assert!(use_brings_into_scope(&r, &[], None, "User"));
-        assert!(!use_brings_into_scope(&r, &[], None, "Comment"));
-    }
-
-    #[test]
-    fn use_brings_into_scope_whole_namespace_matches_anything() {
-        let r = resolved_with_symbols(vec![]);
-        assert!(use_brings_into_scope(&r, &[], None, "AnyName"));
-    }
-
-    #[test]
-    fn use_brings_into_scope_remaining_path_must_match_name() {
-        let r = resolved_with_symbols(vec![]);
-        assert!(use_brings_into_scope(&r, &["User".to_string()], None, "User"));
-        assert!(!use_brings_into_scope(&r, &["User".to_string()], None, "Other"));
-    }
-
-    #[test]
-    fn use_brings_into_scope_alias_matches_too() {
-        let r = resolved_with_symbols(vec![]);
-        assert!(use_brings_into_scope(
-            &r,
-            &["User".to_string()],
-            Some("Account"),
-            "Account"
-        ));
     }
 }

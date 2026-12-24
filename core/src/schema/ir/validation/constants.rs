@@ -4,7 +4,7 @@
 //! `limits::MAX`) or an integer type's bound (`u32::MAX`) instead of
 //! spelling out a literal. That value can be a constant's own value, a
 //! field's or a validator property's default, or a validator call's
-//! argument. The IR keeps such a reference as written; this resolves it to
+//! argument. The IR keeps such a reference by its name; this resolves it to
 //! the value it stands for, so the build judges it as it would a literal. A
 //! name that isn't a constant is an error, and so is a value of the wrong
 //! kind or one the declared type can't hold.
@@ -23,7 +23,7 @@ const MAX_CHAIN: usize = 64;
 
 /// The word a field's default can be written as for its type's own default.
 /// Not a constant's value: a constant states its value.
-const DEFAULT: &str = "default";
+pub(crate) const DEFAULT: &str = "default";
 
 /// A constant's value, once every reference on the way is followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,10 +220,15 @@ impl<'a> Constants<'a> {
             }
             _ => {}
         }
-        if super::validator::could_be_imported(self.symbols, name) {
-            return match self.imports.constant(name) {
-                Some(value) => Resolution::Value(value),
-                None => Resolution::Unjudged,
+        if super::validator::could_be_elsewhere(self.symbols, self.imports, name) {
+            if let Some(value) = self.imports.constant(name) {
+                return Resolution::Value(value);
+            }
+            return match self.imports.kind(name) {
+                Some(kind) if kind != SymbolType::Constant => {
+                    Resolution::Problem(Problem::NotAConstant(kind))
+                }
+                _ => Resolution::Unjudged,
             };
         }
         let suggestion = crate::utils::text::closest(name, self.local.keys().copied());
