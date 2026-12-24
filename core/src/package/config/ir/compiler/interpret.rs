@@ -9,10 +9,10 @@ use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::compiler::alias_resolution::check_aliases;
 use crate::schema::ir::compiler::connection_sets;
 use crate::schema::ir::compiler::import_resolver::{
-    check_imports, resolve_use_to_schema, use_brings_into_scope, ImportResolver, ProjectImports,
+    check_imports, resolve_use_to_schema, ImportResolver, ProjectImports,
 };
 use crate::schema::ir::compiler::interpreter::IncrementalInterpreter;
-use crate::schema::ir::compiler::references::{check_references, Scope};
+use crate::schema::ir::compiler::references::{check_references, names_written, Scope};
 use crate::schema::ir::compiler::settings::enforcement::check_settings_enforcement;
 use crate::schema::ir::compiler::settings::resolution::check_settings_conflicts;
 use crate::schema::ir::compiler::settings::severity::resolve_diagnostic_overrides;
@@ -290,13 +290,10 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         // (core#98), stored resolved at each position.
         crate::schema::ir::compiler::bounds::apply_default_bounds(&mut frozen_units, &own_settings);
         use crate::schema::ir::compiler::bounds::{self, Foreign};
-        let foreign = |name: &str| {
-            imports_foreign(name, &declarations, &namespace, project_context, &own_namespaces)
-        };
+        let scope = Scope::new(&declarations, &namespace, project_context);
+        let foreign = |name: &str| imports_foreign(name, &scope, &own_namespaces);
         let imported = |name: &str| !matches!(foreign(name), Foreign::Bounded);
-        let tails = |name: &str| {
-            imports_tails(name, &declarations, &namespace, project_context, &own_namespaces)
-        };
+        let tails = |name: &str| imports_tails(name, &scope, project_context, &own_namespaces);
         let bounded = bounds::check_bounded_chained_in(
             &mut frozen_units,
             &foreign,
@@ -396,11 +393,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             ));
         }
 
-        let imports = ProjectImports {
-            declarations: &declarations,
-            namespace: &namespace,
-            project: project_context,
-        };
+        let imports = ProjectImports::new(&declarations, &namespace, project_context);
         match validation::validate_with(&frozen_units, &imports) {
             Ok(warnings) => {
                 let (warnings, fatal) = resolve_diagnostic_overrides(
@@ -632,124 +625,48 @@ fn check_package_unverified(
     bail!("config.idp's `unverified` is invalid:\n{}", rendered.join("\n\n"))
 }
 
-/// What a schema with these `declarations` knows of `name`, as it uses it,
-/// that another schema declares ([`SchemaContext::unbounded`]): a type that
-/// holds a value without a maximum is [`Foreign::Unbounded`], or
+/// What a schema knows of `name`, a name its frozen units use, that another
+/// schema declares ([`SchemaContext::unbounded`]), `scope` saying which: a
+/// type that holds a value without a maximum is [`Foreign::Unbounded`], or
 /// [`Foreign::Acknowledged`] where a schema of this package (one of
 /// `own`) marked the type, or what's under it, to give bounded size up
-/// ([`SchemaContext::acknowledged`]). Every schema a `use` could bring it in
-/// from is asked, and one not yet compiled answers unbounded: it fails
-/// closed. Of several answers, the strictest.
+/// ([`SchemaContext::acknowledged`]). A schema not yet compiled answers
+/// unbounded: it fails closed.
 ///
 /// [`SchemaContext::unbounded`]: crate::schema::ir::context::SchemaContext::unbounded
 /// [`SchemaContext::acknowledged`]: crate::schema::ir::context::SchemaContext::acknowledged
-fn imports_foreign(
-    name: &str,
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    namespace: &[String],
-    project_context: &ProjectContext,
-    own: &HashSet<Vec<String>>,
-) -> Foreign {
-    let mut answers: Vec<Foreign> = vec![];
-    for (schema, symbol) in foreign_sources(name, declarations, namespace, project_context) {
-        let schema = schema.borrow();
-        if schema.namespace == namespace {
-            continue;
-        }
-        let known = schema.unbounded.borrow().as_ref().map(|unbounded| unbounded.contains(&symbol));
-        if !known.unwrap_or(true) {
-            continue;
-        }
-        // Only this package's own markers cover a use in this package.
-        let acknowledged = own.contains(&schema.namespace)
-            .then(|| schema.acknowledged.borrow().as_ref().and_then(|a| a.get(&symbol).cloned()))
-            .flatten();
-        answers.push(match acknowledged {
-            Some(acks) => Foreign::Acknowledged(
-                acks.into_iter()
-                    .map(|mut ack| {
-                        ack.path = format!("{}::{}", schema.namespace_joined(), ack.path);
-                        ack
-                    })
-                    .collect(),
-            ),
-            None => Foreign::Unbounded,
-        });
-    }
-
-    if answers.iter().any(|a| matches!(a, Foreign::Unbounded)) {
+fn imports_foreign(name: &str, scope: &Scope, own: &HashSet<Vec<String>>) -> Foreign {
+    let Some((schema, symbol)) = unbounded_elsewhere(name, scope) else {
+        return Foreign::Bounded;
+    };
+    let schema = schema.borrow();
+    // Only this package's own markers cover a use in this package.
+    if !own.contains(&schema.namespace) {
         return Foreign::Unbounded;
     }
-    let mut acks: Vec<Acknowledgement> = vec![];
-    let mut any = false;
-    for answer in answers {
-        if let Foreign::Acknowledged(more) = answer {
-            any = true;
-            for ack in more {
-                if !acks.contains(&ack) {
-                    acks.push(ack);
-                }
-            }
-        }
+    let acknowledged = schema.acknowledged.borrow();
+    match acknowledged.as_ref().and_then(|acknowledged| acknowledged.get(&symbol)) {
+        Some(acks) => Foreign::Acknowledged(
+            acks.iter()
+                .map(|ack| Acknowledgement {
+                    path: format!("{}::{}", schema.namespace_joined(), ack.path),
+                    ..ack.clone()
+                })
+                .collect(),
+        ),
+        None => Foreign::Unbounded,
     }
-    if any { Foreign::Acknowledged(acks) } else { Foreign::Bounded }
 }
 
-/// The schemas `name`, a name a schema with these `declarations` uses, may be
-/// declared in, each with the name it has there: a qualified name names its
-/// schema outright (core#290), any other is asked of every schema a `use`
-/// could bring it in from.
-fn foreign_sources(
-    name: &str,
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    namespace: &[String],
-    project_context: &ProjectContext,
-) -> Vec<(Rc<RefCell<SchemaContext>>, String)> {
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
-    let (qualifier, bare) = match name.rsplit_once("::") {
-        Some((qualifier, bare)) => (Some(qualifier), bare),
-        None => (None, name),
-    };
-    let mut sources: Vec<(Rc<RefCell<SchemaContext>>, String)> = vec![];
-
-    // A qualified name is a path from the package's root (core#290): it names
-    // its schema outright, and no `use` of the schema is asked about it.
-    let mut named_outright = false;
-    if let Some(qualifier) = qualifier {
-        let parts: Vec<String> = qualifier.split("::").map(str::to_string).collect();
-        if let Some((schema, remaining)) =
-            project_context.find_schema_by_import_namespace_parts(&parts)
-        {
-            if remaining.is_empty() {
-                sources.push((schema, bare.to_string()));
-                named_outright = true;
-            }
-        }
-    }
-    for decl in declarations.iter().filter(|_| !named_outright) {
-        let Declaration::Use(use_stmt) = &decl.value else {
-            continue;
-        };
-        let Ok(target) =
-            resolve_use_to_schema(project_context, &resolver, namespace, &use_stmt.path)
-        else {
-            continue;
-        };
-        let Some(schema) = &target.schema else {
-            continue;
-        };
-        let alias = use_stmt.alias.as_ref().map(|a| a.name.text.as_str());
-        if !use_brings_into_scope(&target.resolved, &target.remaining, alias, bare) {
-            continue;
-        }
-        // `use ns::Name as X` brings `Name` in as `X`.
-        let symbol = match (alias, target.remaining.last()) {
-            (Some(alias), Some(symbol)) if alias == bare => symbol.as_str(),
-            _ => bare,
-        };
-        sources.push((Rc::clone(schema), symbol.to_string()));
-    }
-    sources
+/// The other schema that declares what `name` names, and the name it has
+/// there, where that holds a value without a maximum or the schema isn't
+/// compiled yet.
+fn unbounded_elsewhere(name: &str, scope: &Scope) -> Option<(Rc<RefCell<SchemaContext>>, String)> {
+    scope.frozen_elsewhere(name).filter(|(schema, symbol)| {
+        let schema = schema.borrow();
+        let unbounded = schema.unbounded.borrow();
+        unbounded.as_ref().is_none_or(|unbounded| unbounded.contains(symbol))
+    })
 }
 
 /// What a chain through `name`, a name another schema declares, continues
@@ -761,51 +678,38 @@ fn foreign_sources(
 /// maximum, which is a part of the chain the build didn't compile.
 fn imports_tails(
     name: &str,
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    namespace: &[String],
+    scope: &Scope,
     project_context: &ProjectContext,
     own: &HashSet<Vec<String>>,
 ) -> Tails {
-    let mut all = Chains::default();
-    for (schema, symbol) in foreign_sources(name, declarations, namespace, project_context) {
-        let schema = schema.borrow();
-        if schema.namespace == namespace {
-            continue;
-        }
-        let known = schema.unbounded.borrow().as_ref().map(|unbounded| unbounded.contains(&symbol));
-        if !known.unwrap_or(true) {
-            continue;
-        }
-        let package = match own.contains(&schema.namespace) {
-            true => PackageRef::own(),
-            false => dependency_ref(project_context, schema.namespace.first().map(String::as_str).unwrap_or_default()),
-        };
-        let recorded = schema.decl_chains.borrow().as_ref().and_then(|chains| chains.get(&symbol).cloned());
-        match recorded {
-            Some(recorded) if !recorded.chains.is_empty() => {
-                all.truncated |= recorded.truncated;
-                for chain in recorded.chains {
-                    all.add(if package.is_own() { chain } else { chain.rebased(&package) });
-                }
-            }
-            _ => {
-                return Tails::Unseen {
-                    package: (!package.is_own()).then_some(package),
-                    why: format!(
-                        "`{}::{symbol}` holds a value without a maximum, and the build recorded no chain behind it",
-                        schema.namespace_joined()
-                    ),
-                };
-            }
-        }
-    }
-    if all.chains.is_empty() {
+    let Some((schema, symbol)) = unbounded_elsewhere(name, scope) else {
         return Tails::Unseen {
             package: None,
             why: format!("no schema this build compiled declares `{name}`"),
         };
+    };
+    let schema = schema.borrow();
+    let package = match own.contains(&schema.namespace) {
+        true => PackageRef::own(),
+        false => dependency_ref(project_context, schema.namespace.first().map(String::as_str).unwrap_or_default()),
+    };
+    let recorded = schema.decl_chains.borrow().as_ref().and_then(|chains| chains.get(&symbol).cloned());
+    match recorded {
+        Some(recorded) if !recorded.chains.is_empty() => {
+            let mut all = Chains { truncated: recorded.truncated, ..Chains::default() };
+            for chain in recorded.chains {
+                all.add(if package.is_own() { chain } else { chain.rebased(&package) });
+            }
+            Tails::Seen(all)
+        }
+        _ => Tails::Unseen {
+            package: (!package.is_own()).then_some(package),
+            why: format!(
+                "`{}::{symbol}` holds a value without a maximum, and the build recorded no chain behind it",
+                schema.namespace_joined()
+            ),
+        },
     }
-    Tails::Seen(all)
 }
 
 /// The dependency `name` of the package being built, as a chain names it, with
@@ -1110,17 +1014,17 @@ fn schema_imports(project_context: &ProjectContext) -> HashMap<String, HashSet<S
         let from_namespace = schema_context.namespace_joined();
         let mut depends_on = HashSet::new();
 
-        // What the schema writes in a type reaches a schema too, with no `use`
-        // for a full path (`package::billing::api::Invoice`): it is compiled
-        // after it, and the two can't import each other. A dependency's
-        // schemas arrive compiled, and are written against their own package.
+        // What the schema names reaches a schema too, with no `use` for a full
+        // path (`package::billing::api::Invoice`): it is compiled after it, and
+        // the two can't import each other. A dependency's schemas arrive
+        // compiled, and are written against their own package.
         if !schema_context.compile_state.borrow().complete {
             let scope = Scope::new(
                 &schema_context.declarations,
                 &schema_context.namespace,
                 project_context,
             );
-            for written in crate::schema::ir::compiler::references::named_types(&schema_context.declarations) {
+            for written in names_written(&schema_context.declarations) {
                 if let Some(target) = scope.reaches(&written.name) {
                     let to_namespace = target.join("::");
                     if to_namespace != from_namespace {

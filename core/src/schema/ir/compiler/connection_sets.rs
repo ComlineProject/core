@@ -226,6 +226,9 @@ fn read_annotation(annotation: &Annotation, protocol: &str, span: (usize, usize)
                         help,
                     );
                 }
+                if call.name.text.contains("::") {
+                    return mismatch(wrong(config_value::ValueForm::Path(&call.name.text)), help);
+                }
                 names.push(SetName {
                     text: call.name.text.clone(),
                     span: call.name.span,

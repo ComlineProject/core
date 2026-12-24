@@ -13,7 +13,7 @@ use std::collections::HashMap;
 // Crate Uses
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::compiler::import_resolver::ImportResolver;
-use crate::schema::ir::compiler::references::named_types;
+use crate::schema::ir::compiler::references::names_written;
 
 /// The namespace every std schema lives under.
 pub const NAMESPACE: &str = "std";
@@ -76,10 +76,10 @@ fn std_imports(namespace: &[String], source: &str) -> Vec<Vec<String>> {
         .map(|resolved| resolved.absolute_namespace)
         .filter(|target| target.first().map(String::as_str) == Some(NAMESPACE))
         .collect();
-    // A full path in a type position needs no `use`: `std::http::Request`
-    // (core#290).
+    // A full path needs no `use`, whatever it names: `std::http::Request`,
+    // `[std::validators::MinChars(min = 1)]` (core#290, core#298).
     targets.extend(
-        named_types(&document.0)
+        names_written(&document.0)
             .into_iter()
             .filter(|written| written.name.starts_with("std::"))
             .map(|written| written.name.split("::").map(String::from).collect::<Vec<String>>()),

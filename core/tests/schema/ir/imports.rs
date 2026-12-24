@@ -680,8 +680,7 @@ fn test_cross_file_type_alias_keeps_its_name_via_single_symbol_use() {
         response_field_kind_value(&frozen),
         &TypeRef::Named("UserId".to_string()),
         "a use-imported alias is a by-name reference, same as a struct/enum would be - the \
-         import only needs to prove 'UserId' is a real, known symbol (see \
-         import_resolver::schema_declares_symbol's TypeAlias arm)"
+         import only needs to prove 'UserId' is a real, known symbol"
     );
 }
 

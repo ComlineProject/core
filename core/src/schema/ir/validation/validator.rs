@@ -119,17 +119,23 @@ const UNVERIFIED_VERSION_HONESTY: DiagnosticCode =
 /// Types come back already resolved through aliases in the schema that
 /// declares them.
 pub trait ImportLookup {
-    /// Whether the qualified name `name`, written as a type, is a path to a
-    /// declaration the project holds: `billing::api::Invoice`, which a
-    /// schema's `use package::billing` makes it write that way, or a full path
-    /// from a root with no `use` at all (core#290). A qualified type freezes as
-    /// its path from the package's root, so the schema needn't import it.
-    /// `false` when the lookup can't say.
+    /// Whether the qualified name `name` is a path to a declaration the
+    /// project holds: `billing::api::Invoice`, which a schema's
+    /// `use package::billing` makes it write that way, or a full path from a
+    /// root with no `use` at all (core#290). A qualified name freezes as its
+    /// path from the package's root, so the schema needn't import it. `false`
+    /// when the lookup can't say.
     fn reaches(&self, _name: &str) -> bool {
         false
     }
-    /// The `for` targets of an imported validator, as written or qualified
-    /// (`StringBounds`, `validators::StringBounds`).
+    /// What another schema declares `name` as: a value has to name a constant,
+    /// and `@validators` a validator (core#298). `None` when the lookup can't
+    /// say: the name is then taken for what it is written as.
+    fn kind(&self, _name: &str) -> Option<SymbolType> {
+        None
+    }
+    /// The `for` targets of an imported validator, by its name or its path
+    /// (`StringBounds`, `std::validators::StringBounds`).
     fn validator_targets(&self, name: &str) -> Option<Vec<TypeRef>>;
     /// What an imported `type` alias stands for.
     fn alias_target(&self, name: &str) -> Option<TypeRef>;
@@ -618,11 +624,12 @@ pub fn validate_with(
             // The call's own name, when the lowering recorded it.
             let span = &known_or(*call_span, *span);
 
-            // The other schema isn't loaded here, so any import that could
-            // supply `vname` means we can't judge it.
-            let maybe_imported = could_be_imported(&symbols, vname);
-
             let field_ctx = site.context.clone();
+            let not_a_validator = || Diagnostic { code: NOT_A_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
+                message: format!("'{}' is not a validator", vname),
+                context: field_ctx.clone(),
+                span: Some(*span),
+            };
 
             match symbols.get(vname.as_str()) {
                 Some(SymbolType::Validator) => {
@@ -631,18 +638,14 @@ pub fn validate_with(
                         check_validator_arguments(vname, fields, args, arg_spans, &constants, &field_ctx, *span, &mut errors);
                     }
                 }
-                Some(other) if other != SymbolType::Import => {
-                    errors.push(Diagnostic { code: NOT_A_VALIDATOR, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
-                        message: format!("'{}' is not a validator", vname),
-                        context: field_ctx.clone(),
-                        span: Some(*span),
-                    });
-                }
-                // Imported: its arguments are checked against the properties
-                // the lookup can read off the declaring schema; when it can't,
-                // there's nothing to judge against.
-                _ if maybe_imported => {
-                    if let Some(fields) = imports.validator_properties(vname) {
+                Some(other) if other != SymbolType::Import => errors.push(not_a_validator()),
+                // Another schema's: its arguments are checked against the
+                // properties the lookup can read off the declaring schema;
+                // when it can't, there's nothing to judge against.
+                _ if could_be_elsewhere(&symbols, imports, vname) => {
+                    if imports.kind(vname).is_some_and(|kind| kind != SymbolType::Validator) {
+                        errors.push(not_a_validator());
+                    } else if let Some(fields) = imports.validator_properties(vname) {
                         check_validator_arguments(vname, &fields, args, arg_spans, &constants, &field_ctx, *span, &mut errors);
                     }
                 }
@@ -966,7 +969,7 @@ fn check_validator_targets(
             // an unknown name by pass 2.5 - neither has anything to match.
             let targets: Vec<(TypeRef, TypeRef)> = match local_targets.get(vname.as_str()) {
                 Some(pairs) => pairs.clone(),
-                None if could_be_imported(symbols, vname) => {
+                None if could_be_elsewhere(symbols, imports, vname) => {
                     match imports.validator_targets(vname) {
                         Some(t) => t.into_iter().map(|w| (w.clone(), w)).collect(),
                         None => continue,
@@ -1004,6 +1007,7 @@ fn check_validator_targets(
 /// One place `@validators` may be written: a struct or error field, or a
 /// `type` alias (whose checks then run wherever the alias is used). `ty` is
 /// what the validators check - the field's type, or the alias's target.
+/// An error another schema declares is checked there.
 struct ValidatedSite<'a> {
     context: String,
     parameters: &'a [FrozenUnit],
@@ -1015,7 +1019,8 @@ fn validated_sites(units: &[FrozenUnit]) -> Vec<ValidatedSite<'_>> {
     let mut sites = Vec::new();
     for unit in units {
         match unit {
-            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) | FrozenUnit::Error(unit_items::Error { name, fields, .. }) => {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. })
+            | FrozenUnit::Error(unit_items::Error { name, fields, imported_from: None, .. }) => {
                 let kind = if matches!(unit, FrozenUnit::Struct(_)) { "Struct" } else { "Error" };
                 for field in fields {
                     if let FrozenUnit::Field(unit_items::Field { name: field_name, parameters, ty, span, .. }) = field {
@@ -1106,8 +1111,9 @@ fn names_unknown(ty: &TypeRef, symbols: &SymbolTable, imports: &dyn ImportLookup
 }
 
 /// Whether one of this schema's `use`s could bring `name` into scope.
-/// Imports are keyed by their full `a::b::Name` path, a `a::b::*` glob, or
-/// a whole namespace (`a::b`, then written `a::b::Name`).
+/// Imports are keyed by their full `a::b::Name` path (and the alias one was
+/// given), a `a::b::*` glob, or a whole namespace (`a::b`, then written
+/// `a::b::Name`).
 ///
 /// Only such a name is put to an [`ImportLookup`]. A name nothing imports is
 /// unknown, whatever a lookup could find for it elsewhere in the project -
@@ -1115,6 +1121,7 @@ fn names_unknown(ty: &TypeRef, symbols: &SymbolTable, imports: &dyn ImportLookup
 /// also reporting the validator unknown.
 pub(super) fn could_be_imported(symbols: &SymbolTable, name: &str) -> bool {
     matches!(symbols.get(name), Some(SymbolType::Import))
+        || symbols.is_imported(name)
         || symbols.symbols.iter().any(|(k, v)| {
             v.kind == SymbolType::Import
                 && (*k == name
@@ -1122,6 +1129,16 @@ pub(super) fn could_be_imported(symbols: &SymbolTable, name: &str) -> bool {
                     || k.ends_with("::*")
                     || name.starts_with(&format!("{k}::")))
         })
+}
+
+/// [`could_be_imported`], or a path to another schema's declaration, which
+/// needs no `use`: what a constant or a validator can be written as.
+pub(super) fn could_be_elsewhere(
+    symbols: &SymbolTable,
+    imports: &dyn ImportLookup,
+    name: &str,
+) -> bool {
+    could_be_imported(symbols, name) || imports.reaches(name)
 }
 
 /// `ty` with every alias replaced by what it stands for, all the way down:
@@ -1270,16 +1287,19 @@ fn check_validator_sizes(
     }
 }
 
-/// Whether the validator `name` is std's: imported from `std::validators`.
+/// Whether the validator `name`, as the units hold it, is std's: a path into
+/// `std::validators`, or a name a `use` brings in from there.
 fn std_validator(symbols: &SymbolTable, name: &str) -> bool {
-    if name.starts_with("std::validators::") {
-        return true;
+    let std = |path: &str| path.rsplit_once("::").is_some_and(|(from, _)| from == "std::validators");
+    if name.contains("::") {
+        return std(name);
     }
-    let bare = name.rsplit("::").next().unwrap_or(name);
-    symbols.symbols.iter().any(|(k, v)| {
-        v.kind == SymbolType::Import
-            && (*k == format!("std::validators::{bare}") || *k == "std::validators::*" || *k == "std::validators")
-    })
+    // A `*` gives way to a `use` of the name.
+    let mut named = symbols.imports_of(name).peekable();
+    match named.peek() {
+        Some(_) => named.any(|import| std(import.path)),
+        None => symbols.contains("std::validators::*"),
+    }
 }
 
 /// An integer argument, written or through a constant.

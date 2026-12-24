@@ -23,6 +23,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::{Declaration, SizeValue, Type};
 use crate::schema::ir::compiler::import_resolver::size_constant;
+use crate::schema::ir::compiler::references::Scope;
 use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
@@ -54,7 +55,8 @@ pub fn check_bounds(
             _ => None,
         })
         .collect();
-    let mut check = Check { declarations, use_context, aliases, errors: Vec::new() };
+    let scope = use_context.map(|(namespace, project)| Scope::new(declarations, namespace, project));
+    let mut check = Check { declarations, scope, aliases, errors: Vec::new() };
 
     for decl in declarations {
         match &decl.value {
@@ -109,7 +111,7 @@ pub fn check_bounds(
 
 struct Check<'a> {
     declarations: &'a [rust_sitter::Spanned<Declaration>],
-    use_context: Option<(&'a [String], &'a ProjectContext)>,
+    scope: Option<Scope<'a>>,
     aliases: HashMap<String, &'a Type>,
     errors: Vec<Diagnostic>,
 }
@@ -211,7 +213,7 @@ impl Check<'_> {
     fn size(&mut self, value: &SizeValue, what: &str, span: (usize, usize), context: &str) {
         let n = match value {
             SizeValue::Integer(i) => i.value().into(),
-            SizeValue::Constant(c) => match size_constant(self.declarations, self.use_context, &c.text) {
+            SizeValue::Constant(c) => match size_constant(self.declarations, self.scope.as_ref(), &c.text) {
                 Some(n) => i128::from(n),
                 None => {
                     self.errors.push(
@@ -610,13 +612,15 @@ fn local_names(units: &[FrozenUnit]) -> HashSet<&str> {
         .collect()
 }
 
-/// The names of the errors another schema declares among `throws`.
-fn imported_errors<'a>(units: &'a [FrozenUnit], throws: &[u16]) -> Vec<&'a str> {
+/// The errors another schema declares among `throws`: the name of each, and
+/// its path, which is what the schema they come from is asked by. The name on
+/// its own needn't be in scope here (`! common::Failed`, or an alias).
+fn imported_errors<'a>(units: &'a [FrozenUnit], throws: &[u16]) -> Vec<(&'a str, TypeRef)> {
     units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from: Some(_), .. }) if throws.contains(ordinal) => {
-                Some(name.as_str())
+            FrozenUnit::Error(unit_items::Error { name, ordinal, imported_from: Some(from), .. }) if throws.contains(ordinal) => {
+                Some((name.as_str(), TypeRef::Named(format!("{from}::{name}"))))
             }
             _ => None,
         })

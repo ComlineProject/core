@@ -385,8 +385,9 @@ pub mod grammar {
     }
 
     /// `! ErrorName`, or `! A, B` for a function that can raise more than
-    /// one - bare references only, no argument-binding into the error's
-    /// fields (out of scope for now).
+    /// one, each a name in scope or a path (`! common::Failed`) - references
+    /// only, no argument-binding into the error's fields (out of scope for
+    /// now).
     ///
     /// `first` + `rest` rather than a `delimited` `Vec`, so a bare `!` with
     /// no name after it is a parse error - same shape as `ArgumentList` and
@@ -395,7 +396,8 @@ pub mod grammar {
     pub struct Throws {
         #[rust_sitter::leaf(text = "!")]
         _bang: (),
-        pub first: Identifier,
+        /// Spanned so a diagnostic about the error can point at its name.
+        pub first: rust_sitter::Spanned<ScopedIdentifier>,
         #[rust_sitter::repeat(non_empty = false)]
         pub rest: Vec<CommaErrorName>,
     }
@@ -405,7 +407,7 @@ pub mod grammar {
     pub struct CommaErrorName {
         #[rust_sitter::leaf(text = ",")]
         _comma: (),
-        pub error_name: Identifier,
+        pub error_name: rust_sitter::Spanned<ScopedIdentifier>,
     }
 
     // ===== Enum Definition =====
@@ -755,11 +757,12 @@ pub mod grammar {
     }
 
     /// `Name(key = value, key = value)` - a named call with keyword
-    /// arguments - or a bare `Name`, the same as `Name()`.
+    /// arguments - or a bare `Name`, the same as `Name()`. The name may be a
+    /// path: `common::Name()`.
     #[derive(Debug, Clone)]
     pub struct AnnotationCall {
         /// Spanned so a diagnostic about the call can point at its name.
-        pub name: rust_sitter::Spanned<Identifier>,
+        pub name: rust_sitter::Spanned<ScopedIdentifier>,
         #[rust_sitter::repeat(non_empty = false)]
         pub call: Option<AnnotationCallArgs>,
     }
@@ -1081,7 +1084,7 @@ pub mod grammar {
 
     /// A `::`-separated path used as a value: `u32::MIN`, `pkg::mod::DEFAULT`.
     /// Requires at least one `::` so it never overlaps a bare `Identifier`.
-    /// The path is recorded as text; it is not resolved to a value yet.
+    /// The path is recorded as text; `compiler::references` says what it names.
     #[derive(Debug, Clone)]
     pub struct ScopedPath {
         #[rust_sitter::leaf(
@@ -1580,8 +1583,9 @@ pub mod grammar {
         pub fn return_type(&self) -> &Option<ReturnType> {
             &self.return_type
         }
-        /// Every error name in the `!` clause, in source order. Empty when
-        /// the function declares none.
+        /// Every error name in the `!` clause, in source order, as written
+        /// (`Failed`, `common::Failed`). Empty when the function declares
+        /// none.
         pub fn throws(&self) -> Vec<String> {
             self.throws.as_ref().map(Throws::names).unwrap_or_default()
         }
@@ -1591,9 +1595,12 @@ pub mod grammar {
         /// The clause's error names, in source order. Never empty - the
         /// grammar requires at least one name after the `!`.
         pub fn names(&self) -> Vec<String> {
-            let mut names = vec![self.first.text.clone()];
-            names.extend(self.rest.iter().map(|c| c.error_name.text.clone()));
-            names
+            self.iter().map(|name| name.text.clone()).collect()
+        }
+
+        /// [`Throws::names`], each with where it is written.
+        pub fn iter(&self) -> impl Iterator<Item = &rust_sitter::Spanned<ScopedIdentifier>> {
+            std::iter::once(&self.first).chain(self.rest.iter().map(|c| &c.error_name))
         }
     }
 

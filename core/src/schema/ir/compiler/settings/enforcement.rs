@@ -212,6 +212,8 @@ fn check_declaration(
                 );
             }
             FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, .. }) => {
+                // By the name it is declared by, whatever path names it.
+                let name = name.rsplit("::").next().unwrap_or(name);
                 check_governed(
                     keys::validators_allowed(), &effective, &effective_spans, decl, name,
                     decl_label, span, errors,

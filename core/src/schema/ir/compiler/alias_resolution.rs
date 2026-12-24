@@ -29,7 +29,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::{Declaration, Type};
-use crate::schema::ir::compiler::import_resolver::{find_schema_bringing_into_scope, schema_declares_symbol};
 use crate::schema::ir::compiler::references::Scope;
 use crate::schema::ir::validation::validator::is_primitive;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
@@ -99,12 +98,13 @@ pub fn check_aliases(
         return Err(errors);
     }
 
-    if let Some(error) = detect_alias_cycle(&alias_map) {
+    let scope = use_context.map(|(namespace, project)| Scope::new(declarations, namespace, project));
+    if let Some(error) = detect_alias_cycle(&alias_map, scope.as_ref()) {
         return Err(vec![error]);
     }
 
     for (name, (ty, span)) in &alias_map {
-        if let Some(bad) = first_unresolvable_name(ty, declarations, &alias_map, use_context) {
+        if let Some(bad) = first_unresolvable_name(ty, declarations, &alias_map, scope.as_ref()) {
             errors.push(Diagnostic { code: UNKNOWN_TARGET, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                 message: format!("Type alias '{}' targets unknown type '{}'", name, bad),
                 context: format!("Type alias '{}'", name),
@@ -120,25 +120,34 @@ pub fn check_aliases(
     }
 }
 
-/// Every type name a local alias's target directly mentions (recursing
+/// Every local alias a local alias's target directly mentions (recursing
 /// into `Array`/`Union` to find a nested `Named`, but not chasing through
-/// *other* aliases' own targets - the cycle DFS below does that itself).
-fn direct_alias_refs(ty: &Type, alias_map: &HashMap<String, (Type, (usize, usize))>) -> Vec<String> {
+/// *other* aliases' own targets - the cycle DFS below does that itself). A
+/// path is read by `scope`: `types::User` is no mention of an alias `User`
+/// here, `self::User` is.
+fn direct_alias_refs(
+    ty: &Type,
+    alias_map: &HashMap<String, (Type, (usize, usize))>,
+    scope: Option<&Scope>,
+) -> Vec<String> {
     match ty {
         Type::Named(id) => {
-            let full = id.to_string();
-            let bare = full.rsplit("::").next().unwrap_or(&full).to_string();
-            if alias_map.contains_key(&bare) {
-                vec![bare]
-            } else {
-                vec![]
-            }
+            let local = match scope {
+                Some(scope) => scope
+                    .resolve(&id.text)
+                    .ok()
+                    .and_then(|found| found.target)
+                    .filter(|(namespace, _)| *namespace == scope.namespace)
+                    .map(|(_, name)| name),
+                None => id.text.rsplit("::").next().map(str::to_string),
+            };
+            local.into_iter().filter(|name| alias_map.contains_key(name)).collect()
         }
-        Type::Array(arr) => direct_alias_refs(arr.elem_type(), alias_map),
+        Type::Array(arr) => direct_alias_refs(arr.elem_type(), alias_map, scope),
         Type::Union(u) => u
             .members()
             .iter()
-            .flat_map(|m| direct_alias_refs(m, alias_map))
+            .flat_map(|m| direct_alias_refs(m, alias_map, scope))
             .collect(),
         _ => vec![],
     }
@@ -149,7 +158,10 @@ fn direct_alias_refs(ty: &Type, alias_map: &HashMap<String, (Type, (usize, usize
 /// `package::config::ir::compiler::interpret::detect_import_cycle`'s own
 /// `visit_for_cycle` and `validation::validator::detect_cycle`. Returns at
 /// most one error - the first cycle found - naming the full cycle.
-fn detect_alias_cycle(alias_map: &HashMap<String, (Type, (usize, usize))>) -> Option<Diagnostic> {
+fn detect_alias_cycle(
+    alias_map: &HashMap<String, (Type, (usize, usize))>,
+    scope: Option<&Scope>,
+) -> Option<Diagnostic> {
     let mut visited: HashSet<String> = HashSet::new();
 
     for start_name in alias_map.keys() {
@@ -158,7 +170,9 @@ fn detect_alias_cycle(alias_map: &HashMap<String, (Type, (usize, usize))>) -> Op
         }
         let mut visiting: HashSet<String> = HashSet::new();
         let mut path: Vec<String> = Vec::new();
-        if let Some(cycle) = visit_alias(start_name, alias_map, &mut visited, &mut visiting, &mut path) {
+        if let Some(cycle) =
+            visit_alias(start_name, alias_map, scope, &mut visited, &mut visiting, &mut path)
+        {
             return Some(Diagnostic { code: CYCLE, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
                 message: format!("Cycle detected among type aliases: {}", cycle.join(" -> ")),
                 context: format!("Type alias '{}'", start_name),
@@ -173,6 +187,7 @@ fn detect_alias_cycle(alias_map: &HashMap<String, (Type, (usize, usize))>) -> Op
 fn visit_alias(
     name: &str,
     alias_map: &HashMap<String, (Type, (usize, usize))>,
+    scope: Option<&Scope>,
     visited: &mut HashSet<String>,
     visiting: &mut HashSet<String>,
     path: &mut Vec<String>,
@@ -191,8 +206,9 @@ fn visit_alias(
     path.push(name.to_string());
 
     if let Some((ty, _)) = alias_map.get(name) {
-        for referenced in direct_alias_refs(ty, alias_map) {
-            if let Some(cycle) = visit_alias(&referenced, alias_map, visited, visiting, path) {
+        for referenced in direct_alias_refs(ty, alias_map, scope) {
+            if let Some(cycle) = visit_alias(&referenced, alias_map, scope, visited, visiting, path)
+            {
                 return Some(cycle);
             }
         }
@@ -221,8 +237,9 @@ fn declares_nominal_name(declarations: &[rust_sitter::Spanned<Declaration>], nam
 }
 
 /// Find the first type name inside `ty` that can't be resolved to a
-/// primitive, a local nominal declaration, another local alias, or a
-/// `use`-imported name - `None` if everything bottoms out somewhere real.
+/// primitive or to what `scope` says it names (the rule for every name,
+/// core#290) - on its own, a schema has its nominal declarations and its
+/// aliases. `None` if everything bottoms out somewhere real.
 /// Doesn't re-validate another local alias's own resolvability (that
 /// alias's own entry in the loop in `check_aliases` already covers it,
 /// and cycle detection has already proven the alias graph acyclic, so
@@ -232,14 +249,14 @@ fn first_unresolvable_name(
     ty: &Type,
     declarations: &[rust_sitter::Spanned<Declaration>],
     alias_map: &HashMap<String, (Type, (usize, usize))>,
-    use_context: Option<(&[String], &ProjectContext)>,
+    scope: Option<&Scope>,
 ) -> Option<String> {
     match ty {
-        Type::Array(arr) => first_unresolvable_name(arr.elem_type(), declarations, alias_map, use_context),
+        Type::Array(arr) => first_unresolvable_name(arr.elem_type(), declarations, alias_map, scope),
         Type::Union(u) => u
             .members()
             .iter()
-            .find_map(|m| first_unresolvable_name(m, declarations, alias_map, use_context)),
+            .find_map(|m| first_unresolvable_name(m, declarations, alias_map, scope)),
         Type::Named(id) => {
             let full = id.to_string();
             let bare = full.rsplit("::").next().unwrap_or(&full).to_string();
@@ -247,32 +264,11 @@ fn first_unresolvable_name(
             if is_primitive(&bare) {
                 return None;
             }
-            // A qualified name is read by the rule for them (core#290): a
-            // path from a name in scope, or from a root.
-            if let (true, Some((current_namespace, project_context))) = (full.contains("::"), use_context) {
-                let scope = Scope::new(declarations, current_namespace, project_context);
+            if let Some(scope) = scope {
                 return (!scope.exists(&full)).then_some(full);
             }
-            if alias_map.contains_key(&bare) {
+            if alias_map.contains_key(&bare) || declares_nominal_name(declarations, &bare) {
                 return None;
-            }
-            if declares_nominal_name(declarations, &bare) {
-                return None;
-            }
-
-            if let Some((current_namespace, project_context)) = use_context {
-                if let Some(schema) =
-                    find_schema_bringing_into_scope(&bare, declarations, current_namespace, project_context)
-                {
-                    let schema_ref = schema.borrow();
-                    // Covers both a real nominal type and a foreign `type`
-                    // alias (schema_declares_symbol matches both) - a
-                    // foreign alias's own resolvability is that schema's
-                    // own problem to validate, not re-checked here.
-                    if schema_declares_symbol(&schema_ref, &bare) {
-                        return None;
-                    }
-                }
             }
 
             Some(bare)

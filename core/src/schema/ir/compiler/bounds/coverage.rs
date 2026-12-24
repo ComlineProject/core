@@ -483,8 +483,7 @@ impl Model {
                         }
                         // An error another schema declares travels in the
                         // reply like a return.
-                        for error in imported_errors(units, throws) {
-                            let ty = TypeRef::Named(error.to_string());
+                        for (error, ty) in imported_errors(units, throws) {
                             elems.push(model.elem(
                                 &is_foreign,
                                 format!("protocol `{name}`, function `{f}`, error `{error}`"),
