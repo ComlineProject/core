@@ -106,15 +106,17 @@ without nightly.
 - **A pull request that touches the compiler:** each target runs for 60
   seconds, seeded from the repo (`unverified_oracle` needs no seed or
   dictionary).
-- **Nightly:** each target runs for 10 minutes on a corpus cached between
-  runs, with a process on every core (`-fork=N`). A failure uploads the
-  crash and opens an issue titled after the target, unless one with that
-  title is already open. It doesn't block anyone's pull request.
+- **A push to `master` that touches it, nightly, and by hand:** each target
+  runs for 10 minutes on a corpus cached between runs, with a process on every
+  core (`-fork=N`). A failure uploads the crash and opens an issue titled after
+  the target, unless one with that title is already open. It doesn't block
+  anyone's pull request.
 
 Every run writes `core.fuzz.json` (seconds, executions, corpus and findings
-per target) with the Observatory's `report-fuzz` action, and a run on
-`master` publishes it to the `reports` branch, where the
-[Observatory](https://comlineproject.github.io/observatory/) charts it.
+per target) with langsframew's `report-fuzz` action. A push to `master`, or a
+manual run there, also publishes it to the `reports` branch, where the
+[Observatory](https://comlineproject.github.io/observatory/) charts it. The
+nightly run doesn't, so each version there is a change to the code.
 
 Inputs stop at 1 KiB (`-max_len=1024`). Under the address sanitizer the
 parser costs about a millisecond per kilobyte, and what it gets wrong shows
