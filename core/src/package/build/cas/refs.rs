@@ -3,7 +3,7 @@
 use crate::package::build::cas::Hash;
 use eyre::{eyre, Result};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Update a reference (e.g., refs/heads/main) to point to a commit
 pub fn update_ref(project_path: &Path, ref_name: &str, commit_hash: &Hash) -> Result<()> {

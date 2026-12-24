@@ -615,13 +615,6 @@ pub fn render(d: &Diagnostic, filename: &str, source: &str) -> String {
     }
 }
 
-/// [`render`] for several diagnostics against the same source, joined with
-/// blank lines (e.g. several validation errors found in one schema).
-#[cfg(feature = "compiler")]
-pub fn render_all(ds: &[Diagnostic], filename: &str, source: &str) -> String {
-    ds.iter().map(|d| render(d, filename, source)).collect::<Vec<_>>().join("\n\n")
-}
-
 #[cfg(test)]
 #[cfg(feature = "compiler")]
 mod tests {
