@@ -94,7 +94,7 @@ pub struct KeywordInfo {
     pub contextual: bool,
 }
 
-/// Every reserved word the grammar defines. Exactly 26 — deliberately
+/// Every reserved word the grammar defines. Exactly 25 — deliberately
 /// excludes `bool`/`string`, which are reserved too but belong to
 /// [`PRIMITIVES`], not here.
 pub const KEYWORDS: &[KeywordInfo] = &[
@@ -107,7 +107,6 @@ pub const KEYWORDS: &[KeywordInfo] = &[
     KeywordInfo { text: "settings", kind: KeywordKind::Declaration, description: "Schema-wide switches — parsed, not yet enforced.", example: "settings S {\n    k = true\n}", contextual: false },
     KeywordInfo { text: "validator", kind: KeywordKind::Declaration, description: "A named, parameterised field check.", example: "validator V for string {\n    validate {\n        assert(1 == 1, \"x\")\n    }\n}", contextual: false },
     KeywordInfo { text: "use", kind: KeywordKind::Declaration, description: "Pull declarations in from another schema or package.", example: "use pkg::Type", contextual: false },
-    KeywordInfo { text: "import", kind: KeywordKind::Declaration, description: "The older single-item import form, still accepted.", example: "import pkg::Type", contextual: false },
     KeywordInfo { text: "function", kind: KeywordKind::Member, description: "A callable operation inside a protocol.", example: "protocol P {\n    function f();\n}", contextual: false },
     KeywordInfo { text: "validate", kind: KeywordKind::Member, description: "Introduces a validator's block of `assert(...)` checks.", example: "validator V for string {\n    validate {\n        assert(1 == 1, \"x\")\n    }\n}", contextual: false },
     KeywordInfo { text: "message", kind: KeywordKind::Member, description: "An error's required failure text: `\"...\"` as written, or `f\"...\"` to interpolate `{self.field}`.", example: "error E {\n    message = \"x\"\n}", contextual: true },

@@ -368,7 +368,7 @@ fn test_imported_validator_reference_is_not_flagged() {
     // an imported symbol might be a validator - can't tell without the other
     // schema, so it must not error.
     let code = r#"
-import std::validators::string_bounds::StringBounds
+use std::validators::StringBounds
 
 struct Message {
     @validators = [StringBounds(min_chars = 3)]
@@ -440,7 +440,7 @@ fn test_imported_validator_kwargs_not_checked_without_its_schema() {
     // the package (`comline build`, the editor), it is - see
     // `package::from_sources::an_imported_validators_arguments_are_checked`.
     let code = r#"
-import std::validators::string_bounds::StringBounds
+use std::validators::StringBounds
 
 struct Message {
     @validators = [StringBounds(nonsense = 3)]

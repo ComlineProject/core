@@ -425,7 +425,7 @@ impl ImportResolver {
     }
 }
 
-/// Result of resolving a `use`/`import` declaration against a [`ProjectContext`].
+/// Result of resolving a `use` declaration against a [`ProjectContext`].
 pub struct ResolvedUseTarget {
     /// The schema that declares the imported namespace/symbol, if it's part of
     /// the same project (as opposed to an external dependency or stdlib).

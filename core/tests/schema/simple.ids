@@ -1,6 +1,6 @@
 // A small schema exercising most of the grammar. Parsed by
 // schema/parser/integration.rs::comprehensive_fixture_parses.
-import std::validators::string_bounds::StringBounds
+use std::validators::StringBounds
 
 const POWER: u8 = 1
 const DEFAULT_NAME: string = f"flower power: {POWER}"

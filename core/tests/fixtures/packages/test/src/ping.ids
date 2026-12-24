@@ -1,5 +1,5 @@
-// Ping Schema
-import package::idl::health
+// Pings
+use package::health::Capabilities
 
 const LOW_PING_RATE: u16 = 20
 

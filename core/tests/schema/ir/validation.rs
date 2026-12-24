@@ -813,7 +813,7 @@ struct Inner {
     #[test]
     fn test_all_declaration_types_together() {
         let code = r#"
-import std
+use std
 
 const VERSION: string = "1.0"
 const MAX: u32 = 1000
@@ -836,14 +836,14 @@ protocol API {
         assert!(parsed.is_ok());
 
         let ir_units = IncrementalInterpreter::from_source(code);
-        // import + 2 consts + enum + struct + protocol = 6 units
+        // use + 2 consts + enum + struct + protocol = 6 units
         assert_eq!(ir_units.len(), 6);
     }
 
     #[test]
     fn test_complex_real_world_schema() {
         let code = r#"
-import std
+use std
 
 const API_VERSION: string = "2.0"
 const MAX_USERS: u32 = 10000

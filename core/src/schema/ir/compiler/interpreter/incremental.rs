@@ -26,7 +26,7 @@ pub struct IncrementalInterpreter {}
 
 impl IncrementalInterpreter {
     /// Compile declarations with awareness of the rest of the project, so that
-    /// `use`/`import` declarations pointing at other schemas in the same
+    /// `use` declarations pointing at other schemas in the same
     /// package resolve to real, verified references instead of raw path
     /// strings.
     pub fn from_declarations_with_context(
@@ -121,10 +121,6 @@ impl IncrementalInterpreter {
             let span = spanned_decl.span;
 
             match spanned_decl.value {
-                Declaration::Import(import) => {
-                    // Legacy import support
-                    frozen_units.push(FrozenUnit::Import(unit_items::Import { path: import.path(), alias: None, span }));
-                }
                 Declaration::Use(use_stmt) => {
                     let alias = use_stmt.alias.as_ref().map(|a| a.name.text.clone());
                     let units = match use_context {

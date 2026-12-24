@@ -465,7 +465,33 @@ pub fn from_schema_parse_failure(
 ) -> Diagnostic {
     find_unclosed_bracket(source)
         .or_else(|| find_missing_return_types(source).into_iter().next())
+        .or_else(|| import_declaration(source, errors))
         .unwrap_or_else(|| from_parse_errors(errors))
+}
+
+/// The word `import` where the parser stopped. It was a declaration before
+/// 1.0, `import path`, and other schema languages have it; `use path` says
+/// the same. The parser only names the letters it got through before it gave
+/// up (`imp`).
+#[cfg(feature = "compiler")]
+fn import_declaration(
+    source: &str,
+    errors: &[rust_sitter::errors::ParseError],
+) -> Option<Diagnostic> {
+    const WORD: &str = "import";
+    let (_, _, context, (start, _), _) = most_informative(errors)?;
+    let after = source.get(start..)?.strip_prefix(WORD)?;
+    if !after.starts_with(|c: char| c.is_ascii_whitespace()) {
+        return None;
+    }
+    let span = (start, start + WORD.len());
+    Some(
+        Diagnostic::new(UNEXPECTED_TOKEN, "`import` is not a declaration")
+            .with_context(context)
+            .with_span(span)
+            .with_help("bring a name in with `use`: `use package::types::User`")
+            .with_fix(Fix::replace("Replace `import` with `use`", span, "use")),
+    )
 }
 
 #[allow(clippy::type_complexity)]

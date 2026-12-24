@@ -7,7 +7,7 @@ mod integration_tests {
     #[test]
     fn test_complete_api_schema() {
         let code = r#"
-import std
+use std
 
 const MAX_USERS: u32 = 1000
 const API_VERSION: string = "v1"
@@ -187,7 +187,7 @@ enum ManyVariants {
     fn test_comments_everywhere() {
         let code = r#"
 // File header comment
-import std // inline import comment
+use std // inline use comment
 
 // Constant comment
 const VALUE: u32 = 100 // inline value comment
@@ -400,7 +400,7 @@ struct Message {
 
     #[test]
     fn comprehensive_fixture_parses() {
-        // tests/schema/simple.ids touches import, const, settings, enum,
+        // tests/schema/simple.ids touches use, const, settings, enum,
         // struct (defaults, @validators), error, and an annotated protocol.
         let src = std::fs::read_to_string("tests/schema/simple.ids")
             .expect("read tests/schema/simple.ids");

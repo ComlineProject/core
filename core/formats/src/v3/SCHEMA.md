@@ -115,7 +115,7 @@ moves text is a different blob.
 | Variant | Fields |
 |---|---|
 | `Namespace(String)`, `Name(String)` | |
-| `Import(path, alias?, span)` | the resolved path; the `X` of `use p as X` |
+| `Import(path, alias?, span)` | the resolved path (before row 3.26, an `import`'s as it was written); the `X` of `use p as X` |
 | `Constant` | `docstring?`, `name`, `ty: TypeRef`, `value?: Literal`, `span` |
 | `Property` | `name`, `value: ConfigValue`: an `@key = value` annotation |
 | `ExpressionBlock` | `asserts: [SchemaUnit]` |
@@ -297,3 +297,4 @@ Any other change is a bump.
 | 3.23 | core#339 | 2026-12-07 | `manifest`: the content hash under scheme v3, which leaves the schemas' spans out | a v2 hash, spans included. Nothing reads it back |
 | 3.24 | core#340 | 2026-12-06 | `Encoding.facts`: every fact the declared encoding's profile states | none: only `grammar`, `calls` and `directions` are known |
 | 3.25 | core#341 | 2026-12-07 | no field: spec 0.17's envelope rename. A declared profile's `kind` is `envelope` and a handshake's fact `wire_agreement`, so the profile file's bytes, the `Encoding.profile_hash` frozen from them and its dependants' pins move. Every stored spelling stays (`framing`, `datagram@3`, `encoding_agreement`, ...), read as the new names | the same: a version written before it holds the old profile's hash, which it keeps |
+| 3.26 | core#389 | 2026-12-25 | no field: the older `import` declaration is gone from the language, so the path of an `Import` is always the resolved one | for an `import`, the path as it was written, `package::` included, and never checked: it may name nothing |

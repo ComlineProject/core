@@ -9,7 +9,7 @@ fn main() {
     test_enum_parsing();
     test_protocol_parsing();
     test_const_parsing();
-    test_import_parsing();
+    test_use_parsing();
     
     println!("{}", "=".repeat(60));
     println!("\n✅ All tests passed! Parser migration successful!");
@@ -75,13 +75,13 @@ fn test_const_parsing() {
     }
 }
 
-fn test_import_parsing() {
-    println!("=== Test 5: Import Parsing ===");
-    let code = r#"import std"#;
+fn test_use_parsing() {
+    println!("=== Test 5: Use Parsing ===");
+    let code = r#"use std"#;
     println!("Code: {}", code);
     
     match comline_core::schema::idl::grammar::parse(code) {
-        Ok(decl) => println!("✅ Import parsed successfully: {:?}\n", decl),
+        Ok(decl) => println!("✅ Use parsed successfully: {:?}\n", decl),
         Err(e) => println!("❌ Parse error: {:?}\n", e),
     }
 }

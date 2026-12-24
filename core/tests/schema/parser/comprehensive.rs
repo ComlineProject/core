@@ -569,15 +569,42 @@ protocol UserService {
     // ===== IMPORT TESTS =====
 
     #[test]
-    fn test_simple_import() {
-        let code = "import std";
+    fn test_simple_use() {
+        let code = "use std";
         assert!(grammar::parse(code).is_ok());
     }
 
     #[test]
-    fn test_import_complex_name() {
-        let code = "import my_module_123";
+    fn test_use_complex_name() {
+        let code = "use my_module_123";
         assert!(grammar::parse(code).is_ok());
+    }
+
+    #[test]
+    fn test_import_is_no_declaration_and_the_fix_writes_use() {
+        use comline_core::schema::idl::parse::parse_schema;
+
+        for (source, fixed) in [
+            ("import std\n", "use std\n"),
+            (
+                "struct A {\n    a: u8\n}\nimport package::types::User\n",
+                "struct A {\n    a: u8\n}\nuse package::types::User\n",
+            ),
+        ] {
+            let errors = parse_schema(source).map(|_| ()).expect_err("`import` is not a declaration");
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].code.id, "parse::unexpected-token");
+            assert_eq!(errors[0].message, "`import` is not a declaration");
+            let (start, end) = errors[0].span.expect("points at the word");
+            assert_eq!(&source[start..end], "import");
+            let written = errors[0].fix.as_ref().expect("a fix").apply(source);
+            assert_eq!(written, fixed);
+            assert!(parse_schema(&written).is_ok());
+        }
+        // A name is still free to use the word, or to start with it.
+        assert!(parse_schema("struct A {\n    import: u8\n}\n").is_ok());
+        let errors = parse_schema("imports std\n").map(|_| ()).expect_err("no such declaration");
+        assert!(errors[0].fix.is_none(), "{errors:?}");
     }
 
     // ===== WHITESPACE TESTS =====

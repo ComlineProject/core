@@ -14,7 +14,7 @@ struct User {
 "#;
 
 pub const COMPLEX_IDL: &str = r#"
-import std
+use std
 
 const MAX_USERS: u32 = 1000
 const API_VERSION: string = "v1.0"
@@ -43,7 +43,7 @@ protocol UserService {
 pub const LARGE_SIZES: [usize; 3] = [10, 50, 100];
 
 pub fn generate_large_idl(num_structs: usize) -> String {
-    let mut idl = String::from("import std\n\n");
+    let mut idl = String::from("use std\n\n");
     for i in 0..num_structs {
         idl.push_str(&format!(
             "struct Entity{} {{\n    id: u64\n    name: string\n    data: string[]\n}}\n\n",
