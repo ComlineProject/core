@@ -2,57 +2,57 @@
   "benches": {
     "parse/complex": {
       "instructions": {
-        "value": 3569535
+        "value": 3556304
       },
       "wall_ns": {
         "runner": "github-hosted",
-        "spread": 0.0292,
-        "value": 196283.5
+        "spread": 0.0042,
+        "value": 256991.4
       }
     },
     "parse/large/10": {
       "instructions": {
-        "value": 3733709
+        "value": 3740105
       },
       "wall_ns": {
         "runner": "github-hosted",
-        "spread": 0.0101,
-        "value": 213229.9
+        "spread": 0.0051,
+        "value": 264002.2
       }
     },
     "parse/large/100": {
       "instructions": {
-        "value": 36798244
+        "value": 36767879
       },
       "wall_ns": {
         "runner": "github-hosted",
-        "spread": 0.0028,
-        "value": 2014983.5
+        "spread": 0.0013,
+        "value": 2476297.4
       }
     },
     "parse/large/50": {
       "instructions": {
-        "value": 18424859
+        "value": 18414770
       },
       "wall_ns": {
         "runner": "github-hosted",
-        "spread": 0.0299,
-        "value": 1026036.6
+        "spread": 0.0056,
+        "value": 1250455.7
       }
     },
     "parse/simple": {
       "instructions": {
-        "value": 276836
+        "value": 276866
       },
       "wall_ns": {
         "runner": "github-hosted",
-        "spread": 0.0163,
-        "value": 14472.0
+        "spread": 0.0055,
+        "value": 18498.2
       }
     }
   },
-  "commit": "5d945c94a340eb3476e18748a21ef308501530c5",
+  "commit": "bef5e5d90c583e3a882dab2a9f6fee644f1b6766",
   "format": 2,
-  "run": "https://github.com/ComlineProject/core/actions/runs/51651668691",
+  "run": "https://github.com/ComlineProject/core/actions/runs/51651731019",
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
 }
