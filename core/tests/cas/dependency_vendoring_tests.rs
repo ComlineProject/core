@@ -188,9 +188,10 @@ fn rebuilt(before: &str, after: &str, api: &str) -> BuildResult {
     build(&consumer_dir).unwrap_or_else(|error| panic!("{api}\n{error}"))
 }
 
-/// A constant of the dependency's is reached however the consumer names it.
+/// A constant of the dependency's counts by what the consumer does with it,
+/// however it names it.
 #[test]
-fn a_dependencys_constant_is_reached_by_any_name() {
+fn a_dependencys_constant_counts_by_the_consumers_use_of_it() {
     let short = "validator Short for string {\n    most: u32 = 1\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n";
     for (uses, name) in [
         ("", "shared_types::models::MAX"),
@@ -199,20 +200,20 @@ fn a_dependencys_constant_is_reached_by_any_name() {
         ("use shared_types::models::MAX", "MAX"),
         ("use shared_types::models::MAX as MOST", "MOST"),
     ] {
-        for doc in [
-            format!("@validators = [Short(most = {name})]\n    text: char[max 9]"),
-            format!("size: u32 = {name}"),
-        ] {
+        let bump = |doc: &str| {
             let api = format!("{uses}\n\n{short}\nstruct Doc {{\n    {doc}\n}}\n");
-            let built = rebuilt("const MAX: u32 = 8\n", "const MAX: u32 = 4\n", &api);
-            // How much it counts for is another matter (core#392).
-            assert_ne!(built.release_bump, VersionBump::None, "{api}");
-        }
+            rebuilt("const MAX: u32 = 8\n", "const MAX: u32 = 4\n", &api).release_bump
+        };
+        // A text of 6 characters was accepted, and no longer is.
+        let argument = format!("@validators = [Short(most = {name})]\n    text: char[max 9]");
+        assert_eq!(bump(&argument), VersionBump::Major, "`{name}`, a validator's argument");
+        let default = format!("size: u32 = {name}");
+        assert_eq!(bump(&default), VersionBump::Patch, "`{name}`, a default");
     }
 }
 
-/// A constant of the dependency's counts by what the dependency's own schemas
-/// do with it, where the consumer reaches those.
+/// And by what the dependency's own schemas do with it, where the consumer
+/// reaches those.
 #[test]
 fn a_dependencys_constant_counts_by_its_own_use_of_it() {
     let models = |max: u32| {
@@ -259,10 +260,7 @@ fn a_dependency_is_reached_through_another() {
     depends("consumer", &[("shared_types", "../shared-types"), ("base", "../base")]);
     let consumer = workspace.path().join("consumer");
 
-    // How much a constant's new value counts for is another matter (core#392).
-    for (reaches, changed, at_least) in
-        [("Thing", ("bool", 8), VersionBump::Major), ("Text", ("u64", 4), VersionBump::Minor)]
-    {
+    for (reaches, changed) in [("Thing", ("bool", 8)), ("Text", ("u64", 4))] {
         base("u64", 8);
         write("consumer/src/api.ids", &CONSUMER_SCHEMA.replace("Thing", reaches));
         build(&consumer).unwrap();
@@ -271,7 +269,17 @@ fn a_dependency_is_reached_through_another() {
         let built = build(&consumer).unwrap();
         let names: Vec<&str> = built.dependency_changes.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["base"], "`{reaches}`");
-        assert!(built.release_bump >= at_least, "`{reaches}`: {:?}", built.release_bump);
+        assert_eq!(built.release_bump, VersionBump::Major, "`{reaches}`");
+    }
+}
+
+/// The type a dependency's alias stands for is the same written either way.
+#[test]
+fn a_dependencys_alias_for_a_type_is_that_type() {
+    let thing = |id: &str| format!("type Id = u64\n\nstruct Thing {{\n    id: {id}\n}}\n");
+    for (before, after) in [("u64", "Id"), ("Id", "u64"), ("Id", "package::models::Id")] {
+        let built = rebuilt(&thing(before), &thing(after), CONSUMER_SCHEMA);
+        assert!(built.release_bump <= VersionBump::Patch, "`{before}` to `{after}`: {:?}", built.dependency_changes);
     }
 }
 

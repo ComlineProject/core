@@ -22,6 +22,7 @@ use crate::package::config::ir::diff::{analyze_config_changes, ConfigChanges};
 use crate::package::config::ir::frozen::cas::blob::{self as config_blob, StoredConfigs};
 use crate::schema::ir::diff::SchemaChanges;
 use crate::schema::ir::frozen::cas::blob::build_tree_from_schema;
+use crate::schema::ir::resolve::Resolver;
 use crate::schema::ir::frozen::cas::commit::{create_initial_commit, create_version_commit};
 
 // External Uses
@@ -164,7 +165,7 @@ pub enum UnseenConfig {
 /// congregation.
 pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison> {
     use crate::schema::ir::diff::{
-        analyze_package_changes_with, reached_by, within_reach, DependencyChanges, WireFacts,
+        analyze_package_changes_among, reached_by, within_reach, DependencyChanges, WireFacts,
     };
     use crate::schema::ir::frozen::cas::blob::load_schema_from_tree;
     use std::collections::{BTreeMap, BTreeSet};
@@ -217,6 +218,14 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
     };
     let (old_own, old_dependencies) = split(local(old)?);
     let (new_own, new_dependencies) = split(local(new)?);
+    // What a name stands for is read among all of a version's schemas: a
+    // package's own can name a dependency's, and a dependency's another's.
+    fn names<'a>(own: &'a Schemas, dependencies: &'a BTreeMap<String, Schemas>) -> Resolver<'a> {
+        let schemas = own.iter().chain(dependencies.values().flatten());
+        Resolver::new(schemas.map(Vec::as_slice), dependencies.keys().cloned())
+    }
+    let old_names = names(&old_own, &old_dependencies);
+    let new_names = names(&new_own, &new_dependencies);
 
     // Files are paired by namespace, not by their position in the glob:
     // adding, renaming or reordering a file must not pair the wrong schemas.
@@ -227,8 +236,6 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
     facts.numbers = crate::compat::read_history(store, old)?
         .map(|h| crate::compat::number_map(&h))
         .unwrap_or_default();
-    let schema_changes = analyze_package_changes_with(&old_own, &new_own, &facts);
-    let mut bump = changes_bump(&schema_changes);
 
     // A dependency counts only as far as this package reaches into it: what
     // its own declarations use or re-export, and what those use in turn, in
@@ -241,6 +248,12 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
     let others: Vec<_> =
         old_dependencies.values().chain(new_dependencies.values()).map(Vec::as_slice).collect();
     let reach = reached_by(&[&old_own, &new_own], &others);
+    let compared = |old: &Schemas, new: &Schemas, facts: &WireFacts| {
+        analyze_package_changes_among((old, &old_names), (new, &new_names), &reach, facts)
+    };
+    let schema_changes = compared(&old_own, &new_own, &facts);
+    let mut bump = changes_bump(&schema_changes);
+
     let mut dependency_changes = vec![];
     let names: BTreeSet<&String> = old_dependencies.keys().chain(new_dependencies.keys()).collect();
     for name in names {
@@ -254,7 +267,7 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
             (&before, old_configs.dependency(name).unwrap_or(&[]), &old_wire),
             (&after, new_configs.dependency(name).unwrap_or(&[]), &new_wire),
         );
-        let changes = analyze_package_changes_with(&before, &after, &facts);
+        let changes = compared(&before, &after, &facts);
         bump = bump.max(changes_bump(&changes));
         if !changes.is_empty() {
             dependency_changes.push(DependencyChanges { name: name.to_string(), changes });

@@ -65,7 +65,7 @@ use crate::package::config::ir::frozen::cas::blob::StoredConfigs;
 use crate::schema::ir::frozen::unit_items;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::diff::{
-    analyze_package_changes_with, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
+    analyze_package_changes_among, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
 };
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, FrozenUnit};
@@ -320,6 +320,7 @@ pub fn history(
     });
 
     let every: Vec<&[Vec<FrozenUnit>]> = old.all().chain(new.all()).collect();
+    let (old_names, new_names) = (old.names(), new.names());
     // Renames keep a protocol's history: a namespace or a protocol renamed
     // is the same protocol under another path.
     let namespace_renames: Vec<(&str, &str)> = comparison
@@ -370,9 +371,11 @@ pub fn history(
         // a change to one of the same name elsewhere isn't its; then what
         // it reaches, here and in dependencies.
         let (old_ns, old_name) = was.unwrap_or((namespace, name));
-        let own = analyze_package_changes_with(
-            &only_protocol(&old.own, old_ns, old_name),
-            &only_protocol(&new.own, namespace, name),
+        let own = analyze_package_changes_among(
+            (&only_protocol(&old.own, old_ns, old_name), &old_names),
+            (&only_protocol(&new.own, namespace, name), &new_names),
+            // No other package can name what is this one's.
+            &BTreeSet::new(),
             &facts,
         );
         let namespaces = [old_ns, namespace];
@@ -755,6 +758,14 @@ impl Loaded {
         self.configs.wire_entries()
     }
 
+    /// What the names in the version stand for, its own and those in the
+    /// other packages' schemas.
+    fn names(&self) -> Resolver<'_> {
+        // What the other packages' schemas are namespaced under.
+        let packages = self.dependencies.keys().cloned();
+        Resolver::new(self.all().flatten().map(Vec::as_slice), packages)
+    }
+
     fn all(&self) -> impl Iterator<Item = &[Vec<FrozenUnit>]> {
         std::iter::once(self.own.as_slice()).chain(self.dependencies.values().map(Vec::as_slice))
     }
@@ -1059,10 +1070,6 @@ struct Index<'a> {
 
 impl<'a> Index<'a> {
     fn of(loaded: &'a Loaded) -> Self {
-        // The names of the other packages the schemas are of: what a
-        // dependency's schemas are namespaced under, and `std`.
-        let packages: BTreeSet<&str> = loaded.dependencies.keys().map(String::as_str).collect();
-        let resolver = Resolver::new(loaded.all().flatten().map(Vec::as_slice), packages);
         let mut errors = HashMap::new();
         for schemas in loaded.all() {
             for units in schemas {
@@ -1074,7 +1081,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        Index { resolver, errors }
+        Index { resolver: loaded.names(), errors }
     }
 
     /// The schema whose namespace is `namespace`, as the resolver numbers it.
