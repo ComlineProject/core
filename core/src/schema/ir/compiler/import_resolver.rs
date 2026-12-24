@@ -455,13 +455,16 @@ pub fn resolve_use_to_schema(
 
     // A dependency's schemas sit under its name in the consumer's project,
     // but what they `use` is written against the dependency's own package:
-    // `use s0::A` in `p0::s1` is `p0::s0`, not the consumer's `s0`. Its own
-    // package is tried first; a path it doesn't match (`std::...`) resolves
-    // as written.
+    // `use package::s0` in `p0::s1` is `p0::s0`, not the consumer's `s0`, and
+    // so where `s0` is a directory of schemas. A bare path is tried in its own
+    // package first; one that matches nothing there (`std::...`) resolves as
+    // written.
     if let Some(dependency) = dependency_of(project_context, current_namespace) {
         let mut within = vec![dependency.clone()];
         within.extend(resolved.absolute_namespace.iter().cloned());
-        if project_context.find_schema_by_import_namespace_parts(&within).is_some() {
+        if from_package(use_path)
+            || project_context.find_schema_by_import_namespace_parts(&within).is_some()
+        {
             resolved.absolute_namespace = within;
         }
     }
@@ -920,6 +923,11 @@ pub fn absolute_first_segment(use_path: &UsePath) -> Option<&str> {
     };
     let first = path.split("::").next().unwrap_or(path);
     (!matches!(first, "self" | "parent" | "package")).then_some(first)
+}
+
+/// Whether a `use` path is written from the root of the package: `package::…`.
+fn from_package(use_path: &UsePath) -> bool {
+    written_path(use_path).split("::").next() == Some(RelativePrefix::Package.keyword())
 }
 
 /// Whether `parts` is a namespace that has no schema of its own: a
