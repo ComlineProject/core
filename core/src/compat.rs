@@ -1353,7 +1353,7 @@ fn shape_hash_with(
         let throws = throws
             .iter()
             .map(|o| match index.errors.get(&(namespace.to_string(), *o)) {
-                Some(unit) => Ty::Declared(builder.declare(unit, from, 0)),
+                Some(unit) => Ty::Declared(builder.declare(unit, index.resolver.scope_within(from, unit), 0)),
                 None => Ty::Unresolved(format!("error #{o}")),
             })
             .collect();
