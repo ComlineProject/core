@@ -6,7 +6,8 @@
 use super::names::{compile, constant_places, spellings, thrower, validator_places};
 use comline_core::doc::frozen_schemas;
 use comline_core::schema::ir::diff::{
-    analyze_package_changes, BreakingChange, Modification, NewFeature, SchemaChanges,
+    analyze_package_changes, analyze_schema_changes, BreakingChange, Modification, NewFeature,
+    SchemaChanges,
 };
 use comline_core::schema::ir::frozen::unit::{schema_namespace, FrozenUnit};
 
@@ -20,12 +21,16 @@ fn version(schemas: &[(&str, &str)]) -> Version {
 
 /// Each change `old` to `new` is, by its bump and its `kind`.
 fn said(old: &Version, new: &Version) -> Vec<String> {
+    kinds(&analyze_package_changes(old, new))
+}
+
+fn kinds(changes: &SchemaChanges) -> Vec<String> {
     fn each<C: serde::Serialize>(bump: &str, changes: &[C]) -> Vec<String> {
         let kind = |change| serde_json::to_value(change).unwrap()["kind"].as_str().unwrap().to_string();
         changes.iter().map(|change| format!("{bump} {}", kind(change))).collect()
     }
-    let SchemaChanges { breaking_changes, new_features, modifications } = analyze_package_changes(old, new);
-    [each("major", &breaking_changes), each("minor", &new_features), each("patch", &modifications)].concat()
+    let SchemaChanges { breaking_changes, new_features, modifications } = changes;
+    [each("major", breaking_changes), each("minor", new_features), each("patch", modifications)].concat()
 }
 
 /// A schema with one of everything. `one` and `other` have the same names, and
@@ -93,7 +98,7 @@ fn places(item: &str, uses: &str, name: &str) -> Vec<(&'static str, String, &'st
                     "a maximum" | "a length" => &["major changed_field_type"],
                     "a default" | "an error's default" => &["patch changed_field_default"],
                     "a constant's value" => &["minor changed_constant_value"],
-                    "a validator's argument" => &["major validation_tightened"],
+                    "a validator's argument" | "an alias's validator" => &["major validation_tightened"],
                     "a parameter's default" => &["major changed_validator"],
                     other => panic!("what is it for {other} to change?"),
                 }
@@ -243,6 +248,17 @@ fn two_of_one_name_are_told_apart_by_path() {
     );
 }
 
+/// What changed is what the alias stands for, so a message says that too.
+#[test]
+fn an_alias_is_shown_with_what_it_stands_for() {
+    let with = |id: &str| version(&[("api", &format!("type Id = u64\n\nstruct Doc {{\n    id: {id}\n}}\n"))]);
+    let changes = analyze_package_changes(&with("Id"), &with("u32"));
+    let [BreakingChange::ChangedFieldType { old_type, new_type, .. }] = changes.breaking_changes.as_slice() else {
+        panic!("{changes:?}");
+    };
+    assert_eq!((old_type.as_str(), new_type.as_str()), ("Id (u64)", "u32"));
+}
+
 /// `one` and `other` each have an `Id`, a `LIMIT` and a `Short`. What either
 /// writes is its own, whichever is read last.
 #[test]
@@ -365,8 +381,20 @@ fn a_constant_counts_by_its_own_uses() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A use in either version counts: the new one can have written the number out.
+#[test]
+fn a_constant_counts_by_a_use_in_either_version() {
+    let with = |limit: u32, size: &str| {
+        version(&[("api", &format!("const LIMIT: u32 = {limit}\n\nstruct Doc {{\n    size: u32 = {size}\n}}\n"))])
+    };
+    for (old, new) in [("LIMIT", "1"), ("1", "LIMIT")] {
+        let changes = said(&with(5, old), &with(6, new));
+        assert_eq!(changes, ["patch changed_field_default", "patch changed_constant_value"], "`{old}` to `{new}`");
+    }
+}
+
 /// The value of a field whose type is an enum is one of its variants, whatever
-/// constant has the name.
+/// constant has the name. So is what a validator takes for one.
 #[test]
 fn a_variant_is_no_constant_of_its_name() {
     let roles = "enum Role {\n    Admin\n    Guest\n}\n";
@@ -379,6 +407,19 @@ fn a_variant_is_no_constant_of_its_name() {
     let plain = with("", "Admin");
     assert!(said(&plain, &with("use package::one::Admin", "Admin")).is_empty());
     assert_eq!(said(&plain, &with("", "Guest")), ["patch changed_field_default"]);
+
+    let api = |uses: &str, role: &str| {
+        format!(
+            "use package::roles::Role\n{uses}\n\nvalidator By for string {{\n    role: Role = Guest\n    validate {{\n        assert(value.length > 0, \"no\")\n    }}\n}}\n\n\
+             struct Doc {{\n    @validators = [By(role = {role})]\n    title: char[max 40]\n}}\n"
+        )
+    };
+    let with = |uses: &str, role: &str| {
+        version(&[("roles", roles), ("one", "const Admin: u32 = 1\n"), ("api", &api(uses, role))])
+    };
+    let plain = with("", "Admin");
+    assert!(said(&plain, &with("use package::one::Admin", "Admin")).is_empty());
+    assert_eq!(said(&plain, &with("", "Guest")), ["major validation_tightened"]);
 }
 
 // ---- Validators.
@@ -402,6 +443,51 @@ fn an_argument_written_as_its_default_is_no_change() {
     for another in ["Named(label = \"y\")", "Named(most = 3)", "Named(strict = false)"] {
         assert_eq!(said(&plain, &with(another)), ["major validation_tightened"], "{another}");
     }
+}
+
+/// What it is for and the types of its parameters are types like any other.
+#[test]
+fn a_validators_declaration_is_what_it_checks() {
+    let schemas = [("one", "type Title = char[max 40]\n\ntype Size = u32\n"), ("other", "type Title = char[max 9]\n\ntype Size = u64\n")];
+    let with = |uses: &str, title: &str, size: &str| {
+        let api = format!(
+            "{uses}\n\nvalidator Ours for {title} {{\n    most: {size} = 3\n    validate {{\n        assert(value.length <= params.most, \"too long\")\n    }}\n}}\n"
+        );
+        version(&[schemas[0], schemas[1], ("api", &api)])
+    };
+    let imported = with("use package::one::{Title, Size}", "Title", "Size");
+    for (title, size) in [("package::one::Title", "package::one::Size"), ("char[max 40]", "u32")] {
+        assert!(said(&imported, &with("", title, size)).is_empty(), "{title}, {size}");
+    }
+    for (title, size) in [("package::other::Title", "package::one::Size"), ("package::one::Title", "package::other::Size")] {
+        assert_eq!(said(&imported, &with("", title, size)), ["major changed_validator"], "{title}, {size}");
+    }
+}
+
+// ---- One schema, with nothing else known.
+
+#[test]
+fn two_versions_of_one_schema_are_compared_whatever_each_is_called() {
+    let schema = |name: &str| {
+        let doc = "struct Doc {\n    user: User\n    size: u32 = LIMIT\n    @validators = [Short(most = LIMIT)]\n    title: char[max 40]\n}\n\nprotocol P {\n    function f(user: User) -> User ! Failed;\n}\n";
+        version(&[(name, &format!("{}\n{doc}", one_of_everything(5, "u32")))]).remove(0)
+    };
+    let changes = analyze_schema_changes(&schema("one"), &schema("first"));
+    assert!(changes.is_empty(), "{changes:?}");
+}
+
+/// What another schema declares is known by its path alone.
+#[test]
+fn one_schema_says_which_of_two_it_names() {
+    let api = |uses: &str| {
+        let api = format!("{uses}\n\nstruct Doc {{\n    user: User\n}}\n\nprotocol P {{\n    function f() -> u64 ! Failed;\n}}\n");
+        with_both(&api).into_iter().find(|units| schema_namespace(units) == Some("api")).unwrap()
+    };
+    let one = api("use package::one::{User, Failed}");
+    let by_glob = analyze_schema_changes(&one, &api("use package::one::*"));
+    assert!(by_glob.is_empty(), "{by_glob:?}");
+    let other = analyze_schema_changes(&one, &api("use package::other::{User, Failed}"));
+    assert_eq!(kinds(&other), ["major changed_field_type", "major removed_thrown_error", "minor added_thrown_error"]);
 }
 
 // ---- Another schema's error, which the schema that throws it has a copy of.

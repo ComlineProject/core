@@ -166,6 +166,10 @@ pub(super) fn constant_places(uses: &str, name: &str) -> Vec<(&'static str, Stri
             format!("{uses}\n\nstruct Doc {{\n    @validators = [Ours(most = {name})]\n    data: char[max 9]\n}}\n\nvalidator Ours for string {{\n    most: u32\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
         ),
         (
+            "an alias's validator",
+            format!("{uses}\n\n@validators = [Ours(most = {name})]\ntype Text = char[max 9]\n\nvalidator Ours for string {{\n    most: u32\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
+        ),
+        (
             "a parameter's default",
             format!("{uses}\n\nvalidator Ours for string {{\n    most: u32 = {name}\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
         ),
