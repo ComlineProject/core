@@ -272,36 +272,47 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The schema the names in `unit`, one of the schema `from`, are read in:
+    /// for another schema's error, which `from` throws and has a copy of, the
+    /// one that declares it. In a copy, a name is a path, or the declaring
+    /// schema's own (a compiler before core#391 left it as that wrote it).
+    pub fn scope_within(&self, from: usize, unit: &FrozenUnit) -> usize {
+        match unit {
+            FrozenUnit::Error(unit_items::Error {
+                imported_from: Some(namespace),
+                ..
+            }) => self.schema_at(&self.schemas[from], namespace).unwrap_or(from),
+            _ => from,
+        }
+    }
+
     /// The declaration the path `namespace::Name` of a `use` in `schema`
     /// names.
     fn locate(&self, schema: &Schema<'a>, path: &str) -> Result<Found<'a>, Unresolved> {
         let Some((namespace, name)) = path.rsplit_once("::") else {
             return Err(Unresolved::NotAType);
         };
-        let at = match schema.package {
-            // A path in another package is written as that package does:
-            // its own schemas' first, then std and the other packages'.
-            Some(package) => {
-                let within = format!("{package}::{namespace}");
-                match self.scope_of(&within) {
-                    Some(at) => Some(at),
-                    None if self
-                        .roots
-                        .contains(namespace.split("::").next().unwrap_or(namespace)) =>
-                    {
-                        self.scope_of(namespace)
-                    }
-                    None => None,
-                }
-            }
-            None => self.scope_of(namespace),
-        };
-        let at = at.ok_or_else(|| Unresolved::NotLoaded(path.to_string()))?;
+        let at = self
+            .schema_at(schema, namespace)
+            .ok_or_else(|| Unresolved::NotLoaded(path.to_string()))?;
         match self.schemas[at].declared.get(name) {
             Some(unit) if is_type(unit) => Ok(Found { schema: at, unit }),
             Some(_) => Err(Unresolved::NotAType),
             None => Err(Unresolved::NotDeclared(path.to_string())),
         }
+    }
+
+    /// The schema `schema` means by the path `namespace`.
+    fn schema_at(&self, schema: &Schema<'a>, namespace: &str) -> Option<usize> {
+        let Some(package) = schema.package else {
+            return self.scope_of(namespace);
+        };
+        // A path in another package is written as that package does: its own
+        // schemas' first, then std and the other packages'.
+        self.scope_of(&format!("{package}::{namespace}")).or_else(|| {
+            let first = namespace.split("::").next().unwrap_or(namespace);
+            self.roots.contains(first).then(|| self.scope_of(namespace)).flatten()
+        })
     }
 }
 
@@ -316,6 +327,22 @@ mod tests {
             name: name.to_string(),
             fields: vec![],
             span: (0, 0),
+        })
+    }
+
+    /// An error of the schema, or the copy of the one the schema `from` declares.
+    fn error(name: &str, from: Option<&str>) -> FrozenUnit {
+        FrozenUnit::Error(unit_items::Error {
+            docstring: None,
+            parameters: vec![],
+            ordinal: 0,
+            imported_from: from.map(str::to_string),
+            name: name.to_string(),
+            message: String::new(),
+            fields: vec![],
+            span: None,
+            message_span: None,
+            uninterpolated: vec![],
         })
     }
 
@@ -464,6 +491,27 @@ mod tests {
             Err(Unresolved::NotDeclared("limits::Gone".into()))
         );
         assert_eq!(at("limits"), Err(Unresolved::NotAType));
+    }
+
+    #[test]
+    fn another_schemas_error_is_read_where_it_is_declared() {
+        let copy = || error("Failed", Some("common"));
+        let schemas = vec![
+            schema("common", vec![error("Failed", None)]),
+            schema("api", vec![copy(), error("Gone", Some("nowhere")), error("Own", None)]),
+            // A dependency's says what the schema is called in its own package.
+            schema("p0::common", vec![error("Failed", None)]),
+            schema("p0::api", vec![copy()]),
+        ];
+        let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), ["p0"]);
+        let within = |schema: &str, at: usize| {
+            let from = resolver.scope_of(schema).unwrap();
+            resolver.namespace(resolver.scope_within(from, &schemas[from][at]))
+        };
+        assert_eq!(within("api", 1), "common");
+        assert_eq!(within("api", 2), "api", "a schema that isn't given");
+        assert_eq!(within("api", 3), "api", "its own");
+        assert_eq!(within("p0::api", 1), "p0::common");
     }
 
     #[test]
