@@ -230,19 +230,24 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
     let schema_changes = analyze_package_changes_with(&old_own, &new_own, &facts);
     let mut bump = changes_bump(&schema_changes);
 
-    // A dependency counts only as far as this package reaches into it: the
-    // types its own declarations use or re-export, and what those use,
-    // compared with the same rules, under the dependency's own `wire` and the
+    // A dependency counts only as far as this package reaches into it: what
+    // its own declarations use or re-export, and what those use in turn, in
+    // the same dependency or in another. (One only a dependency depends on is
+    // stored in that one's copy, and isn't read here: core#307.)
+    // Compared with the same rules, under the dependency's own `wire` and the
     // declarations its package sees (its stored config, core#251). A change
     // anywhere else in it doesn't move the version, and adding or removing
     // one is a patch (`analyze_config_changes`).
+    let others: Vec<_> =
+        old_dependencies.values().chain(new_dependencies.values()).map(Vec::as_slice).collect();
+    let reach = reached_by(&[&old_own, &new_own], &others);
     let mut dependency_changes = vec![];
     let names: BTreeSet<&String> = old_dependencies.keys().chain(new_dependencies.keys()).collect();
     for name in names {
-        let before = old_dependencies.get(name).cloned().unwrap_or_default();
-        let after = new_dependencies.get(name).cloned().unwrap_or_default();
-        let reach = reached_by(&[&old_own, &new_own], &[&before, &after]);
-        let (before, after) = (within_reach(&before, &reach), within_reach(&after, &reach));
+        let reached = |dependencies: &BTreeMap<String, Schemas>| {
+            dependencies.get(name).map(|schemas| within_reach(schemas, &reach)).unwrap_or_default()
+        };
+        let (before, after) = (reached(&old_dependencies), reached(&new_dependencies));
         // A dependency's protocols are on its own `wire`, where one is on
         // none stored; the wire entries are the whole package's.
         let facts = WireFacts::of(
