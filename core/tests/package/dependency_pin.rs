@@ -109,10 +109,6 @@ fn resolve_pinned(root: &Path, path: &str, pin: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// What `dependency` made of itself before pins covered config: its
-/// schemas alone. A pin from then.
-const OLD_PIN: &str = "blake3:728e1b2153908105259b94a8d35e91ddf4e589253c8f8c44a1d609545e61f33b";
-
 /// What [`Config::base`] with both profiles and its vectors hashes to now.
 /// If this moves while that input stays the same, the hash scheme changed:
 /// every pin made before is wrong, so it's a new `CONTENT_HASH_SCHEME` and a
@@ -121,21 +117,12 @@ const OLD_PIN: &str = "blake3:728e1b2153908105259b94a8d35e91ddf4e589253c8f8c44a1
 /// its frozen declaration (was `blake3:634d212c…`), and spec 0.17 renamed the
 /// profiles' `kind = "framing"` and `encoding_agreement` (core#341), which
 /// changes both profiles' bytes and so their `profile_hash` (was
-/// `blake3:ac47639a…`; the other pins below moved with it). Scheme v3 left the
-/// schemas' spans out ([`V2_PIN`] before it), and format row 3.24 froze every
-/// fact a declared wire entry's profile states ([`BEFORE_FACTS_PIN`] before it).
+/// `blake3:ac47639a…`). Format row 3.24 froze every fact a declared wire entry's
+/// profile states (was `blake3:b9fb42b4…`).
 const GOLDEN_PIN: &str = "blake3:fc3d2370f687b38e4730cea4acf3ddf671fe7829b0e5f7f834ee3222bcf47c04";
 
-/// The same dependency's pin under scheme v2, which hashed the schemas'
-/// spans, and before `facts` were frozen.
-const V2_PIN: &str = "blake3:32acb6e6f2b37e740be6b9ecf95942ded59cc2b525548c9c403ba232508c5c5b";
-
-/// The same dependency's pin under scheme v3, before declared wire entries froze
-/// their profile's `facts` (format row 3.24).
-const BEFORE_FACTS_PIN: &str = "blake3:b9fb42b439824ccabb88c0773b9cc569f3943fa3bc4f7cfd82dfdee14b533c95";
-
 /// Pin the base dependency, change it with `change`, and it no longer
-/// verifies, and as a plain mismatch rather than an old pin.
+/// verifies.
 fn assert_change_fails_the_pin(what: &str, change: impl FnOnce(&Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("acme");
@@ -146,7 +133,6 @@ fn assert_change_fails_the_pin(what: &str, change: impl FnOnce(&Path)) {
     change(&dir);
     let err = resolve_pinned(tmp.path(), "acme", &pin).expect_err(what);
     assert!(err.contains("hash mismatch"), "{what}: {err}");
-    assert!(!err.contains("older comline"), "{what}: {err}");
 }
 
 #[test]
@@ -284,52 +270,20 @@ fn where_the_dependency_lives_doesnt_change_the_hash() {
 }
 
 #[test]
-fn a_pin_from_before_config_was_covered_says_so() {
+fn a_mismatch_names_the_pin_to_write() {
     let tmp = tempfile::tempdir().unwrap();
     write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
-    let err = resolve_pinned(tmp.path(), "acme", OLD_PIN).expect_err("an old pin can't verify");
-    assert!(
-        err.contains("this pin was made by an older comline"),
-        "{err}"
-    );
-    assert!(
-        err.contains(&format!("hash = \"{GOLDEN_PIN}\"")),
-        "names the pin to write: {err}"
-    );
-    assert!(!err.contains("tampered"), "{err}");
+    let wrong = format!("blake3:{}", "0".repeat(64));
+    let err = resolve_pinned(tmp.path(), "acme", &wrong).expect_err("a wrong pin can't verify");
+    assert!(err.contains("hash mismatch"), "{err}");
+    assert!(err.contains(&format!("declared {wrong}")), "names the pin it has: {err}");
+    // An older comline's pin can't be told from any other wrong one, so every
+    // mismatch says it can be that.
+    assert!(err.contains("an older comline made the pin"), "{err}");
+    assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
 
     // Following it re-pins.
     resolve_pinned(tmp.path(), "acme", GOLDEN_PIN).expect("the new pin verifies");
-
-    // A pin that is neither is the plain mismatch.
-    let wrong = format!("blake3:{}", "0".repeat(64));
-    let err = resolve_pinned(tmp.path(), "acme", &wrong).unwrap_err();
-    assert!(err.contains("hash mismatch"), "{err}");
-    assert!(!err.contains("older comline"), "{err}");
-}
-
-#[test]
-fn a_pin_from_before_spans_were_left_out_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
-    write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
-    let err = resolve_pinned(tmp.path(), "acme", V2_PIN).expect_err("a v2 pin can't verify");
-    assert!(err.contains("this pin was made by an older comline"), "{err}");
-    assert!(err.contains("how the dependency's schemas are laid out"), "{err}");
-    assert!(err.contains("facts its declared wire entries' profiles state"), "{err}");
-    assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
-    assert!(!err.contains("tampered"), "{err}");
-}
-
-#[test]
-fn a_pin_from_before_wire_facts_were_covered_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
-    write(&tmp.path().join("acme"), &Config::base(), HANDSHAKE, true);
-    let err = resolve_pinned(tmp.path(), "acme", BEFORE_FACTS_PIN).expect_err("an old pin can't verify");
-    assert!(err.contains("this pin was made by an older comline"), "{err}");
-    assert!(err.contains("facts its declared wire entries' profiles state"), "{err}");
-    assert!(!err.contains("laid out"), "only the facts are new to it: {err}");
-    assert!(err.contains(&format!("hash = \"{GOLDEN_PIN}\"")), "names the pin to write: {err}");
-    assert!(!err.contains("tampered"), "{err}");
 }
 
 #[test]

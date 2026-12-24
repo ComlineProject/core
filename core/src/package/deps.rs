@@ -162,7 +162,7 @@ pub(crate) fn resolve_with(
         Some(declared) => {
             let computed = format!("blake3:{}", content_hash.to_hex());
             if declared != computed {
-                bail!("{}", mismatch_message(&dep.name, declared, &computed, &context));
+                bail!("{}", mismatch_message(&dep.name, declared, &computed));
             }
         }
         None => {
@@ -579,15 +579,7 @@ fn resolved_version(package_path: &Path) -> String {
 /// input. A pin is a bare `blake3:<hex>`, so the scheme can't be read off
 /// one; the tag is what keeps two schemes from ever producing the same hash
 /// for the same content. Changing what is hashed, or how, means a new tag.
-///
-/// v3 clears the schemas' spans; v2 hashed them, so a pin changed with the
-/// schemas' line endings, blank lines and comments ([`PREVIOUS_SCHEME`]).
 const CONTENT_HASH_SCHEME: &str = "comline-dep-content-v3";
-
-/// The scheme before [`CONTENT_HASH_SCHEME`]: the same content, spans and
-/// all. Kept to recognise a pin made with it (see [`mismatch_message`]),
-/// never to accept one.
-const PREVIOUS_SCHEME: &str = "comline-dep-content-v2";
 
 /// The dependency's content hash: blake3 over [`CONTENT_HASH_SCHEME`] and two
 /// sections, each length-prefixed so the parts can't run into each other.
@@ -607,62 +599,17 @@ const PREVIOUS_SCHEME: &str = "comline-dep-content-v2";
 /// every platform, however the schemas are laid out and wherever the
 /// dependency sits.
 fn hash_frozen_content(context: &ProjectContext) -> Result<Hash> {
-    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared, Facts::Kept)
-}
-
-/// What a pin was made of before declared wire entries froze their profile's
-/// `facts` (format row 3.24): the same, with every `facts` empty, which is
-/// how such a unit was written. Kept to recognise such a pin (see
-/// [`mismatch_message`]), never to accept one.
-fn hash_frozen_content_before_facts(context: &ProjectContext) -> Result<Hash> {
-    hash_content(context, CONTENT_HASH_SCHEME, Spans::Cleared, Facts::Cleared)
-}
-
-/// What a pin was made of under [`PREVIOUS_SCHEME`], which no core that
-/// froze `facts` hashed under: spans kept, every `facts` empty.
-fn hash_frozen_content_v2(context: &ProjectContext) -> Result<Hash> {
-    hash_content(context, PREVIOUS_SCHEME, Spans::Kept, Facts::Cleared)
-}
-
-/// Whether the schemas' spans reach a hash.
-#[derive(Clone, Copy)]
-enum Spans {
-    Cleared,
-    /// Only to recognise pins made before they were cleared.
-    Kept,
-}
-
-/// Whether a declared wire entry's `facts` reach a hash.
-#[derive(Clone, Copy)]
-enum Facts {
-    Kept,
-    /// Only to recognise pins made before they were frozen.
-    Cleared,
-}
-
-fn hash_content(context: &ProjectContext, scheme: &str, spans: Spans, facts: Facts) -> Result<Hash> {
-    use crate::package::config::ir::frozen::FrozenUnit as Config;
-
     let mut input = Vec::new();
-    input.extend_from_slice(scheme.as_bytes());
+    input.extend_from_slice(CONTENT_HASH_SCHEME.as_bytes());
     input.push(0);
-    push_section(&mut input, "schemas", &[schema_units_cbor(context, spans)?]);
+    push_section(&mut input, "schemas", &[schema_units_cbor(context)?]);
 
     let mut config = context
         .config_frozen
         .iter()
         .flatten()
         .filter(|unit| covered_by_pin(unit))
-        .map(|unit| match (facts, unit) {
-            (Facts::Cleared, Config::WireDeclaration { .. }) => {
-                let mut unit = unit.clone();
-                if let Config::WireDeclaration { facts, .. } = &mut unit {
-                    facts.clear();
-                }
-                to_cbor(&unit)
-            }
-            _ => to_cbor(unit),
-        })
+        .map(to_cbor)
         .collect::<Result<Vec<_>>>()?;
     config.sort();
     push_section(&mut input, "config", &config);
@@ -714,83 +661,30 @@ fn push_section(input: &mut Vec<u8>, name: &str, parts: &[Vec<u8>]) {
     }
 }
 
-/// Every schema context's frozen units, as CBOR.
-fn schema_units_cbor(context: &ProjectContext, spans: Spans) -> Result<Vec<u8>> {
+/// Every schema context's frozen units without their spans, as CBOR.
+fn schema_units_cbor(context: &ProjectContext) -> Result<Vec<u8>> {
     let mut all_units = Vec::new();
     for schema_ctx in &context.schema_contexts {
         let schema_ref = schema_ctx.borrow();
         let frozen_ref = schema_ref.frozen_schema.borrow();
         if let Some(units) = frozen_ref.as_ref() {
-            all_units.push(match spans {
-                Spans::Cleared => crate::schema::ir::frozen::identity::without_spans(units),
-                Spans::Kept => units.clone(),
-            });
+            all_units.push(crate::schema::ir::frozen::identity::without_spans(units));
         }
     }
     to_cbor(&all_units)
 }
 
-/// What a pin was made of before [`CONTENT_HASH_SCHEME`]: the schemas alone.
-/// Kept to recognise such a pin (see [`mismatch_message`]), never to accept
-/// one.
-fn hash_frozen_content_v1(context: &ProjectContext) -> Result<Hash> {
-    Ok(Hash::from_bytes(&schema_units_cbor(context, Spans::Kept)?))
-}
-
-/// What a hash mismatch says. An older comline's pin of what was resolved is
-/// told so, and how to re-pin, rather than "tampered":
-/// - made before declared wire entries' `facts` were frozen (row 3.24): only
-///   those are new to it;
-/// - made under [`PREVIOUS_SCHEME`]: it changed with how the schemas are laid
-///   out, and the `facts` are new to it too;
-/// - the schemas-only hash, made before pins covered config (core#252): the
-///   schemas haven't changed, and the pin was never checking the rest.
-///
-/// A pin older than that and for a dependency that has changed since can't be
-/// told from any other wrong pin, and gets the plain mismatch.
-fn mismatch_message(
-    name: &str,
-    declared: &str,
-    computed: &str,
-    context: &ProjectContext,
-) -> String {
-    let made_with = |hash: Result<Hash>| {
-        hash.map(|old| declared == format!("blake3:{}", old.to_hex())).unwrap_or(false)
-    };
-    if made_with(hash_frozen_content_before_facts(context)) {
-        format!(
-            "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
-             facts its declared wire entries' profiles state, which the old ones left unchecked; \
-             its schemas and the rest of its config are the ones that were pinned. Review its \
-             declared wire_entries, then re-pin: in the `{name}` entry of your config.idp, set \
-             hash = \"{computed}\""
-        )
-    } else if made_with(hash_frozen_content_v2(context)) {
-        format!(
-            "dependency '{name}': this pin was made by an older comline, whose pins changed with \
-             how the dependency's schemas are laid out (line endings, blank lines, comments), and \
-             which left the facts its declared wire entries' profiles state unchecked; its schemas \
-             and the rest of its config are the ones that were pinned. Review its declared \
-             wire_entries, then re-pin: in the `{name}` entry of your config.idp, set \
-             hash = \"{computed}\""
-        )
-    } else if made_with(hash_frozen_content_v1(context)) {
-        format!(
-            "dependency '{name}': this pin was made by an older comline. Pins now also cover the \
-             dependency's config (its `wire`, declared wire_entries, `unverified` and `settings`), \
-             which the old ones left unchecked; its schemas are the ones that were pinned. \
-             Review its config.idp, then re-pin: in the `{name}` entry of your config.idp, set \
-             hash = \"{computed}\""
-        )
-    } else {
-        format!(
-            "dependency '{name}': hash mismatch — declared {declared}, resolved to {computed}. \
-             Either the source changed without updating the pin, or something tampered with it. \
-             (A pin made before pins covered the dependency's config is re-pinned the same \
-             way: review what changed, then set hash = \"{computed}\" in the `{name}` entry \
-             of your config.idp.)"
-        )
-    }
+/// What a hash mismatch says: the pin and what was resolved, what can have
+/// made them differ, and the pin to write once that is settled. A pin from a
+/// comline that hashed something else ([`CONTENT_HASH_SCHEME`]) is a mismatch
+/// like any other: a bare hash doesn't say what it was made of.
+fn mismatch_message(name: &str, declared: &str, computed: &str) -> String {
+    format!(
+        "dependency '{name}': hash mismatch — declared {declared}, resolved to {computed}. \
+         Either the source changed without updating the pin, an older comline made the pin, or \
+         something tampered with the source. Review what the dependency is now, then re-pin: in \
+         the `{name}` entry of your config.idp, set hash = \"{computed}\""
+    )
 }
 
 #[cfg(test)]
@@ -1987,8 +1881,8 @@ mod tests {
         assert!(err.to_string().contains("hash mismatch"), "got: {err}");
     }
 
-    /// The hole core#252 closed: what the pin used to hash (the schemas)
-    /// doesn't move when the config does, and what it hashes now does.
+    /// The hole core#252 closed: the schemas' part of a pin doesn't move when
+    /// the config does, and the pin has to.
     #[test]
     fn config_moves_the_content_hash_though_it_left_the_schemas_alone() {
         let profile = r#"{ "name": "com.acme.lines@1", "kind": "envelope", "facts": {
@@ -2019,7 +1913,7 @@ mod tests {
             }
             let context = crate::package::build::compile_package(dir).unwrap();
             (
-                hash_frozen_content_v1(&context).unwrap().to_hex(),
+                schema_units_cbor(&context).unwrap(),
                 hash_frozen_content(&context).unwrap().to_hex(),
             )
         };
@@ -2033,7 +1927,6 @@ mod tests {
             assert_eq!(changed.0, base.0, "{what}: the schemas didn't change");
             assert_ne!(changed.1, base.1, "{what}: the content hash has to");
         }
-        assert_ne!(base.0, base.1, "the schemes can't produce the same hash");
     }
 
     #[test]
