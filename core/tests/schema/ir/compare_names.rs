@@ -184,6 +184,19 @@ fn a_renamed_schema_has_what_it_had() {
     let old = named("one", "", "package::$::");
     let changes = said(&old, &named("first", "", "package::$::"));
     assert_eq!(changes, ["major renamed_namespace", "patch type_respelled", "patch type_respelled"]);
+
+    // The copy of an error it throws is no declaration of its own.
+    let api = |name: &str, throws: &str| {
+        let api = format!("struct Doc {{\n    id: u64\n}}\n\nprotocol P {{\n    function f() -> u64{throws};\n}}\n");
+        version(&[("one", everything.as_str()), (name, &api)])
+    };
+    let changes = said(&api("api", " ! package::one::Failed"), &api("web", ""));
+    assert_eq!(changes, ["major renamed_namespace", "major removed_error", "major removed_thrown_error"]);
+
+    // One that has other things is another schema.
+    let user = version(&[("one", "struct User {\n    id: u64\n}\n")]);
+    let data = version(&[("first", "struct Data {\n    id: u64\n}\n")]);
+    assert_eq!(said(&user, &data), ["major removed_struct", "minor added_struct"]);
 }
 
 // ---- One name, for another thing.

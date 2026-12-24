@@ -512,17 +512,127 @@ fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
     })
 }
 
-/// One version of the package in a comparison: what the names written in it
-/// stand for. Names are compared by the declaration they lead to, never by how
-/// they are written: `Data` and `common::Data` can be one struct, and `User`
-/// in two versions two of them.
+/// What the names written in two versions of a package stand for, for comparing
+/// any of their schemas. Names are compared by the declaration they lead to,
+/// never by how they are written: `Data` and `common::Data` can be one struct,
+/// and `User` in two versions two of them.
+pub struct Names<'a> {
+    old: Resolver<'a>,
+    new: Resolver<'a>,
+    /// The names of the other packages' declarations this one reaches.
+    reach: BTreeSet<String>,
+    /// The namespaces the new version has under another name, and that name:
+    /// of the package's own schemas, and of each dependency's.
+    renamed: Vec<(String, String)>,
+}
+
+/// The schemas a version of a package was compiled with, for [`Names::of`]: its
+/// own, and those of the packages it depends on, by the name each has in it.
+pub type Schemas<'a> = (&'a [Vec<FrozenUnit>], &'a BTreeMap<String, Vec<Vec<FrozenUnit>>>);
+
+impl<'a> Names<'a> {
+    pub fn of(old: Schemas<'a>, new: Schemas<'a>) -> Self {
+        let names = |(own, dependencies): Schemas<'a>| {
+            let schemas = own.iter().chain(dependencies.values().flatten());
+            Resolver::new(schemas.map(Vec::as_slice), dependencies.keys().cloned())
+        };
+        let others: Vec<_> = old.1.values().chain(new.1.values()).map(Vec::as_slice).collect();
+        let reach = reached_by(&[old.0, new.0], &others);
+        let mut renamed = vec![];
+        renamed.extend(renamed_namespace(old.0, new.0, |_| true));
+        for (package, before) in old.1 {
+            let after = new.1.get(package).map_or(&[][..], Vec::as_slice);
+            renamed.extend(renamed_namespace(before, after, |name| reach.contains(name)));
+        }
+        Names { old: names(old), new: names(new), reach, renamed }
+    }
+
+    /// The names of the other packages' declarations this one reaches in
+    /// either version ([`reached_by`]).
+    pub fn reach(&self) -> &BTreeSet<String> {
+        &self.reach
+    }
+
+    /// The changes between `old_schemas` and `new_schemas`, some of the two
+    /// versions' schemas: [`analyze_package_changes_with`], for a package with
+    /// dependencies.
+    ///
+    /// A file whose namespace exists only in `old` is compared against nothing,
+    /// so each of its declarations is a removal; one only in `new`, an addition.
+    /// Pairing by namespace rather than by position means adding, renaming or
+    /// reordering files doesn't pair the wrong schemas. One namespace gone and
+    /// one new holding the same declarations is a rename: reported as one, and
+    /// their contents compared.
+    pub fn compare(
+        &self,
+        old_schemas: &[Vec<FrozenUnit>],
+        new_schemas: &[Vec<FrozenUnit>],
+        facts: &WireFacts,
+    ) -> SchemaChanges {
+        let old = by_namespace(old_schemas);
+        let new = by_namespace(new_schemas);
+        let (old_side, new_side) = (Side::old(self), Side::new(self));
+        let compared = |old_units: &[FrozenUnit], new_units: &[FrozenUnit], namespace: &str| {
+            let context = Context {
+                old: old_side.place(old_units),
+                new: new_side.place(new_units),
+                facts,
+                namespace,
+                respelled: true,
+            };
+            analyze(old_units, new_units, &context)
+        };
+
+        let mut changes = SchemaChanges::default();
+        for (namespace, old_units) in &old {
+            if let Some((from, to)) = self.renamed.iter().find(|(from, _)| from == namespace) {
+                changes.breaking_changes.push(BreakingChange::RenamedNamespace {
+                    old_name: from.clone(),
+                    new_name: to.clone(),
+                });
+                changes.extend(compared(old_units, new[to], to));
+                continue;
+            }
+            let new_units = new.get(namespace).copied().unwrap_or(&[]);
+            changes.extend(compared(old_units, new_units, namespace));
+        }
+        for (namespace, new_units) in &new {
+            let is_rename_target = self.renamed.iter().any(|(_, to)| to == namespace);
+            if !old.contains_key(namespace) && !is_rename_target {
+                changes.extend(compared(&[], new_units, namespace));
+            }
+        }
+        changes
+    }
+}
+
+/// The namespace `new` has under another name, and that name: the one gone and
+/// the one new, where they declare the same names of those that `count`.
+fn renamed_namespace<'a>(
+    old: &'a [Vec<FrozenUnit>],
+    new: &'a [Vec<FrozenUnit>],
+    count: impl Fn(&str) -> bool,
+) -> Option<(String, String)> {
+    let (old, new) = (by_namespace(old), by_namespace(new));
+    let mut gone = old.iter().filter(|(namespace, _)| !new.contains_key(*namespace));
+    let mut added = new.iter().filter(|(namespace, _)| !old.contains_key(*namespace));
+    let (Some((from, before)), None) = (gone.next(), gone.next()) else { return None };
+    let (Some((to, after)), None) = (added.next(), added.next()) else { return None };
+    let names = |units: &'a [FrozenUnit]| -> BTreeSet<&'a str> {
+        units.iter().filter_map(declared_name).filter(|name| count(name)).collect()
+    };
+    let (before, after) = (names(before), names(after));
+    (!before.is_empty() && before == after).then(|| (from.clone(), to.clone()))
+}
+
+/// One version in a comparison.
 struct Side<'a> {
     names: &'a Resolver<'a>,
     /// The names of the other packages' declarations this one reaches.
     reach: &'a BTreeSet<String>,
-    /// A namespace the new version has under another name, and that name
+    /// The namespaces the new version has under another name, and that name
     /// (the old version's side only): what is declared there is the same.
-    renamed: Option<(&'a str, &'a str)>,
+    renamed: &'a [(String, String)],
     /// Worked out when a constant turns out to have changed: [`Self::uses`].
     uses: OnceCell<Uses>,
 }
@@ -537,8 +647,12 @@ struct Uses {
 }
 
 impl<'a> Side<'a> {
-    fn new(names: &'a Resolver<'a>, reach: &'a BTreeSet<String>, renamed: Option<(&'a str, &'a str)>) -> Self {
-        Side { names, reach, renamed, uses: OnceCell::new() }
+    fn old(names: &'a Names<'a>) -> Self {
+        Side { names: &names.old, reach: &names.reach, renamed: &names.renamed, uses: OnceCell::new() }
+    }
+
+    fn new(names: &'a Names<'a>) -> Self {
+        Side { names: &names.new, reach: &names.reach, renamed: &[], uses: OnceCell::new() }
     }
 
     /// What the version's constants are used for, by the package's own schemas
@@ -587,10 +701,8 @@ impl<'a> Side<'a> {
     /// The path of what the schema `namespace` declares as `name`, as the new
     /// version has it.
     fn path(&self, namespace: &str, name: &str) -> String {
-        match self.renamed {
-            Some((from, to)) if from == namespace => protocol_key(to, name),
-            _ => protocol_key(namespace, name),
-        }
+        let renamed = self.renamed.iter().find(|(from, _)| from == namespace);
+        protocol_key(renamed.map_or(namespace, |(_, to)| to), name)
     }
 }
 
@@ -1049,85 +1161,14 @@ pub fn analyze_package_changes(
 /// Analyze changes between two versions of a package, with the wire entries'
 /// facts given ([`WireFacts::of`]), and what a name stands for read among the
 /// schemas compared. A package with dependencies has names that lead out of
-/// them: [`analyze_package_changes_among`].
+/// them: [`Names`].
 pub fn analyze_package_changes_with(
     old_schemas: &[Vec<FrozenUnit>],
     new_schemas: &[Vec<FrozenUnit>],
     facts: &WireFacts,
 ) -> SchemaChanges {
-    let (old_names, new_names) = (own_names(old_schemas), own_names(new_schemas));
-    let (old, new) = ((old_schemas, &old_names), (new_schemas, &new_names));
-    analyze_package_changes_among(old, new, &BTreeSet::new(), facts)
-}
-
-/// What the names in `schemas` stand for, where nothing else is known.
-fn own_names(schemas: &[Vec<FrozenUnit>]) -> Resolver<'_> {
-    Resolver::new(schemas.iter().map(Vec::as_slice), std::iter::empty::<String>())
-}
-
-/// [`analyze_package_changes_with`], each version given with a [`Resolver`]
-/// among all it was compiled with: the package's own schemas and those of the
-/// packages it depends on, of which it reaches what is named in `reach`
-/// ([`reached_by`]). What is compared can be either.
-///
-/// A file whose namespace exists only in `old` is compared against nothing,
-/// so each of its declarations is a removal; one only in `new`, an addition.
-/// Pairing by namespace rather than by position means adding, renaming or
-/// reordering files doesn't pair the wrong schemas. One namespace gone and
-/// one new holding the same declarations is a rename: reported as one, and
-/// their contents compared.
-pub fn analyze_package_changes_among(
-    (old_schemas, old_names): (&[Vec<FrozenUnit>], &Resolver<'_>),
-    (new_schemas, new_names): (&[Vec<FrozenUnit>], &Resolver<'_>),
-    reach: &BTreeSet<String>,
-    facts: &WireFacts,
-) -> SchemaChanges {
-    let old = by_namespace(old_schemas);
-    let new = by_namespace(new_schemas);
-
-    let gone: Vec<&String> = old.keys().filter(|ns| !new.contains_key(*ns)).collect();
-    let added: Vec<&String> = new.keys().filter(|ns| !old.contains_key(*ns)).collect();
-    let renamed = match (gone.as_slice(), added.as_slice()) {
-        ([from], [to]) => {
-            let names = |units: &[FrozenUnit]| build_index(units).into_keys().collect::<BTreeSet<_>>();
-            let (before, after) = (names(old[*from]), names(new[*to]));
-            (!before.is_empty() && before == after).then_some((from.as_str(), to.as_str()))
-        }
-        _ => None,
-    };
-
-    let (old_side, new_side) = (Side::new(old_names, reach, renamed), Side::new(new_names, reach, None));
-    let compared = |old_units: &[FrozenUnit], new_units: &[FrozenUnit], namespace: &str| {
-        let context = Context {
-            old: old_side.place(old_units),
-            new: new_side.place(new_units),
-            facts,
-            namespace,
-            respelled: true,
-        };
-        analyze(old_units, new_units, &context)
-    };
-
-    let mut changes = SchemaChanges::default();
-    for (namespace, old_units) in &old {
-        if let Some((from, to)) = renamed.filter(|(from, _)| from == namespace) {
-            changes.breaking_changes.push(BreakingChange::RenamedNamespace {
-                old_name: from.to_string(),
-                new_name: to.to_string(),
-            });
-            changes.extend(compared(old_units, new[to], to));
-            continue;
-        }
-        let new_units = new.get(namespace).copied().unwrap_or(&[]);
-        changes.extend(compared(old_units, new_units, namespace));
-    }
-    for (namespace, new_units) in &new {
-        let is_rename_target = renamed.is_some_and(|(_, to)| to == namespace);
-        if !old.contains_key(namespace) && !is_rename_target {
-            changes.extend(compared(&[], new_units, namespace));
-        }
-    }
-    changes
+    let none = BTreeMap::new();
+    Names::of((old_schemas, &none), (new_schemas, &none)).compare(old_schemas, new_schemas, facts)
 }
 
 /// Each schema keyed by its namespace. One without a namespace keeps its
@@ -1157,11 +1198,15 @@ pub fn analyze_schema_changes(
         (std::slice::from_ref(&new_schema.to_vec()), &[], &unseen),
     );
     let names = |schema| Resolver::new([schema], std::iter::empty::<String>());
-    let (old_names, new_names) = (names(old_schema), names(new_schema));
     // Two versions of one schema, whatever each calls its namespace.
     let renamed = schema_namespace(old_schema).zip(schema_namespace(new_schema));
-    let reach = BTreeSet::new();
-    let (old_side, new_side) = (Side::new(&old_names, &reach, renamed), Side::new(&new_names, &reach, None));
+    let names = Names {
+        old: names(old_schema),
+        new: names(new_schema),
+        reach: BTreeSet::new(),
+        renamed: renamed.map(|(from, to)| (from.to_string(), to.to_string())).into_iter().collect(),
+    };
+    let (old_side, new_side) = (Side::old(&names), Side::new(&names));
     let context = Context {
         old: old_side.place(old_schema),
         new: new_side.place(new_schema),

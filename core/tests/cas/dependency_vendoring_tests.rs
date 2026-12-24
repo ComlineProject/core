@@ -273,6 +273,66 @@ fn a_dependency_is_reached_through_another() {
     }
 }
 
+/// A schema the dependency renamed, with the consumer following it, is the
+/// dependency's change: what the consumer uses of it is what it was.
+#[test]
+fn a_schema_a_dependency_renamed_has_what_it_had() {
+    use comline_core::compat;
+
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n\nerror Failed {\n    message = \"failed\"\n    thing: Thing\n}\n\nstruct Unused {\n    id: u64\n}\n");
+    let api = |schema: &str| {
+        format!(
+            "use shared_types::{schema}::{{Thing, Failed}}\n\nstruct Doc {{\n    thing: Thing\n}}\n\nprotocol Api {{\n    function get(id: u64) -> Doc ! Failed;\n}}\n"
+        )
+    };
+    write_consumer(&consumer_dir, &api("models"));
+    build(&consumer_dir).unwrap();
+    comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+    // What the consumer doesn't reach can change with it.
+    let models = fs::read_to_string(dep_dir.join("src/models.ids")).unwrap();
+    fs::write(dep_dir.join("src/things.ids"), models.replace("Unused", "Another")).unwrap();
+    fs::remove_file(dep_dir.join("src/models.ids")).unwrap();
+    write_consumer(&consumer_dir, &api("things"));
+    let built = build(&consumer_dir).unwrap();
+
+    let own = built.schema_changes.unwrap_or_default();
+    assert!(own.is_empty(), "{own:?}");
+    let [dependency] = built.dependency_changes.as_slice() else { panic!("{:?}", built.dependency_changes) };
+    assert!(
+        matches!(
+            dependency.changes.breaking_changes.as_slice(),
+            [BreakingChange::RenamedNamespace { old_name, new_name }]
+                if old_name == "shared_types::models" && new_name == "shared_types::things"
+        ) && dependency.changes.new_features.is_empty(),
+        "{dependency:?}"
+    );
+    // Its name isn't on the wire.
+    let facts = compat::facts(&consumer_dir, None).unwrap();
+    assert_eq!(facts.protocols[0].line, "0.1.0");
+}
+
+/// One the consumer reaches nothing of can be called anything.
+#[test]
+fn a_schema_out_of_reach_can_be_renamed() {
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n");
+    fs::write(dep_dir.join("src/internal.ids"), "struct Hidden {\n    id: u64\n}\n").unwrap();
+    write_consumer(&consumer_dir, CONSUMER_SCHEMA);
+    build(&consumer_dir).unwrap();
+    comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+    fs::rename(dep_dir.join("src/internal.ids"), dep_dir.join("src/hidden.ids")).unwrap();
+    let built = build(&consumer_dir).unwrap();
+    assert!(built.dependency_changes.is_empty(), "{:?}", built.dependency_changes);
+    assert_eq!(built.release_bump, VersionBump::None);
+}
+
 /// The type a dependency's alias stands for is the same written either way.
 #[test]
 fn a_dependencys_alias_for_a_type_is_that_type() {
