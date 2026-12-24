@@ -44,8 +44,7 @@ pub mod grammar {
     /// Language declarations - different statement types  
     #[derive(Debug, Clone)]
     pub enum Declaration {
-        Import(Import),  // Legacy - kept for compatibility
-        Use(Use),        // New: use keyword with enhanced features
+        Use(Use),
         Const(Const),
         Struct(Struct),
         Enum(Enum),
@@ -56,17 +55,7 @@ pub mod grammar {
         TypeAlias(TypeAlias),
     }
 
-    // ===== Imports & Constants =====
-
-    /// Import: import identifier (Legacy - for backward compatibility)
-    #[derive(Debug, Clone)]
-    pub struct Import {
-        #[rust_sitter::leaf(text = "import")]
-        _import: (),
-        pub path: ScopedIdentifier,
-    }
-
-    // ===== Use Statements (New Import System) =====
+    // ===== Use Statements =====
 
     /// Use: use path [as alias]
     #[derive(Debug, Clone)]
@@ -1144,12 +1133,6 @@ pub mod grammar {
     }
 
     // Accessor methods for grammar types
-    impl Import {
-        pub fn path(&self) -> String {
-            self.path.text.clone()
-        }
-    }
-
     impl Const {
         pub fn docstring(&self) -> Option<String> {
             self.docstring.as_ref().map(|d| d.joined())

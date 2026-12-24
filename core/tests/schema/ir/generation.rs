@@ -344,10 +344,10 @@ const MIN_VALUE: s8 = -128
     }
 
     #[test]
-    fn test_import_ir() {
-        let code = "import std";
+    fn test_use_ir() {
+        let code = "use std";
         let result = grammar::parse(code);
-        assert!(result.is_ok(), "Failed to parse import");
+        assert!(result.is_ok(), "Failed to parse use");
 
         let ir_units = IncrementalInterpreter::from_source(code);
         assert_eq!(ir_units.len(), 1);
@@ -385,7 +385,7 @@ struct Container {
     #[test]
     fn test_complete_idl_ir() {
         let code = r#"
-import std
+use std
 
 const MAX_USERS: u32 = 100
 

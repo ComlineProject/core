@@ -532,11 +532,6 @@ impl<'p> Scope<'p> {
                     scope.add_use(&resolver, stmt, decl.span);
                     continue;
                 }
-                // The legacy `import path`: its last segment, as it always was.
-                Declaration::Import(import) => {
-                    scope.add_legacy_import(&import.path(), decl.span);
-                    continue;
-                }
                 Declaration::Const(c) => c.name(),
                 Declaration::Struct(s) => s.name(),
                 Declaration::Enum(e) => e.name(),
@@ -554,21 +549,6 @@ impl<'p> Scope<'p> {
 
     fn bind(&mut self, binding: Binding) {
         self.bindings.push(binding);
-    }
-
-    fn add_legacy_import(&mut self, path: &str, span: (usize, usize)) {
-        let path: Vec<String> = path.split("::").map(str::to_string).collect();
-        if let Some(name) = path.last().cloned() {
-            self.bind(Binding {
-                name,
-                kind: Kind::Unknown,
-                path,
-                weak: false,
-                span,
-                single: false,
-                aliased: false,
-            });
-        }
     }
 
     fn add_use(&mut self, resolver: &ImportResolver, stmt: &Use, span: (usize, usize)) {

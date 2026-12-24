@@ -6,13 +6,16 @@ The Comline IDL (Interface Definition Language) uses a modern rust-sitter parser
 
 ## Supported Declarations
 
-### 1. Import
+### 1. Use
 
-Import external modules or definitions:
+Bring in names from another schema or package:
 
 ```idl
-import std
-import my_module
+use std::validators::StringBounds       // one name
+use package::types                      // a schema, used as `types::User`
+use package::types::User as Account     // under another name
+use package::types::{User, Session}     // several names
+use package::types::*                   // every name
 ```
 
 ### 2. Constants
@@ -194,7 +197,7 @@ data - it's just text). **A `///` line only parses immediately before
 something that can carry a docstring** - unlike a plain `//` comment,
 which can go anywhere and is silently discarded, a misplaced `///` (at
 the end of a file, or before a declaration kind with no docstring slot,
-like `use`/`import`) is a parse error. As with annotations, nothing in the
+like `use`) is a parse error. As with annotations, nothing in the
 compiler reads a populated docstring yet - it's captured in the compiled
 schema, but doesn't currently affect generated code.
 
@@ -335,7 +338,7 @@ Single-line comments with `//`:
 
 ```idl
 // This is a comment
-import std // Inline comment
+use std // Inline comment
 
 struct User { // Comment here
     name: string // And here
@@ -380,7 +383,7 @@ a `*` brings in gives way to the rest.
 
 ```idl
 // User management system
-import std
+use std
 
 const MAX_USERS: u32 = 1000
 const DEFAULT_ROLE: string = "user"
@@ -434,7 +437,7 @@ protocol AuthService {
 2. **Group related types**: Keep related structs/enums together
 3. **Document complex types**: Use comments for non-obvious designs
 4. **Consistent naming**: Choose a naming convention and stick to it
-5. **Logical ordering**: Import → Constants → Types → Protocols
+5. **Logical ordering**: Use → Constants → Types → Protocols
 
 ## Grammar Limitations
 

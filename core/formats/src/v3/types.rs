@@ -102,6 +102,8 @@ pub enum VersionBump {
 pub enum SchemaUnit {
     Namespace(String),
     Name(String),
+    /// The resolved path. Before row 3.26 it is as written for the older
+    /// `import` declaration (`package::types::User`), and may name nothing.
     Import(String, Option<String>, (usize, usize)),
     Constant {
         docstring: Option<String>,
