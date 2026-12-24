@@ -6,11 +6,12 @@
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 use comline_core::schema::ir::diff::{
-    analyze_package_changes, analyze_package_changes_with, analyze_schema_changes, SchemaChanges,
+    analyze_package_changes, analyze_package_changes_with, analyze_schema_changes, Names, SchemaChanges,
     WireFacts,
 };
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::unverified::WireEntries;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bump {
@@ -296,9 +297,19 @@ fn renames() {
         units.extend(IncrementalInterpreter::from_source("struct S {\n    a: u32\n}\n"));
         units
     };
-    let changes = analyze_package_changes(&[schema("pkg::a")], &[schema("pkg::b")]);
+    let (old, new) = ([schema("pkg::a")], [schema("pkg::b")]);
+    let changes = analyze_package_changes(&old, &new);
     assert_eq!(kinds(&changes), ["renamed_namespace"]);
     assert_eq!(bump(&changes), Bump::Major);
+
+    // Of two versions' schemas, any can be compared: with one of these left
+    // out, what the other has is removed or added.
+    let none = BTreeMap::new();
+    let names = Names::of((&old, &none), (&new, &none));
+    let compared = |old: &[_], new: &[_]| kinds(&names.compare(old, new, &WireFacts::default()));
+    assert_eq!(compared(&old, &new), ["renamed_namespace"]);
+    assert_eq!(compared(&old, &[]), ["removed_struct"]);
+    assert_eq!(compared(&[], &new), ["added_struct"]);
 }
 
 #[test]

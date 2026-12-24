@@ -583,9 +583,14 @@ impl<'a> Names<'a> {
             analyze(old_units, new_units, &context)
         };
 
+        // A rename has both here: with one of the two left out, what the other
+        // has is removed or added.
+        let renamed: Vec<&(String, String)> =
+            self.renamed.iter().filter(|(from, to)| old.contains_key(from) && new.contains_key(to)).collect();
+
         let mut changes = SchemaChanges::default();
         for (namespace, old_units) in &old {
-            if let Some((from, to)) = self.renamed.iter().find(|(from, _)| from == namespace) {
+            if let Some((from, to)) = renamed.iter().find(|(from, _)| from == namespace) {
                 changes.breaking_changes.push(BreakingChange::RenamedNamespace {
                     old_name: from.clone(),
                     new_name: to.clone(),
@@ -597,7 +602,7 @@ impl<'a> Names<'a> {
             changes.extend(compared(old_units, new_units, namespace));
         }
         for (namespace, new_units) in &new {
-            let is_rename_target = self.renamed.iter().any(|(_, to)| to == namespace);
+            let is_rename_target = renamed.iter().any(|(_, to)| to == namespace);
             if !old.contains_key(namespace) && !is_rename_target {
                 changes.extend(compared(&[], new_units, namespace));
             }
