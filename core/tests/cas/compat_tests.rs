@@ -948,6 +948,51 @@ fn a_package_stating_its_wire_sees_no_change() {
     }
 }
 
+// ---------- what a name leads to ----------
+
+/// Two schemas with the same names, for different things.
+const ONE: &str = "struct User {\n    id: u64\n}\n\nerror Failed {\n    message = \"failed\"\n    code: u32\n}\n";
+const OTHER: &str = "struct User {\n    id: char[max 8]\n}\n\nerror Failed {\n    message = \"failed\"\n    code: u64\n}\n";
+
+/// A package with the schemas `sources`, by name.
+fn package_of(sources: &[(&str, &str)]) -> TempDir {
+    let dir = package("");
+    fs::remove_file(dir.path().join("src/ping.ids")).unwrap();
+    schemas(dir.path(), sources);
+    dir
+}
+
+fn schemas(dir: &Path, sources: &[(&str, &str)]) {
+    for (name, source) in sources {
+        fs::write(dir.join("src").join(name).with_extension("ids"), source).unwrap();
+    }
+}
+
+/// A schema with the `use`s `uses`, whose protocol `Users` answers with `user`.
+fn users(uses: &str, user: &str) -> String {
+    format!("{uses}\n\nprotocol Users {{\n    function get(id: u64) -> {user};\n}}\n")
+}
+
+#[test]
+fn the_shape_hash_is_of_what_the_names_lead_to() {
+    let shape_of = |uses: &str, user: &str| {
+        let dir = package_of(&[("one", ONE), ("other", OTHER), ("api", &users(uses, user))]);
+        build(dir.path()).unwrap();
+        shape(&facts(dir.path()), "Users")
+    };
+    let one = shape_of("use package::one::User", "User");
+    let other = shape_of("use package::other::User", "User");
+    assert_ne!(one, other);
+    // A `use` before it that has a `User` too doesn't bring that one in.
+    for uses in [
+        "use package::one\nuse package::other::User",
+        "use package::one::*\nuse package::other::User",
+        "use package::other::User\nuse package::one",
+    ] {
+        assert_eq!(shape_of(uses, "User"), other, "{uses}");
+    }
+}
+
 // ---------- the working tree's facts, for `comline generation` ----------
 
 fn working(dir: &Path) -> PackageFacts {

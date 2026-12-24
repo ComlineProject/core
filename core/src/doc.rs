@@ -57,6 +57,7 @@ use crate::schema::ir::diff::{
     analyze_package_changes_with, reached_by, within_reach, BreakingChange, Modification,
     NewFeature, Version, WireFacts,
 };
+use crate::schema::ir::resolve::Import;
 use crate::schema::ir::snippet;
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::size::{self, FrozenLookup};
@@ -1020,10 +1021,7 @@ impl Scope<'_> {
         if let Some(found) = self.index.find(&self.namespace, name) {
             return Some(found);
         }
-        self.units.iter().find_map(|unit| {
-            let FrozenUnit::Import(unit_items::Import { path, alias, .. }) = unit else {
-                return None;
-            };
+        Import::in_order(self.units).into_iter().find_map(|Import { path, alias }| {
             if let Some(glob) = path.strip_suffix("::*") {
                 return self
                     .index
@@ -1031,7 +1029,7 @@ impl Scope<'_> {
                     .or_else(|| self.index.path(&format!("{glob}::{name}")));
             }
             let (_, last) = path.rsplit_once("::").unwrap_or(("", path));
-            if alias.as_deref().unwrap_or(last) != name {
+            if alias.unwrap_or(last) != name {
                 return None;
             }
             self.index.path(path)
@@ -1717,6 +1715,28 @@ mod tests {
             .breaking
             .iter()
             .any(|e| matches!(e.change, BreakingChange::AddedOptionalField { .. })));
+    }
+
+    /// A bare name is what its `use` names, whatever else has the name in a
+    /// schema brought in before it: for the link, and for the size.
+    #[test]
+    fn a_bare_name_is_the_item_its_use_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        for uses in [
+            "use package::types\nuse package::people::Customer",
+            "use package::people::Customer\nuse package::types",
+            "use package::types::*\nuse package::people::Customer",
+        ] {
+            let dir = package(&tmp.path().join("shop"), TYPES);
+            std::fs::write(dir.join("src/people.ids"), "struct Customer {\n    age: u8\n}\n").unwrap();
+            let web = format!("{uses}\n\nstruct Call {{\n    from: Customer\n}}\n");
+            std::fs::write(dir.join("src/web.ids"), web).unwrap();
+            let context = crate::package::build::compile_package(&dir).unwrap();
+            let model = model(&context, None);
+            let Unit::Struct { fields, .. } = unit(&model, "web", "Call") else { panic!() };
+            assert_eq!(fields[0].ty, named("Customer", "people"), "{uses}");
+            assert_eq!(sizes_of(&model, "web", "Call"), range("comline.packed@1", 1, 1), "{uses}");
+        }
     }
 
     /// Only what the package reaches of `std` is listed, apart from its
