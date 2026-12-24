@@ -113,6 +113,31 @@ fn lines_move_only_for_the_protocol_that_breaks() {
     assert_reproducible(dir.path());
 }
 
+/// What a protocol uses under another name is the thing it stands for, when
+/// that is what changes.
+#[test]
+fn a_line_moves_with_what_is_behind_another_name() {
+    let one = "struct User {\n    id: u64\n}\n";
+    let mid = "use package::one::User as Person\n\ntype Entry = Person\n";
+    for (uses, user) in [
+        ("use package::one::User as Person", "Person"),
+        ("use package::one as people", "people::User"),
+        // The other name is another schema's.
+        ("use package::mid", "mid::Entry"),
+    ] {
+        let dir = package(&format!("{uses}\n\nprotocol Users {{\n    function get(id: u64) -> {user};\n}}\n"));
+        let schema = |name: &str, source: &str| fs::write(dir.path().join("src").join(name), source).unwrap();
+        schema("one.ids", one);
+        schema("mid.ids", mid);
+        build(dir.path()).unwrap();
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        schema("one.ids", &one.replace("id: u64", "id: char[max 8]"));
+        build(dir.path()).unwrap();
+        assert_reproducible(dir.path());
+        assert_eq!(line(&facts(dir.path()), "Users"), "0.2.0", "{uses}");
+    }
+}
+
 #[test]
 fn a_function_removed_and_added_again_starts_again() {
     let dir = package(V1);
