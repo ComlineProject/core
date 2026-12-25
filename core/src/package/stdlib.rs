@@ -7,12 +7,9 @@
 // exactly as it would without it. No filesystem and no network: the playground
 // and the language server get the same std as the CLI.
 
-// Standard Uses
-use std::collections::HashMap;
-
 // Crate Uses
 use crate::schema::idl::grammar::Declaration;
-use crate::schema::ir::compiler::import_resolver::ImportResolver;
+use crate::schema::ir::compiler::import_resolver::resolve_path;
 use crate::schema::ir::compiler::references::names_written;
 
 /// The namespace every std schema lives under.
@@ -65,15 +62,13 @@ fn std_imports(namespace: &[String], source: &str) -> Vec<Vec<String>> {
     let Ok(document) = crate::schema::idl::parse::parse_schema(source) else {
         return vec![];
     };
-    let resolver = ImportResolver::new(vec![], HashMap::new(), None);
     let mut targets: Vec<Vec<String>> = document
         .0
         .iter()
         .filter_map(|decl| match &decl.value {
-            Declaration::Use(use_stmt) => resolver.resolve_namespace(&use_stmt.path, namespace).ok(),
+            Declaration::Use(use_stmt) => Some(resolve_path(&use_stmt.path, namespace, None).absolute_namespace),
             _ => None,
         })
-        .map(|resolved| resolved.absolute_namespace)
         .filter(|target| target.first().map(String::as_str) == Some(NAMESPACE))
         .collect();
     // A full path needs no `use`, whatever it names: `std::http::Request`,

@@ -767,6 +767,12 @@ mod across {
             &root.join("rules/src/boxes.ids"),
             "use package::units\n\ntype Label = char[max units::size::MAX]\n\nerror Full {\n    message = \"full\"\n    size: units::size::Size = units::size::MAX\n}\n",
         );
+        // One is named like its package.
+        write(&root.join("rules/src/rules.ids"), "use package::words\n\nstruct Rule {\n    word: words::Word\n}\n");
+        write(
+            &root.join("rules/src/words.ids"),
+            "use parent::limits\n\ntype Word = char[max limits::LIMIT]\n\nerror Unknown {\n    message = \"unknown\"\n    most: u32 = limits::LIMIT\n}\n",
+        );
         // What `rules`' `package::limits` and `package::units` are not.
         write(&root.join("app/src/limits.ids"), "const LIMIT: u32 = 400\n");
         write(&root.join("app/src/units/size.ids"), "const MAX: u32 = 400\n\ntype Size = bool\n");
@@ -810,6 +816,17 @@ mod across {
         let (types, others) = names_in_last(&units(&project, "api"));
         assert_eq!(types, ["rules::units::size::Size"]);
         assert_eq!(others, ["rules::units::size::MAX"]);
+        let error = app(&api.replace("abcdefgh", "abcdefghi")).err().expect("9 characters");
+        assert!(error.contains("the type holds at most 8"), "{error}");
+    }
+
+    /// `parent::limits` in `rules::words` is `rules::limits`, and nothing of
+    /// `rules::rules`.
+    #[test]
+    fn a_dependency_may_have_a_schema_of_its_own_name() {
+        let api = "use rules::words\n\nstruct Doc {\n    word: words::Word = \"abcdefgh\"\n}\n\nprotocol P {\n    function f(id: u64) -> u64 ! words::Unknown;\n}\n";
+        let project = app(api).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(names_in_last(&units(&project, "api")).1, ["rules::limits::LIMIT"]);
         let error = app(&api.replace("abcdefgh", "abcdefghi")).err().expect("9 characters");
         assert!(error.contains("the type holds at most 8"), "{error}");
     }

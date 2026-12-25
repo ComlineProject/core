@@ -2,15 +2,13 @@
 // Handles resolving imports from same package, stdlib, and external dependencies
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use crate::package::config::dependency::DependencyConfig;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::stdlib;
-use crate::schema::idl::constants::SCHEMA_EXTENSION;
-use crate::schema::idl::grammar::{Const, Declaration, RelativePrefix, Type, UsePath};
+use crate::schema::idl::grammar::{Const, Declaration, Type, UsePath};
 use crate::schema::ir::compiler::references::{declaration_of, Scope};
 use crate::schema::ir::context::SchemaContext;
 use crate::utils::text::closest;
@@ -33,398 +31,55 @@ const UNRESOLVED: DiagnosticCode = DiagnosticCode::error("import::unresolved");
 pub const BARE_OWN_SCHEMA_PATH: DiagnosticCode =
     DiagnosticCode::error("import::bare-own-schema-path");
 
-/// Resolved import information
+/// What a `use` path points at.
 #[derive(Debug, Clone)]
 pub struct ResolvedImport {
-    /// Absolute namespace of the import
+    /// Its path from the root: a schema's namespace, and what it names there
+    /// after it, if anything.
     pub absolute_namespace: Vec<String>,
-    
-    /// Path to the schema file (if external)
-    pub schema_path: Option<PathBuf>,
-    
-    /// Symbols to import (empty = all)
+
+    /// The names it lists there, `*` for all of them. Empty for a path on its
+    /// own.
     pub symbols: Vec<String>,
-    
-    /// Alias if specified
-    pub alias: Option<String>,
 }
 
-/// Import resolver - resolves use statements to absolute namespaces
-#[derive(Debug)]
-pub struct ImportResolver {
-    /// Current package namespace (e.g., ["mypackage"])
-    package_namespace: Vec<String>,
-    
-    /// Map of external dependencies: name -> root path
-    dependencies: HashMap<String, PathBuf>,
-    
-    /// Standard library root path
-    stdlib_root: Option<PathBuf>,
+/// What `use_path` points at, written in the schema `current_namespace`: of
+/// `dependency`, or of the project's own.
+pub fn resolve_path(
+    use_path: &UsePath,
+    current_namespace: &[String],
+    dependency: Option<&str>,
+) -> ResolvedImport {
+    let (written, names) = use_path.split();
+    let owned = |parts: Vec<&str>| parts.into_iter().map(String::from).collect::<Vec<_>>();
+    ResolvedImport {
+        absolute_namespace: from_root(&owned(written), current_namespace, dependency),
+        symbols: owned(names.unwrap_or_default()),
+    }
 }
 
-impl ImportResolver {
-    /// Create a new import resolver for a package
-    pub fn new(
-        package_namespace: Vec<String>,
-        dependencies: HashMap<String, PathBuf>,
-        stdlib_root: Option<PathBuf>,
-    ) -> Self {
-        Self {
-            package_namespace,
-            dependencies,
-            stdlib_root,
-        }
-    }
-    
-    /// Resolve a use path to absolute namespace
-    pub fn resolve(
-        &self,
-        use_path: &UsePath,
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        match use_path {
-            UsePath::Absolute(scoped) => {
-                self.resolve_absolute(scoped.to_string(), current_namespace)
-            }
-            UsePath::Relative(rel) => {
-                self.resolve_relative(rel, current_namespace)
-            }
-            UsePath::Glob(glob) => {
-                self.resolve_glob(&glob.path.to_string(), current_namespace)
-            }
-            UsePath::Multi(multi) => {
-                let items: Vec<String> = multi.items.iter().map(|i| i.text.clone()).collect();
-                self.resolve_multi(&multi.path.to_string(), &items, current_namespace)
-            }
-            UsePath::RelativeGlob(glob) => {
-                self.resolve_relative_glob(&glob.prefix, current_namespace)
-            }
-            UsePath::RelativeMulti(multi) => {
-                let items: Vec<String> = multi.items.iter().map(|i| i.text.clone()).collect();
-                self.resolve_relative_multi(&multi.prefix, &items, current_namespace)
-            }
-        }
-    }
+/// Whether `segment` starts a path that is relative to the schema that writes
+/// it. The first of any other is `std` or a dependency.
+pub(crate) fn is_prefix(segment: &str) -> bool {
+    matches!(segment, "self" | "parent" | "package")
+}
 
-    /// The pure subset of [`resolve`](Self::resolve): just the namespace a
-    /// `use` path points at, with no `schema_path`/dependency decoration -
-    /// callable with no `ProjectContext` at all, unlike `resolve_use_to_schema`.
-    /// The language server uses this directly (it never loads a full
-    /// `ProjectContext` for an open file).
-    ///
-    /// Differs from `resolve` in exactly one case: an absolute `std::`-rooted
-    /// path still resolves here even with no `stdlib_root` configured (where
-    /// `resolve` hard-errors) - a strictly better contract for a caller that
-    /// only wants the namespace, not a schema it can load from disk.
-    ///
-    /// `ImportResolver` lives under `schema::ir::compiler`, a tree that
-    /// otherwise means "needs a `ProjectContext`"; this method is the one
-    /// exception, not a sign the type should move.
-    pub fn resolve_namespace(
-        &self,
-        use_path: &UsePath,
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        match use_path {
-            UsePath::Absolute(scoped) => {
-                let parts = Self::split_absolute(&scoped.to_string())?;
-                match self.try_resolve_relative_prefix(&parts, current_namespace) {
-                    Some(result) => result,
-                    None => Ok(ResolvedImport {
-                        absolute_namespace: parts,
-                        schema_path: None,
-                        symbols: vec![],
-                        alias: None,
-                    }),
-                }
-            }
-            UsePath::Relative(rel) => {
-                self.resolve_relative(rel, current_namespace)
-            }
-            UsePath::Glob(glob) => {
-                self.resolve_glob(&glob.path.to_string(), current_namespace)
-            }
-            UsePath::Multi(multi) => {
-                let items: Vec<String> = multi.items.iter().map(|i| i.text.clone()).collect();
-                self.resolve_multi(&multi.path.to_string(), &items, current_namespace)
-            }
-            UsePath::RelativeGlob(glob) => {
-                self.resolve_relative_glob(&glob.prefix, current_namespace)
-            }
-            UsePath::RelativeMulti(multi) => {
-                let items: Vec<String> = multi.items.iter().map(|i| i.text.clone()).collect();
-                self.resolve_relative_multi(&multi.prefix, &items, current_namespace)
-            }
-        }
-    }
-
-    /// Split a `::`-joined absolute path into its segments.
-    fn split_absolute(path: &str) -> Result<Vec<String>, String> {
-        let parts: Vec<String> = path.split("::").map(|s| s.to_string()).collect();
-
-        if parts.is_empty() {
-            return Err("Empty import path".to_string());
-        }
-
-        Ok(parts)
-    }
-
-    /// If `parts`' first segment is `self`/`parent`/`package`, resolve it
-    /// as such against `current_namespace`; `None` for a genuine absolute
-    /// path, leaving the caller to decide what to do with it.
-    ///
-    /// This check belongs here, not in the grammar, because `self::`/
-    /// `parent::`/`package::` text parses as `UsePath::Absolute`, never
-    /// `UsePath::Relative`: `RelativePrefix`'s short keyword leaves always
-    /// lose the lexer's longest-match tie-break against `ScopedIdentifier`'s
-    /// own regex, which greedily matches `self::Profile` as one token.
-    /// Fixing that in the grammar needs restructuring `ScopedIdentifier`'s
-    /// shape, which (prototyped, then reverted) breaks `GlobPath`'s
-    /// trailing `::*` and `MultiPath`'s trailing `::{...}` in ways that
-    /// didn't resolve cleanly - too invasive for the actual payoff here.
-    /// This resolver-level check gets the same correct resolution without
-    /// touching the grammar at all.
-    fn try_resolve_relative_prefix(
-        &self,
-        parts: &[String],
-        current_namespace: &[String],
-    ) -> Option<Result<ResolvedImport, String>> {
-        let prefix = match parts[0].as_str() {
-            "self" => RelativePrefix::Self_,
-            "parent" => RelativePrefix::Parent,
-            "package" => RelativePrefix::Package,
-            _ => return None,
-        };
-        Some(self.resolve_relative_prefix(&prefix, &parts[1..], current_namespace))
-    }
-
-    /// Resolve absolute path (e.g., `std::http::Request` or a dependency's
-    /// `shared::models::Thing`). A package's own schemas are reached only
-    /// through `package::`, `parent::` or `self::`: what falls through to
-    /// "the same package" below is the resolver's reading of a bare path, and
-    /// [`check_imports`] refuses it where it reaches one of them.
-    fn resolve_absolute(
-        &self,
-        path: String,
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        let parts = Self::split_absolute(&path)?;
-
-        if let Some(result) = self.try_resolve_relative_prefix(&parts, current_namespace) {
-            return result;
-        }
-
-        // A stdlib import (std::) loads from `stdlib_root` when one is given.
-        // Without one it's an ordinary path: builds merge the embedded std's
-        // schemas under `std` (see `package::stdlib`).
-        if parts[0] == "std" && self.stdlib_root.is_some() {
-            return self.resolve_stdlib(&parts);
-        }
-        
-        // Check if it's an external dependency
-        if let Some(dep_path) = self.dependencies.get(&parts[0]) {
-            let mut schema_path = dep_path.clone();
-            for part in &parts[1..] {
-                schema_path.push(part);
-            }
-            schema_path.set_extension(SCHEMA_EXTENSION);
-
-            return Ok(ResolvedImport {
-                absolute_namespace: parts,
-                schema_path: Some(schema_path),
-                symbols: vec![],
-                alias: None,
-            });
-        }
-        
-        // Neither `std` nor a dependency: a bare path, which names a schema of
-        // the same package when there is one (already loaded as a SchemaContext
-        // in the ProjectContext being compiled, so no schema_path is needed to
-        // load it from disk; see `resolve_use_to_schema` below for how it's
-        // located). `check_imports` makes that an error
-        // (`import::bare-own-schema-path`): own schemas are reached through
-        // `package::`, `parent::` or `self::`.
-        Ok(ResolvedImport {
-            absolute_namespace: parts,
-            schema_path: None,
-            symbols: vec![],
-            alias: None,
-        })
-    }
-    
-    /// Resolve relative path (e.g., parent::common or self::utils). Dead
-    /// through real parsing today - see `try_resolve_relative_prefix`'s
-    /// doc - but kept because `RelativePath`/`RelativePrefix` are still
-    /// real grammar productions, and because the actual resolution logic
-    /// lives in the shared `resolve_relative_prefix`, not here.
-    fn resolve_relative(
-        &self,
-        rel: &crate::schema::idl::grammar::RelativePath,
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        let rest: Vec<String> =
-            rel.path.to_string().split("::").map(|s: &str| s.to_string()).collect();
-        self.resolve_relative_prefix(&rel.prefix, &rest, current_namespace)
-    }
-
-    /// Resolve `prefix`'s meaning (current namespace / one level up / the
-    /// package root) plus the remaining path segments against
-    /// `current_namespace`. The one place this logic lives - both
-    /// `resolve_relative` (the grammar's own, currently-unreachable
-    /// `RelativePath`) and `try_resolve_relative_prefix` (what
-    /// `self::`/`parent::`/`package::` actually parses as today) resolve
-    /// through here, so they can never disagree.
-    fn resolve_relative_prefix(
-        &self,
-        prefix: &RelativePrefix,
-        rest: &[String],
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        let mut absolute = current_namespace.to_vec();
-
-        match prefix {
-            RelativePrefix::Self_ => {
-                // self:: means current namespace
-                // Keep absolute as is
-            }
-            RelativePrefix::Parent => {
-                // parent:: means go up one level
-                if absolute.is_empty() {
-                    return Err("Cannot use parent:: from root namespace".to_string());
-                }
-                absolute.pop();
-            }
-            RelativePrefix::Package => {
-                // package:: means the package root
-                absolute = self.package_namespace.clone();
-            }
-        }
-
-        absolute.extend(rest.iter().cloned());
-
-        Ok(ResolvedImport {
-            absolute_namespace: absolute,
-            schema_path: None,
-            symbols: vec![],
-            alias: None,
-        })
-    }
-
-    /// Resolve a glob straight after a prefix (`parent::*`): every name in the
-    /// namespace the prefix points at.
-    fn resolve_relative_glob(
-        &self,
-        prefix: &RelativePrefix,
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        Ok(ResolvedImport {
-            symbols: vec!["*".to_string()], // Glob marker
-            ..self.resolve_relative_prefix(prefix, &[], current_namespace)?
-        })
-    }
-
-    /// Resolve a multi-import straight after a prefix (`parent::{A, B}`).
-    fn resolve_relative_multi(
-        &self,
-        prefix: &RelativePrefix,
-        items: &[String],
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        Ok(ResolvedImport {
-            symbols: items.to_vec(),
-            ..self.resolve_relative_prefix(prefix, &[], current_namespace)?
-        })
-    }
-
-    /// Resolve stdlib import (e.g., std::http::Request)
-    fn resolve_stdlib(&self, parts: &[String]) -> Result<ResolvedImport, String> {
-        if let Some(stdlib_root) = &self.stdlib_root {
-            // Build path to stdlib schema
-            let mut schema_path = stdlib_root.clone();
-            for part in &parts[1..] {  // Skip "std"
-                schema_path.push(part);
-            }
-            schema_path.set_extension(SCHEMA_EXTENSION);
-            
-            Ok(ResolvedImport {
-                absolute_namespace: parts.to_vec(),
-                schema_path: Some(schema_path),
-                symbols: vec![],
-                alias: None,
-            })
-        } else {
-            Err("Standard library not configured".to_string())
-        }
-    }
-    
-    /// The namespace a glob's or multi-import's path names: its segments,
-    /// with a leading `self`/`parent`/`package` resolved against
-    /// `current_namespace` the way an absolute path's is, so
-    /// `use parent::common::*` and `use parent::common::{A, B}` point where
-    /// `use parent::common::A` does.
-    fn path_namespace(&self, path: &str, current_namespace: &[String]) -> Result<Vec<String>, String> {
-        let parts = Self::split_absolute(path)?;
-        match self.try_resolve_relative_prefix(&parts, current_namespace) {
-            Some(resolved) => Ok(resolved?.absolute_namespace),
-            None => Ok(parts),
-        }
-    }
-
-    /// Resolve glob import (e.g., mypackage::types::*)
-    fn resolve_glob(&self, path: &str, current_namespace: &[String]) -> Result<ResolvedImport, String> {
-        Ok(ResolvedImport {
-            absolute_namespace: self.path_namespace(path, current_namespace)?,
-            schema_path: None,
-            symbols: vec!["*".to_string()], // Glob marker
-            alias: None,
-        })
-    }
-
-    /// Resolve multi-import (e.g., mypackage::{User, Post})
-    fn resolve_multi(
-        &self,
-        path: &str,
-        items: &[String],
-        current_namespace: &[String],
-    ) -> Result<ResolvedImport, String> {
-        Ok(ResolvedImport {
-            absolute_namespace: self.path_namespace(path, current_namespace)?,
-            schema_path: None,
-            symbols: items.to_vec(),
-            alias: None,
-        })
-    }
-    
-    /// Load a schema from a resolved import
-    /// Returns the parsed schema document
-    pub fn load_schema(
-        &self,
-        resolved: &ResolvedImport,
-    ) -> Result<crate::schema::idl::grammar::Document, String> {
-        // If we have a schema_path, load from filesystem
-        if let Some(path) = &resolved.schema_path {
-            let source = std::fs::read_to_string(path)
-                .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-            
-            match crate::schema::idl::parse::parse_schema(&source) {
-                Ok(doc) => Ok(doc),
-                Err(diagnostics) => Err(diagnostics
-                    .iter()
-                    .map(|d| crate::diagnostics::render(d, &path.to_string_lossy(), &source))
-                    .collect::<Vec<_>>()
-                    .join("\n")),
-            }
-        } else {
-            // Same-package imports have no schema_path because the schema is
-            // already loaded into the compiling ProjectContext's schema_contexts
-            // (see `resolve_use_to_schema`) - there's nothing to load from disk.
-            Err(format!(
-                "Cannot load schema for {:?} - it should already be part of the \
-                 current package's ProjectContext",
-                resolved.absolute_namespace
-            ))
-        }
-    }
+/// The path `written` in the schema `namespace`, from the root of the project.
+/// A `dependency`'s schemas sit under its name there, so what `package::s0` is
+/// in `p0::s1` is `p0::s0`.
+pub(crate) fn from_root(
+    written: &[String],
+    namespace: &[String],
+    dependency: Option<&str>,
+) -> Vec<String> {
+    let package: Vec<String> = dependency.into_iter().map(String::from).collect();
+    let start = match (written[0].as_str(), namespace) {
+        ("self", _) => namespace,
+        ("parent", [above @ .., _]) => above,
+        ("package", _) => &package,
+        _ => return written.to_vec(),
+    };
+    [start, &written[1..]].concat()
 }
 
 /// Result of resolving a `use` declaration against a [`ProjectContext`].
@@ -435,7 +90,7 @@ pub struct ResolvedUseTarget {
     /// Remaining path segments after the matched schema's namespace - empty for
     /// a whole-schema import, or the imported symbol's name/path otherwise.
     pub remaining: Vec<String>,
-    /// The raw resolution result (absolute namespace, schema_path, symbols, alias).
+    /// The path itself, and the names it lists.
     pub resolved: ResolvedImport,
 }
 
@@ -447,27 +102,11 @@ pub struct ResolvedUseTarget {
 /// use the exact same resolution logic.
 pub fn resolve_use_to_schema(
     project_context: &ProjectContext,
-    resolver: &ImportResolver,
     current_namespace: &[String],
     use_path: &UsePath,
-) -> Result<ResolvedUseTarget, String> {
-    let mut resolved = resolver.resolve(use_path, current_namespace)?;
-
-    // A dependency's schemas sit under its name in the consumer's project,
-    // but what they `use` is written against the dependency's own package:
-    // `use package::s0` in `p0::s1` is `p0::s0`, not the consumer's `s0`, and
-    // so where `s0` is a directory of schemas. A bare path is tried in its own
-    // package first; one that matches nothing there (`std::...`) resolves as
-    // written.
-    if let Some(dependency) = dependency_of(project_context, current_namespace) {
-        let mut within = vec![dependency.clone()];
-        within.extend(resolved.absolute_namespace.iter().cloned());
-        if from_package(use_path)
-            || project_context.find_schema_by_import_namespace_parts(&within).is_some()
-        {
-            resolved.absolute_namespace = within;
-        }
-    }
+) -> ResolvedUseTarget {
+    let dependency = dependency_of(project_context, current_namespace);
+    let resolved = resolve_path(use_path, current_namespace, dependency.as_deref());
 
     // Longest-prefix match against known schema namespaces: this naturally
     // handles both whole-schema imports (`use pkg::types;`) and single-symbol
@@ -479,7 +118,7 @@ pub fn resolve_use_to_schema(
         None => (None, vec![]),
     };
 
-    Ok(ResolvedUseTarget { schema, remaining, resolved })
+    ResolvedUseTarget { schema, remaining, resolved }
 }
 
 /// The dependency a schema of `namespace` belongs to (its first segment, as
@@ -915,19 +554,8 @@ pub(crate) fn importable_names(schema_context: &SchemaContext) -> Vec<String> {
 /// relative. A bare path's first segment is `std`, a dependency's name, or
 /// (the error [`BARE_OWN_SCHEMA_PATH`]) one of the package's own schemas.
 pub fn absolute_first_segment(use_path: &UsePath) -> Option<&str> {
-    let path = match use_path {
-        UsePath::Absolute(scoped) => scoped.as_str(),
-        UsePath::Glob(glob) => glob.path.as_str(),
-        UsePath::Multi(multi) => multi.path.as_str(),
-        UsePath::Relative(_) | UsePath::RelativeGlob(_) | UsePath::RelativeMulti(_) => return None,
-    };
-    let first = path.split("::").next().unwrap_or(path);
-    (!matches!(first, "self" | "parent" | "package")).then_some(first)
-}
-
-/// Whether a `use` path is written from the root of the package: `package::…`.
-fn from_package(use_path: &UsePath) -> bool {
-    written_path(use_path).split("::").next() == Some(RelativePrefix::Package.keyword())
+    let first = use_path.split().0[0];
+    (!is_prefix(first)).then_some(first)
 }
 
 /// Whether `parts` is a namespace that has no schema of its own: a
@@ -952,19 +580,12 @@ pub(crate) fn is_namespace(
 
 /// A `use` path as it is written, without its alias.
 fn written_path(use_path: &UsePath) -> String {
-    match use_path {
-        UsePath::Absolute(scoped) => scoped.to_string(),
-        UsePath::Relative(rel) => format!("{}::{}", rel.prefix.keyword(), rel.path.as_str()),
-        UsePath::Glob(glob) => format!("{}::*", glob.path.as_str()),
-        UsePath::Multi(multi) => {
-            let items: Vec<&str> = multi.items.iter().map(|item| item.text.as_str()).collect();
-            format!("{}::{{{}}}", multi.path.as_str(), items.join(", "))
-        }
-        UsePath::RelativeGlob(glob) => format!("{}::*", glob.prefix.keyword()),
-        UsePath::RelativeMulti(multi) => {
-            let items: Vec<&str> = multi.items.iter().map(|item| item.text.as_str()).collect();
-            format!("{}::{{{}}}", multi.prefix.keyword(), items.join(", "))
-        }
+    let (path, names) = use_path.split();
+    let path = path.join("::");
+    match names.as_deref() {
+        None => path,
+        Some(["*"]) => format!("{path}::*"),
+        Some(names) => format!("{path}::{{{}}}", names.join(", ")),
     }
 }
 
@@ -1074,7 +695,6 @@ pub fn check_imports(
         .filter_map(|schema| schema.borrow().namespace.first().cloned())
         .collect();
 
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
     let mut errors = Vec::new();
 
     // The schema's text, for the fix a bare path to an own schema carries.
@@ -1096,13 +716,7 @@ pub fn check_imports(
             span: Some(decl.span),
         };
 
-        let target = match resolve_use_to_schema(project_context, &resolver, current_namespace, &use_stmt.path) {
-            Ok(target) => target,
-            Err(message) => {
-                errors.push(unresolved(message));
-                continue;
-            }
-        };
+        let target = resolve_use_to_schema(project_context, current_namespace, &use_stmt.path);
         let first = target.resolved.absolute_namespace.first().map(String::as_str).unwrap_or_default();
 
         let Some(schema) = &target.schema else {
@@ -1240,159 +854,38 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_parent() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        // parent:: from mypackage::users::models should go to mypackage::users
-        let current_ns =
-            vec!["mypackage".to_string(), "users".to_string(), "models".to_string()];
-
-        let path = parse_use_path("use parent::common");
-        let resolved = resolver
-            .resolve(&path, &current_ns)
-            .expect("parent:: should resolve");
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "users".to_string(), "common".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_self_via_resolve() {
-        // `self::Profile` parses as `UsePath::Absolute` (see
-        // `try_resolve_relative_prefix`'s doc), not `UsePath::Relative` -
-        // this exercises the real compiler entry point (`resolve`, not
-        // `resolve_namespace`) end to end.
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns = vec!["mypackage".to_string(), "users".to_string()];
-
-        let path = parse_use_path("use self::Profile");
-        let resolved = resolver.resolve(&path, &current_ns).expect("self:: should resolve");
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "users".to_string(), "Profile".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_package_via_resolve() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns =
-            vec!["mypackage".to_string(), "deeply".to_string(), "nested".to_string()];
-
-        let path = parse_use_path("use package::types::User");
-        let resolved = resolver.resolve(&path, &current_ns).expect("package:: should resolve");
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "types".to_string(), "User".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_parent_from_root_namespace_errors() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let path = parse_use_path("use parent::common");
-        assert!(resolver.resolve(&path, &[]).is_err());
-    }
-
-    #[test]
-    fn resolve_namespace_self() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns = vec!["mypackage".to_string(), "users".to_string()];
-
-        let path = parse_use_path("use self::Profile");
-        let resolved = resolver.resolve_namespace(&path, &current_ns).unwrap();
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "users".to_string(), "Profile".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_namespace_parent() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns =
-            vec!["mypackage".to_string(), "users".to_string(), "models".to_string()];
-
-        let path = parse_use_path("use parent::common");
-        let resolved = resolver.resolve_namespace(&path, &current_ns).unwrap();
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "users".to_string(), "common".to_string()]
-        );
-    }
-
-    #[test]
-    fn relative_prefixes_resolve_in_globs_and_multi_imports() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns =
-            vec!["mypackage".to_string(), "users".to_string(), "models".to_string()];
-        let common = vec!["mypackage".to_string(), "users".to_string(), "common".to_string()];
-
-        for source in ["use parent::common::*", "use parent::common::{Error, Other}"] {
-            let path = parse_use_path(source);
-            for resolved in [
-                resolver.resolve(&path, &current_ns).unwrap(),
-                resolver.resolve_namespace(&path, &current_ns).unwrap(),
-            ] {
-                assert_eq!(resolved.absolute_namespace, common, "{source}");
-            }
-        }
-
-        // With a segment after the prefix it's one `ScopedIdentifier` like any
-        // path (a bare prefix has its own productions, see below).
-        let path = parse_use_path("use self::nested::{Profile, Avatar}");
-        let resolved = resolver.resolve(&path, &current_ns).unwrap();
-        let mut nested = current_ns.clone();
-        nested.push("nested".to_string());
-        assert_eq!(resolved.absolute_namespace, nested);
-        assert_eq!(resolved.symbols, vec!["Profile".to_string(), "Avatar".to_string()]);
-
-        let path = parse_use_path("use package::types::*");
-        let resolved = resolver.resolve(&path, &current_ns).unwrap();
-        assert_eq!(resolved.absolute_namespace, vec!["mypackage".to_string(), "types".to_string()]);
-        assert_eq!(resolved.symbols, vec!["*".to_string()]);
-    }
-
-    #[test]
-    fn a_bare_prefix_before_a_glob_or_multi_import_resolves() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns =
-            vec!["mypackage".to_string(), "users".to_string(), "models".to_string()];
-        let strings = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>();
-
+    fn a_path_is_read_from_the_schema_that_writes_it() {
+        let here = ["app", "users", "models"].map(String::from);
         let cases = [
-            ("use self::*", strings(&["mypackage", "users", "models"]), strings(&["*"])),
-            ("use parent::*", strings(&["mypackage", "users"]), strings(&["*"])),
-            ("use package::*", strings(&["mypackage"]), strings(&["*"])),
-            ("use self::{A}", strings(&["mypackage", "users", "models"]), strings(&["A"])),
-            ("use parent::{Error, Page}", strings(&["mypackage", "users"]), strings(&["Error", "Page"])),
-            ("use package::{A, B, C}", strings(&["mypackage"]), strings(&["A", "B", "C"])),
+            ("types::User", "types::User", ""),
+            ("types::*", "types", "*"),
+            ("types::{User, Post}", "types", "User Post"),
+            // `std`'s schemas are merged in under `std`, so it is as any other.
+            ("std::http::Request", "std::http::Request", ""),
+            ("self::Profile", "app::users::models::Profile", ""),
+            ("self::nested::{Profile, Avatar}", "app::users::models::nested", "Profile Avatar"),
+            ("self::*", "app::users::models", "*"),
+            ("self::{A}", "app::users::models", "A"),
+            ("parent::common", "app::users::common", ""),
+            ("parent::common::*", "app::users::common", "*"),
+            ("parent::common::{Error, Other}", "app::users::common", "Error Other"),
+            ("parent::*", "app::users", "*"),
+            ("parent::{Error, Page}", "app::users", "Error Page"),
+            ("package::types::User", "types::User", ""),
+            ("package::types::*", "types", "*"),
+            ("package::*", "", "*"),
+            ("package::{A, B, C}", "", "A B C"),
         ];
-        for (source, namespace, symbols) in cases {
-            let path = parse_use_path(source);
-            for resolved in [
-                resolver.resolve(&path, &current_ns).unwrap(),
-                resolver.resolve_namespace(&path, &current_ns).unwrap(),
-            ] {
-                assert_eq!(resolved.absolute_namespace, namespace, "{source}");
-                assert_eq!(resolved.symbols, symbols, "{source}");
-            }
+        for (written, path, names) in cases {
+            let use_path = parse_use_path(&format!("use {written}"));
+            let resolved = resolve_path(&use_path, &here, None);
+            assert_eq!(resolved.absolute_namespace.join("::"), path, "{written}");
+            assert_eq!(resolved.symbols.join(" "), names, "{written}");
+            assert_eq!(written_path(&use_path), written);
         }
-    }
-
-    #[test]
-    fn a_bare_parent_from_the_root_namespace_cannot_go_up() {
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-        for source in ["use parent::*", "use parent::{Error}"] {
-            let path = parse_use_path(source);
-            assert!(resolver.resolve(&path, &[]).is_err(), "{source}");
-            assert!(resolver.resolve_namespace(&path, &[]).is_err(), "{source}");
-        }
+        // A dependency's schemas are under its name, and so is what it writes.
+        let there = resolve_path(&parse_use_path("use package::types::User"), &here, Some("app"));
+        assert_eq!(there.absolute_namespace.join("::"), "app::types::User");
     }
 
     /// A prefix with a segment after it is still one path: `parent::Error`
@@ -1404,97 +897,5 @@ mod tests {
         assert!(matches!(parse_use_path("use parent::common::{Error}"), UsePath::Multi(_)));
         assert!(matches!(parse_use_path("use parent::*"), UsePath::RelativeGlob(_)));
         assert!(matches!(parse_use_path("use parent::{Error}"), UsePath::RelativeMulti(_)));
-    }
-
-    #[test]
-    fn a_glob_from_the_root_namespace_cannot_go_up() {
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-        let path = parse_use_path("use parent::common::*");
-        assert!(resolver.resolve(&path, &[]).is_err());
-        assert!(resolver.resolve_namespace(&path, &[]).is_err());
-    }
-
-    #[test]
-    fn resolve_namespace_package() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-        let current_ns =
-            vec!["mypackage".to_string(), "deeply".to_string(), "nested".to_string()];
-
-        let path = parse_use_path("use package::types::User");
-        let resolved = resolver.resolve_namespace(&path, &current_ns).unwrap();
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "types".to_string(), "User".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_namespace_absolute() {
-        let resolver = ImportResolver::new(vec!["mypackage".to_string()], HashMap::new(), None);
-
-        let path = parse_use_path("use mypackage::types::User");
-        let resolved = resolver.resolve_namespace(&path, &[]).unwrap();
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "types".to_string(), "User".to_string()]
-        );
-        assert_eq!(resolved.schema_path, None);
-    }
-
-    #[test]
-    fn resolve_namespace_glob() {
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-
-        let path = parse_use_path("use mypackage::types::*");
-        let resolved = resolver.resolve_namespace(&path, &[]).unwrap();
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["mypackage".to_string(), "types".to_string()]
-        );
-        assert_eq!(resolved.symbols, vec!["*".to_string()]);
-    }
-
-    #[test]
-    fn resolve_namespace_multi() {
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-
-        let path = parse_use_path("use mypackage::{User, Post}");
-        let resolved = resolver.resolve_namespace(&path, &[]).unwrap();
-
-        assert_eq!(resolved.absolute_namespace, vec!["mypackage".to_string()]);
-        assert_eq!(resolved.symbols, vec!["User".to_string(), "Post".to_string()]);
-    }
-
-    #[test]
-    fn resolve_namespace_std_without_stdlib_root_still_resolves() {
-        // Unlike `resolve`, which hard-errors here (no stdlib_root
-        // configured), `resolve_namespace` only needs the namespace - it
-        // never builds a schema_path, so it has nothing to be missing.
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-
-        let path = parse_use_path("use std::collections::HashMap");
-        let resolved = resolver
-            .resolve_namespace(&path, &[])
-            .expect("resolve_namespace should not need stdlib_root");
-
-        assert_eq!(
-            resolved.absolute_namespace,
-            vec!["std".to_string(), "collections".to_string(), "HashMap".to_string()]
-        );
-        assert_eq!(resolved.schema_path, None);
-    }
-
-    #[test]
-    fn resolve_treats_std_as_merged_schemas_without_a_stdlib_root() {
-        // Builds merge the embedded std's schemas under `std`, so with no
-        // on-disk root a std path resolves like any other.
-        let resolver = ImportResolver::new(vec![], HashMap::new(), None);
-        let path = parse_use_path("use std::http::Request");
-        let resolved = resolver.resolve(&path, &[]).expect("std resolves without a root");
-        assert_eq!(resolved.absolute_namespace, vec!["std", "http", "Request"]);
-        assert_eq!(resolved.schema_path, None);
     }
 }
