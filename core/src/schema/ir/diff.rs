@@ -748,10 +748,15 @@ impl<'c> Place<'c> {
         Place { side: self.side, schema: Some(schema) }
     }
 
-    /// Where the names in `unit`, one of this schema's, are written: for
-    /// another schema's error, which this one throws, in that one.
-    fn within(&self, unit: &FrozenUnit) -> Self {
-        Place { schema: self.schema.map(|schema| self.side.names.scope_within(schema, unit)), ..*self }
+    /// The error `error`, which this schema holds, as it is declared, and where:
+    /// for another schema's, which this one throws, in that one.
+    fn declared<'e>(&self, error: &'e unit_items::Error) -> (Self, &'e unit_items::Error)
+    where
+        'c: 'e,
+    {
+        let Some(schema) = self.schema else { return (*self, error) };
+        let (schema, error) = self.side.names.declared_error(schema, error);
+        (self.at(schema), error)
     }
 
     /// The declaration `name` leads to, of a kind `wanted` takes; or, where
@@ -843,8 +848,9 @@ impl<'c> Place<'c> {
 
     /// The error `unit` is, if it is one, and its ordinal in this schema.
     fn error(&self, unit: &FrozenUnit) -> Option<(u16, Thrown)> {
-        let FrozenUnit::Error(unit_items::Error { ordinal, name, imported_from, .. }) = unit else { return None };
-        let declaring = self.within(unit);
+        let FrozenUnit::Error(error) = unit else { return None };
+        let unit_items::Error { ordinal, name, imported_from, .. } = error;
+        let (declaring, _) = self.declared(error);
         let path = match imported_from {
             // Its schema isn't among those given: a package this one doesn't hold.
             Some(namespace) if declaring.schema == self.schema => self.side.path(namespace, name),
@@ -1453,56 +1459,36 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 }
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
-            (
-                FrozenUnit::Error(unit_items::Error {
-                    docstring: old_docstring,
-                    parameters: old_params,
-                    ordinal: old_ordinal,
-                    message: old_message,
-                    fields: old_fields,
-                    ..
-                }),
-                FrozenUnit::Error(unit_items::Error {
-                    docstring: new_docstring,
-                    parameters: new_params,
-                    ordinal: new_ordinal,
-                    message: new_message,
-                    fields: new_fields,
-                    ..
-                }),
-            ) => {
+            (FrozenUnit::Error(old_error), FrozenUnit::Error(new_error)) => {
                 // Another error of the same name: what the functions that
                 // throw it say below.
                 let which = |place: &Place, unit| place.error(unit).map(|(_, error)| error.path);
                 if which(&cx.old, old_unit) != which(&cx.new, new_unit) {
                     continue;
                 }
-                let cx = &Context {
-                    old: cx.old.within(old_unit),
-                    new: cx.new.within(new_unit),
-                    respelled: cx.respelled && own(new_unit),
-                    ..*cx
-                };
                 // The ordinal travels where an envelope sends errors by it.
-                if old_ordinal != new_ordinal && !cx.facts.errors_by_name {
+                if old_error.ordinal != new_error.ordinal && !cx.facts.errors_by_name {
                     changes
                         .breaking_changes
                         .push(BreakingChange::ChangedErrorOrdinal {
                             name: name.clone(),
-                            old_ordinal: *old_ordinal,
-                            new_ordinal: *new_ordinal,
+                            old_ordinal: old_error.ordinal,
+                            new_ordinal: new_error.ordinal,
                         });
                 }
+                // The rest is what it holds where it is declared.
+                let ((old, old_error), (new, new_error)) = (cx.old.declared(old_error), cx.new.declared(new_error));
+                let cx = &Context { old, new, respelled: cx.respelled && own(new_unit), ..*cx };
                 // An error's fields travel like a struct's, so the same
                 // rules apply.
-                compare_struct_fields(name, old_fields, new_fields, cx, &mut changes);
-                if old_message != new_message {
+                compare_struct_fields(name, &old_error.fields, &new_error.fields, cx, &mut changes);
+                if old_error.message != new_error.message {
                     changes
                         .modifications
                         .push(Modification::ChangedErrorMessage { name: name.clone() });
                 }
-                compare_parameters(name, old_params, new_params, cx, &mut changes);
-                push_docstring_change(name, old_docstring, new_docstring, &mut changes);
+                compare_parameters(name, &old_error.parameters, &new_error.parameters, cx, &mut changes);
+                push_docstring_change(name, &old_error.docstring, &new_error.docstring, &mut changes);
             }
             (
                 FrozenUnit::TypeAlias(unit_items::TypeAlias {

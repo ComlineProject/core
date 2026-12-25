@@ -315,6 +315,35 @@ fn a_schema_a_dependency_renamed_has_what_it_had() {
     assert_eq!(facts.protocols[0].line, "0.1.0");
 }
 
+/// A dependency's schemas can be named like its package. What the consumer's
+/// copy of its error names is the package's `words` then too, not the `words`
+/// in the folder of its name.
+#[test]
+fn a_change_to_a_dependencys_error_is_seen_whatever_its_schemas_are_called() {
+    for folder in ["other", "shared_types"] {
+        let workspace = TempDir::new().unwrap();
+        let dep_dir = workspace.path().join("shared-types");
+        let consumer_dir = workspace.path().join("consumer");
+        let words = |of: &str, target: &str| {
+            fs::create_dir_all(dep_dir.join("src").join(of)).unwrap();
+            fs::write(dep_dir.join("src").join(of).join("words.ids"), format!("type Word = {target}\n")).unwrap();
+        };
+        write_dependency(&dep_dir, "use package::words\n\nerror Failed {\n    message = \"failed\"\n    word: words::Word\n}\n");
+        words("", "char[max 8]");
+        words(folder, "u64");
+        write_consumer(&consumer_dir, "protocol Api {\n    function get(id: u64) -> u64 ! shared_types::models::Failed;\n}\n");
+        build(&consumer_dir).unwrap();
+        comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+        words("", "char[max 9]");
+        let own = build(&consumer_dir).unwrap().schema_changes.unwrap_or_default();
+        assert!(
+            matches!(own.breaking_changes.as_slice(), [BreakingChange::ChangedFieldType { .. }]),
+            "beside `{folder}`: {own:?}"
+        );
+    }
+}
+
 /// One the consumer reaches nothing of can be called anything.
 #[test]
 fn a_schema_out_of_reach_can_be_renamed() {

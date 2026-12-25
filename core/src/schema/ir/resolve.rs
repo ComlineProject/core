@@ -346,18 +346,27 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// The schema the names in `unit`, one of the schema `from`, are read in:
-    /// for another schema's error, which `from` throws and has a copy of, the
-    /// one that declares it. In a copy, a name is a path, or the declaring
-    /// schema's own (a compiler before core#391 left it as that wrote it).
-    pub fn scope_within(&self, from: usize, unit: &FrozenUnit) -> usize {
-        match unit {
-            FrozenUnit::Error(unit_items::Error {
-                imported_from: Some(namespace),
-                ..
-            }) => self.schema_at(&self.schemas[from], namespace).unwrap_or(from),
-            _ => from,
-        }
+    /// The error `error`, which the schema `from` holds, as it is declared, and
+    /// the schema that declares it. Of another schema's error that it throws,
+    /// `from` holds a copy: its names are written for `from`, or before core#391
+    /// for the declaring schema, and nothing says which. The copy itself where
+    /// that schema isn't given.
+    pub fn declared_error<'e>(
+        &self,
+        from: usize,
+        error: &'e unit_items::Error,
+    ) -> (usize, &'e unit_items::Error)
+    where
+        'a: 'e,
+    {
+        let declared = error.imported_from.as_ref().and_then(|namespace| {
+            let schema = self.schema_at(&self.schemas[from], namespace)?;
+            match self.schemas[schema].declared.get(error.name.as_str())? {
+                FrozenUnit::Error(declared) => Some((schema, declared)),
+                _ => None,
+            }
+        });
+        declared.unwrap_or((from, error))
     }
 
     fn look_up(
@@ -619,14 +628,16 @@ mod tests {
             schema("p0::api", vec![copy()]),
         ];
         let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), ["p0"]);
-        let within = |schema: &str, at: usize| {
+        let declared = |schema: &str, at: usize| {
             let from = resolver.scope_of(schema).unwrap();
-            resolver.namespace(resolver.scope_within(from, &schemas[from][at]))
+            let FrozenUnit::Error(error) = &schemas[from][at] else { panic!("an error") };
+            let (schema, error) = resolver.declared_error(from, error);
+            (resolver.namespace(schema), error.imported_from.is_some())
         };
-        assert_eq!(within("api", 1), "common");
-        assert_eq!(within("api", 2), "api", "a schema that isn't given");
-        assert_eq!(within("api", 3), "api", "its own");
-        assert_eq!(within("p0::api", 1), "p0::common");
+        assert_eq!(declared("api", 1), ("common", false));
+        assert_eq!(declared("api", 2), ("api", true), "a schema that isn't given");
+        assert_eq!(declared("api", 3), ("api", false), "its own");
+        assert_eq!(declared("p0::api", 1), ("p0::common", false));
 
         // A copy is no declaration of the schema.
         let mut declared: Vec<(&str, &str)> = resolver
