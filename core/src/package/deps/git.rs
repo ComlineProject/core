@@ -67,12 +67,12 @@ pub(super) fn resolve(uri: &str, commit: &str) -> Result<PathBuf> {
     if !FETCHING.get() {
         return match state(&checkout) {
             State::Clean => Ok(checkout),
-            State::Missing => Err(eyre!("'{uri}' at {commit} isn't fetched yet — run `comline check` to fetch it")),
+            State::Missing => Err(eyre!("'{uri}' at {commit} isn't fetched yet — run `comline package check` to fetch it")),
             State::Incomplete => Err(eyre!(
-                "'{uri}' at {commit} isn't fetched correctly — run `comline check` to fetch it again"
+                "'{uri}' at {commit} isn't fetched correctly — run `comline package check` to fetch it again"
             )),
             State::Changed => Err(eyre!(
-                "'{uri}' at {commit} has been changed in the dependency cache — run `comline check` to restore it"
+                "'{uri}' at {commit} has been changed in the dependency cache — run `comline package check` to restore it"
             )),
         };
     }

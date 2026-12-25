@@ -122,7 +122,7 @@ pub struct Commit {
     /// (`0.3.0-dev.2`, the release it leads to plus a count).
     pub version: String,
 
-    /// Set on a commit `comline release` made: what was released and why.
+    /// Set on a commit `comline package release` made: what was released and why.
     /// Absent on builds, and on releases made before release records
     /// existed (any version without a pre-release part is a release).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -168,7 +168,7 @@ impl DependencyConfig {
     ///
     /// Pure: it only says where, `package::deps` does the fetching. Not behind
     /// the `deps` feature, so the language server finds a fetched pin exactly
-    /// where `comline check` put it.
+    /// where `comline package check` put it.
     pub fn package_dir(&self, package_root: &Path) -> Option<PathBuf> {
         match &self.source {
             DependencySource::Path { path, .. } => Some(folded(&package_root.join(path))),

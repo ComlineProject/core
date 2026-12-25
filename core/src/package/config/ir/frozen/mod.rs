@@ -19,7 +19,7 @@ use serde_derive::{Serialize, Deserialize};
 pub enum FrozenUnit {
     Namespace(String),
     /// `id = "..."`: the package's identity, a random id tooling writes
-    /// (`comline new`, or `comline build` for a package without one). A
+    /// (`comline package new`, or `comline package build` for a package without one). A
     /// rename keeps it; a copy must change it. Checked by
     /// [`crate::package::id::check`].
     PackageId(String),

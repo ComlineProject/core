@@ -36,7 +36,7 @@ The one target whose input isn't text: the bytes are read as a package graph
 protocols, handshakes, `@unverified` markers, the package's own `unverified`,
 each consumer's `accept_unverified`, and an upstream change between two
 builds). It writes the graph as `config.idp` and `.ids` files, builds the root
-the way `comline build` does, and checks the guarantee-safety invariant
+the way `comline package build` does, and checks the guarantee-safety invariant
 (core#223): the build succeeds exactly when the oracle, working from the rules
 alone, says every guarantee given up anywhere a protocol reaches was
 acknowledged and accepted, and then each protocol's frozen given-up set is the

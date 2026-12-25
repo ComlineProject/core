@@ -18,7 +18,7 @@
 //!
 //! Both name **releases** only. A build between releases (`0.4.0-dev.2`)
 //! carries the lines of the release it leads to (`0.4.0`); `comline
-//! release` renames them if the release it makes is another version (a
+//! package release` renames them if the release it makes is another version (a
 //! raised bump, or 1.0). Both are computed against the last release, not
 //! build by build, so what a series of builds did and undid doesn't count.
 //!
@@ -27,7 +27,7 @@
 //!   against the last release too: what it fixed never changes, and a
 //!   build after it numbers what it added above every number the scope
 //!   has ever had, retired ones included. A number becomes binding at
-//!   `comline release`; until then a reconcile (core#198) renumbers it.
+//!   `comline package release`; until then a reconcile (core#198) renumbers it.
 //!   A number whose item is gone is retired and never reused. `@id = N`
 //!   writes one out; see [`number_scope`].
 //!
@@ -801,7 +801,7 @@ pub fn facts(project_path: &Path, version: Option<&str>) -> Result<PackageFacts>
     // Read-only, and refuses a store in another format without touching it.
     ensure_compatible_store(project_path)?;
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
-        bail!("nothing built yet: run `comline build` first");
+        bail!("nothing built yet: run `comline package build` first");
     }
     let store = ObjectStore::new(project_path);
     let mut hash = read_ref(project_path, REF_HEAD_MAIN_FILENAME)?;
@@ -827,7 +827,7 @@ pub fn facts_of_commit(store: &ObjectStore, hash: &Hash) -> Result<PackageFacts>
 }
 
 /// The facts of the compiled project `context` at `project_path`, as its
-/// next `comline build` would record them: lines and "since" versions
+/// next `comline package build` would record them: lines and "since" versions
 /// against the last release, wire numbers against it and every number the
 /// package retired. Nothing is written. The numbers stay provisional until
 /// a release, as a build's are. Where the working tree is what the head

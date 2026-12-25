@@ -5,7 +5,7 @@
 //! package's name, version and `//!` header, each of its modules with its own
 //! `//!` header, every unit declared in them with its `///` docs, and each
 //! protocol's wire summary from [`crate::inspect`]. [`changelog`] adds what
-//! changed between two frozen versions, from the same analysis `comline diff`
+//! changed between two frozen versions, from the same analysis `comline store diff`
 //! reports ([`analyze_package_changes_with`]), under each version's own
 //! `wire` config.
 //!
@@ -27,7 +27,7 @@
 //! unit. Only the package's own modules are its [`DocModel::modules`]; a
 //! type from a dependency or `std` appears as a [`UnitRef`] to it. What the
 //! package reaches of each dependency (and of `std`) is listed apart, in
-//! [`DocModel::dependencies`], by the same reach `comline build` versions a
+//! [`DocModel::dependencies`], by the same reach `comline package build` versions a
 //! dependency by ([`reached_by`]): the declarations its own use or
 //! re-export, and what those use in turn.
 //!
@@ -348,7 +348,7 @@ pub struct UnitRef {
     pub name: String,
 }
 
-/// What changed from one version to another, as `comline diff` reports it.
+/// What changed from one version to another, as `comline store diff` reports it.
 ///
 /// Names in it are as the declarations write them, not qualified by
 /// module.
@@ -389,7 +389,7 @@ impl ChangelogSpan {
     }
 }
 
-/// One change, as `comline diff` reports it (its `kind` and that kind's
+/// One change, as `comline store diff` reports it (its `kind` and that kind's
 /// fields), with the IDL it's about: one line of the declaration or member
 /// before (`old`) and after (`new`), printed from the frozen schemas. An
 /// addition has only `new`, a removal only `old`, and a kind with nothing
@@ -421,7 +421,7 @@ impl<C> ChangelogEntry<C> {
 /// [`WireEntries::of`](crate::schema::ir::unverified::WireEntries::of)). `from` and `to` label them.
 ///
 /// The config's `wire` decides which format-dependent rules apply, as
-/// `comline diff` applies them: under `json@1` an optional field added is a
+/// `comline store diff` applies them: under `json@1` an optional field added is a
 /// feature, under core's default format a break. An empty config means
 /// core's defaults. Where the package sets no `wire.format`, its envelope
 /// decides, and an envelope a dependency declares is read from the wire entries
@@ -1431,7 +1431,7 @@ mod tests {
         assert_eq!(back, model);
     }
 
-    /// The changelog applies the package's own `wire`, as `comline diff`
+    /// The changelog applies the package's own `wire`, as `comline store diff`
     /// does (core#157): under `json@1` (fields by name, an unknown field
     /// ignored) an optional field added is a feature, not a break.
     #[test]

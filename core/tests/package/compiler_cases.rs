@@ -2,7 +2,7 @@
 //! in `tests/spec/cases`, core#224): each is a schema graph as data with the
 //! outcome any compiler must reproduce. For every case this writes its
 //! packages side by side in a temp directory, builds the case's `build`
-//! package as `comline build` resolves it (`compile_package`, dependencies
+//! package as `comline package build` resolves it (`compile_package`, dependencies
 //! from the paths its config declares), and compares what the build gave with
 //! the case's `expect`:
 //!

@@ -126,7 +126,7 @@ pub fn read_heads(project_path: &Path) -> Result<Heads> {
 /// reconciles the two. A no-op if the ref already points at `other`.
 ///
 /// It writes the ref in the same form Git leaves a conflict in, so there's
-/// one path for both. (A CLI flag such as `comline build --reconcile
+/// one path for both. (A CLI flag such as `comline package build --reconcile
 /// <hash>` would call this before building.)
 pub fn mark_diverged(project_path: &Path, other: &Hash) -> Result<()> {
     let store = ObjectStore::new(project_path);

@@ -8,7 +8,7 @@
 // but rejected here — there's no registry server yet to resolve against.
 //
 // This module is opt-in (not part of `default`): only a native consumer that
-// actually runs `comline build`/`check` (the CLI) needs it. Every other
+// actually runs `comline package build`/`check` (the CLI) needs it. Every other
 // consumer of `comline-core` — including the wasm32 ones (the playground
 // editor, the language server's analysis-only build) — simply doesn't enable
 // the feature and is unaffected.
@@ -56,7 +56,7 @@ pub struct ResolvedDependency {
     /// detectable on a later build even without a declared hash.
     pub content_hash: Hash,
     /// The dependency's effective version: what its own CAS history reports
-    /// if it has one (`comline build` has been run inside it at least once),
+    /// if it has one (`comline package build` has been run inside it at least once),
     /// else the `MINIMUM_VERSION` placeholder used for anything unbuilt.
     pub version: String,
 }
@@ -68,7 +68,7 @@ thread_local! {
 }
 
 /// Run `f` with dependency resolution limited to what's already on disk:
-/// path dependencies, and git dependencies `comline check` has fetched. One
+/// path dependencies, and git dependencies `comline package check` has fetched. One
 /// that isn't there is an error rather than a fetch, and nothing in the
 /// cache is changed. For an editor, which mustn't reach the network or
 /// rewrite the cache as the user types.
@@ -1601,7 +1601,7 @@ mod tests {
             panic!("the checkout has no manifest")
         };
         assert!(error.to_string().contains("isn't fetched correctly"), "{error}");
-        assert!(checkout.join("config.idp").exists(), "the checkout is left for `comline check` to repair");
+        assert!(checkout.join("config.idp").exists(), "the checkout is left for `comline package check` to repair");
     }
 
     /// A package at `dir` declaring `dependencies` (`name = path` pairs).

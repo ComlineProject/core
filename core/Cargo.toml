@@ -73,7 +73,7 @@ compiler = [
 ]
 # Dependency resolution: fetches Path/Git dependencies and vendors them into
 # the CAS. Not part of `default` — it's CLI-only functionality (only a native
-# build that actually runs `comline build`/`check` needs it) and keeps every
+# build that actually runs `comline package build`/`check` needs it) and keeps every
 # other consumer's dependency tree exactly as it is today.
 deps = ["compiler"]
 
