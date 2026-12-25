@@ -692,6 +692,20 @@ fn a_thrown_error_an_older_core_stored_is_read_in_its_own_schema() {
     assert_eq!(line(&facts(dir.path()), "Users"), "0.1.0");
 }
 
+/// An error travels by its number in the schema that throws it, whatever else
+/// the schema that declares it has.
+#[test]
+fn a_thrown_error_has_the_number_it_is_thrown_by() {
+    let shape_after = |other: &str| {
+        let dir = package("protocol Users {\n    function get(id: u64) -> u64 ! package::common::Failed;\n}\n");
+        let common = format!("{other}error Failed {{\n    message = \"failed\"\n}}\n");
+        fs::write(dir.path().join("src/common.ids"), common).unwrap();
+        build(dir.path()).unwrap();
+        shape(&facts(dir.path()), "Users")
+    };
+    assert_eq!(shape_after("error Other {\n    message = \"other\"\n}\n\n"), shape_after(""));
+}
+
 /// A dependency's schemas can be named like its package. `rules::words` in the
 /// copy of its error is the package's `words` then too, not `rules::words`
 /// within it.
