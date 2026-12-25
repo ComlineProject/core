@@ -22,3 +22,6 @@ __TEMP__/
 
 # Generated frozen packages (build artifacts)
 .frozen/
+
+# Logs libFuzzer writes for each job (-jobs=N)
+fuzz-*.log
