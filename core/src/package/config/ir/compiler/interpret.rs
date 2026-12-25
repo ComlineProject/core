@@ -1,6 +1,6 @@
 // Standard Uses
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 // Crate Uses
@@ -25,12 +25,14 @@ use crate::schema::ir::unverified::Acknowledgement;
 use crate::schema::ir::validation;
 use crate::schema::ir::package_wire::PackageWire;
 use crate::settings::effective::package_settings;
+use crate::utils::cycle::{find_cycle, Leads};
 
 // External Uses
 use eyre::{bail, Result};
 
 pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
-    if let Some(cycle) = detect_import_cycle(project_context) {
+    let imports = schema_imports(project_context);
+    if let Some(cycle) = find_cycle(&imports) {
         bail!("Import cycle detected between schemas: {}", cycle.join(" -> "));
     }
 
@@ -147,7 +149,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
 
     // Imported schemas first: a schema using another's types reads what
     // that one's compile found unbounded.
-    for schema_context in compile_order(project_context).iter() {
+    for schema_context in compile_order(project_context, &imports).iter() {
         // A dependency's schemas arrive compiled by its own package (its
         // settings, its default handshake); they're only resolved against.
         if schema_context.borrow().compile_state.borrow().complete {
@@ -941,10 +943,9 @@ fn setting_chains(
     found
 }
 
-/// The schemas to compile, each after the ones it imports, otherwise in
+/// The schemas to compile, each after the ones it `imports`, otherwise in
 /// the order they were added.
-fn compile_order(project_context: &ProjectContext) -> Vec<Rc<RefCell<SchemaContext>>> {
-    let edges = schema_imports(project_context);
+fn compile_order(project_context: &ProjectContext, imports: &Leads) -> Vec<Rc<RefCell<SchemaContext>>> {
     let by_namespace: HashMap<String, &Rc<RefCell<SchemaContext>>> = project_context
         .schema_contexts
         .iter()
@@ -952,17 +953,15 @@ fn compile_order(project_context: &ProjectContext) -> Vec<Rc<RefCell<SchemaConte
         .collect();
     fn visit<'a>(
         node: &'a str,
-        edges: &'a HashMap<String, HashSet<String>>,
+        imports: &'a Leads,
         placed: &mut HashSet<&'a str>,
         order: &mut Vec<&'a str>,
     ) {
         if !placed.insert(node) {
             return;
         }
-        let mut imports: Vec<&String> = edges.get(node).into_iter().flatten().collect();
-        imports.sort();
-        for import in imports {
-            visit(import, edges, placed, order);
+        for import in imports.get(node).into_iter().flatten() {
+            visit(import, imports, placed, order);
         }
         order.push(node);
     }
@@ -974,7 +973,7 @@ fn compile_order(project_context: &ProjectContext) -> Vec<Rc<RefCell<SchemaConte
     let mut placed = HashSet::new();
     let mut order = Vec::new();
     for namespace in &namespaces {
-        visit(namespace, &edges, &mut placed, &mut order);
+        visit(namespace, imports, &mut placed, &mut order);
     }
     order
         .into_iter()
@@ -982,37 +981,16 @@ fn compile_order(project_context: &ProjectContext) -> Vec<Rc<RefCell<SchemaConte
         .collect()
 }
 
-/// Build a same-project schema dependency graph from `use` declarations and
-/// look for cycles (e.g. schema A `use`s something from B, and B `use`s
-/// something from A). Returns the offending cycle's namespaces, if any.
-fn detect_import_cycle(project_context: &ProjectContext) -> Option<Vec<String>> {
-    let edges = schema_imports(project_context);
-
-    let mut visited = HashSet::new();
-    let mut visiting = HashSet::new();
-    let mut path = Vec::new();
-
-    for node in edges.keys() {
-        if !visited.contains(node) {
-            if let Some(cycle) = visit_for_cycle(node, &edges, &mut visited, &mut visiting, &mut path) {
-                return Some(cycle);
-            }
-        }
-    }
-
-    None
-}
-
 /// Each schema's namespace, and the namespaces of the project's schemas
 /// its `use` declarations import.
-fn schema_imports(project_context: &ProjectContext) -> HashMap<String, HashSet<String>> {
+fn schema_imports(project_context: &ProjectContext) -> Leads {
     let resolver = ImportResolver::new(vec![], Default::default(), None);
-    let mut edges: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut edges = Leads::new();
 
     for schema_context in project_context.schema_contexts.iter() {
         let schema_context = schema_context.borrow();
         let from_namespace = schema_context.namespace_joined();
-        let mut depends_on = HashSet::new();
+        let mut depends_on = BTreeSet::new();
 
         // What the schema names reaches a schema too, with no `use` for a full
         // path (`package::billing::api::Invoice`): it is compiled after it, and
@@ -1058,41 +1036,6 @@ fn schema_imports(project_context: &ProjectContext) -> HashMap<String, HashSet<S
     }
 
     edges
-}
-
-fn visit_for_cycle(
-    node: &str,
-    edges: &HashMap<String, HashSet<String>>,
-    visited: &mut HashSet<String>,
-    visiting: &mut HashSet<String>,
-    path: &mut Vec<String>,
-) -> Option<Vec<String>> {
-    if visiting.contains(node) {
-        let start = path.iter().position(|n| n == node).unwrap_or(0);
-        let mut cycle = path[start..].to_vec();
-        cycle.push(node.to_string());
-        return Some(cycle);
-    }
-    if visited.contains(node) {
-        return None;
-    }
-
-    visiting.insert(node.to_string());
-    path.push(node.to_string());
-
-    if let Some(targets) = edges.get(node) {
-        for target in targets {
-            if let Some(cycle) = visit_for_cycle(target, edges, visited, visiting, path) {
-                return Some(cycle);
-            }
-        }
-    }
-
-    path.pop();
-    visiting.remove(node);
-    visited.insert(node.to_string());
-
-    None
 }
 
 #[cfg(test)]

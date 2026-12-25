@@ -25,13 +25,14 @@
 //! or a dangling target is always a mistake, so it's checked explicitly,
 //! here, before freezing ever runs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::{Declaration, Type};
 use crate::schema::ir::compiler::references::Scope;
 use crate::schema::ir::validation::validator::is_primitive;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
+use crate::utils::cycle::find_cycle;
 
 const DUPLICATE_DEFINITION: DiagnosticCode = DiagnosticCode::error("alias::duplicate-definition");
 const UNKNOWN_TARGET: DiagnosticCode = DiagnosticCode::error("alias::unknown-target");
@@ -68,7 +69,7 @@ pub fn check_aliases(
     // duplicate for a given name (same stop-on-duplicate spirit as
     // `validator::validate`'s own pass 1) so a later step never has to
     // guess which of two same-named aliases was "the real one."
-    let mut alias_map: HashMap<String, (Type, (usize, usize))> = HashMap::new();
+    let mut alias_map = Aliases::new();
     for decl in declarations {
         let Declaration::TypeAlias(alias) = &decl.value else {
             continue;
@@ -91,7 +92,7 @@ pub fn check_aliases(
             });
             continue;
         }
-        alias_map.insert(name, (alias.target_type().clone(), decl.span));
+        alias_map.insert(name, (alias.target_type(), decl.span));
     }
 
     if !errors.is_empty() {
@@ -99,8 +100,12 @@ pub fn check_aliases(
     }
 
     let scope = use_context.map(|(namespace, project)| Scope::new(declarations, namespace, project));
-    if let Some(error) = detect_alias_cycle(&alias_map, scope.as_ref()) {
-        return Err(vec![error]);
+    let refs = |ty| direct_alias_refs(ty, &alias_map, scope.as_ref()).into_iter().collect();
+    let leads = alias_map.iter().map(|(name, (ty, _))| (name.clone(), refs(ty))).collect();
+    if let Some(cycle) = find_cycle(&leads) {
+        return Err(vec![Diagnostic::new(CYCLE, format!("Cycle detected among type aliases: {}", cycle.join(" -> ")))
+            .with_context(format!("Type alias '{}'", cycle[0]))
+            .maybe_span(alias_map.get(&cycle[0]).map(|(_, span)| *span))]);
     }
 
     for (name, (ty, span)) in &alias_map {
@@ -116,18 +121,22 @@ pub fn check_aliases(
     if errors.is_empty() {
         Ok(())
     } else {
+        errors.sort_by_key(|error| error.span);
         Err(errors)
     }
 }
 
+/// The local aliases, each with its target and where it is declared.
+type Aliases<'a> = BTreeMap<String, (&'a Type, (usize, usize))>;
+
 /// Every local alias a local alias's target directly mentions (recursing
 /// into `Array`/`Union` to find a nested `Named`, but not chasing through
-/// *other* aliases' own targets - the cycle DFS below does that itself). A
+/// *other* aliases' own targets - `find_cycle` does that itself). A
 /// path is read by `scope`: `types::User` is no mention of an alias `User`
 /// here, `self::User` is.
 fn direct_alias_refs(
     ty: &Type,
-    alias_map: &HashMap<String, (Type, (usize, usize))>,
+    alias_map: &Aliases,
     scope: Option<&Scope>,
 ) -> Vec<String> {
     match ty {
@@ -151,73 +160,6 @@ fn direct_alias_refs(
             .collect(),
         _ => vec![],
     }
-}
-
-/// DFS cycle detection over the local alias graph (`type A = B` is an edge
-/// `A -> B`). Same visited/visiting shape as
-/// `package::config::ir::compiler::interpret::detect_import_cycle`'s own
-/// `visit_for_cycle` and `validation::validator::detect_cycle`. Returns at
-/// most one error - the first cycle found - naming the full cycle.
-fn detect_alias_cycle(
-    alias_map: &HashMap<String, (Type, (usize, usize))>,
-    scope: Option<&Scope>,
-) -> Option<Diagnostic> {
-    let mut visited: HashSet<String> = HashSet::new();
-
-    for start_name in alias_map.keys() {
-        if visited.contains(start_name) {
-            continue;
-        }
-        let mut visiting: HashSet<String> = HashSet::new();
-        let mut path: Vec<String> = Vec::new();
-        if let Some(cycle) =
-            visit_alias(start_name, alias_map, scope, &mut visited, &mut visiting, &mut path)
-        {
-            return Some(Diagnostic { code: CYCLE, help: None, secondary: None, severity_override: None, fix: None, unit: None, notes: vec![],
-                message: format!("Cycle detected among type aliases: {}", cycle.join(" -> ")),
-                context: format!("Type alias '{}'", start_name),
-                span: alias_map.get(start_name.as_str()).map(|(_, span)| *span),
-            });
-        }
-    }
-
-    None
-}
-
-fn visit_alias(
-    name: &str,
-    alias_map: &HashMap<String, (Type, (usize, usize))>,
-    scope: Option<&Scope>,
-    visited: &mut HashSet<String>,
-    visiting: &mut HashSet<String>,
-    path: &mut Vec<String>,
-) -> Option<Vec<String>> {
-    if visiting.contains(name) {
-        let start = path.iter().position(|n| n == name).unwrap_or(0);
-        let mut cycle = path[start..].to_vec();
-        cycle.push(name.to_string());
-        return Some(cycle);
-    }
-    if visited.contains(name) {
-        return None;
-    }
-
-    visiting.insert(name.to_string());
-    path.push(name.to_string());
-
-    if let Some((ty, _)) = alias_map.get(name) {
-        for referenced in direct_alias_refs(ty, alias_map, scope) {
-            if let Some(cycle) = visit_alias(&referenced, alias_map, scope, visited, visiting, path)
-            {
-                return Some(cycle);
-            }
-        }
-    }
-
-    path.pop();
-    visiting.remove(name);
-    visited.insert(name.to_string());
-    None
 }
 
 /// Whether `declarations` locally declares `name` as a struct, enum, const,
@@ -248,7 +190,7 @@ fn declares_nominal_name(declarations: &[rust_sitter::Spanned<Declaration>], nam
 fn first_unresolvable_name(
     ty: &Type,
     declarations: &[rust_sitter::Spanned<Declaration>],
-    alias_map: &HashMap<String, (Type, (usize, usize))>,
+    alias_map: &Aliases,
     scope: Option<&Scope>,
 ) -> Option<String> {
     match ty {
@@ -299,7 +241,14 @@ mod tests {
         let result = check_aliases(&declarations, None);
         let errors = result.expect_err("should detect a cycle");
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("Cycle detected"));
+        assert_eq!(errors[0].message, "Cycle detected among type aliases: A -> B -> A");
+    }
+
+    #[test]
+    fn unknown_targets_are_told_in_the_order_written() {
+        let errors = check_aliases(&decls("type B = Nope\ntype A = Neither"), None).unwrap_err();
+        let told: Vec<&str> = errors.iter().map(|error| error.context.as_str()).collect();
+        assert_eq!(told, ["Type alias 'B'", "Type alias 'A'"]);
     }
 
     #[test]
