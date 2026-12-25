@@ -68,7 +68,7 @@ use crate::schema::ir::diff::{
     analyze_package_changes_with, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
 };
 use crate::schema::ir::frozen::types::TypeRef;
-use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{max_depth, property, schema_namespace, ConfigValue, FrozenUnit};
 use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
 use crate::schema::ir::unverified::WireEntries;
@@ -958,13 +958,7 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
     use crate::schema::ir::unverified::default_format_known;
     let wire_entries = configs.wire_entries();
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
-    let property = |key: &str| {
-        parameters.iter().find_map(|u| match u {
-            FrozenUnit::Property { name, value } if name == key => Some(value),
-            _ => None,
-        })
-    };
-    let (envelope, envelope_params) = match property("envelope") {
+    let (envelope, envelope_params) = match property(parameters, "envelope") {
         Some(value) => {
             let (name, params) = crate::inspect::split(value);
             (canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params)
@@ -1389,14 +1383,6 @@ fn shape_hash_with(
         declared: builder.declared.into_iter().map(|d| d.expect("declared")).collect(),
     };
     blake3::hash(&to_cbor(&shape).expect("CBOR of a shape")).to_hex().to_string()
-}
-
-/// A struct's `@max_depth`, as written or filled in from settings.
-fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value: ConfigValue::Integer(n) } if name == "max_depth" => u64::try_from(*n).ok(),
-        _ => None,
-    })
 }
 
 fn render(value: &ConfigValue) -> String {

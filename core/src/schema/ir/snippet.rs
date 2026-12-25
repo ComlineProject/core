@@ -12,7 +12,7 @@
 //! those itself.
 
 use crate::schema::ir::diff::{BreakingChange, Modification, NewFeature};
-use crate::schema::ir::frozen::unit::{ConfigValue, DeprecatedValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{self, ConfigValue, DeprecatedValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 
 /// An entry's old and new lines; either is `None` where that side has none
@@ -192,10 +192,7 @@ fn annotation(schemas: Schemas, target: &str, key: &str) -> Option<String> {
             return Some(line);
         }
     }
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == key => Some(property(name, value)),
-        _ => None,
-    })
+    unit::property(parameters, key).map(|value| property(key, value))
 }
 
 /// The annotations on `target`.

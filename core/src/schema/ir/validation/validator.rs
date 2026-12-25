@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 // Crate Uses
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use super::symbols::{SymbolTable, SymbolType};
-use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, DeprecatedValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{self, schema_namespace, ConfigValue, DeprecatedValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::compiler::interpreter::incremental::{NOT_AN_ERROR_PREFIX, UNRESOLVED_PREFIX};
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
@@ -1249,10 +1249,7 @@ fn check_validator_sizes(
                 if *validator != bare || *for_strings != is_string {
                     continue;
                 }
-                let value = args.iter().find_map(|arg| match arg {
-                    FrozenUnit::Property { name, value } if name == property => integer_argument(value, constants),
-                    _ => None,
-                });
+                let value = unit::property(args, property).and_then(|value| integer_argument(value, constants));
                 let Some(value) = value else { continue };
                 let unit = if is_string { "characters" } else { "items" };
                 let at = known_or(*span, site.span);
@@ -1735,13 +1732,9 @@ fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unveri
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
-        let side = |key: &str| {
-            parameters.iter().find_map(|p| match p {
-                FrozenUnit::Property { name, value: ConfigValue::Name(side) } if name == key => {
-                    annotations::SIDES.contains(&side.as_str()).then_some(side.as_str())
-                }
-                _ => None,
-            })
+        let side = |key: &str| match unit::property(parameters, key)? {
+            ConfigValue::Name(side) => annotations::SIDES.contains(&side.as_str()).then_some(side.as_str()),
+            _ => None,
         };
         let provider = side("provider");
         if let (Some(provider), Some(consumer)) = (provider, side("consumer")) {
