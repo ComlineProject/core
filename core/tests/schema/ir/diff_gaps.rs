@@ -327,6 +327,38 @@ fn an_envelope_is_compared_by_what_it_means() {
     ));
 }
 
+/// The same for an envelope that a package declares.
+#[test]
+fn a_declared_envelope_is_the_same_in_either_form() {
+    let protocol = |envelope: &str| format!("@envelope = {envelope}\nprotocol P {{\n    function f();\n}}\n");
+    let qualified = "{ name = \"com.acme.frames@1\", method_names = qualified }";
+    for (one, other) in [
+        ("\"com.acme.frames@1\"", "{ name = \"com.acme.frames@1\" }"),
+        (qualified, "{ method_names = \"qualified\", name = \"com.acme.frames@1\" }"),
+    ] {
+        for (old, new) in [(one, other), (other, one)] {
+            let changes = diff(&protocol(old), &protocol(new));
+            assert!(changes.breaking_changes.is_empty(), "{old} to {new}: {:?}", changes.breaking_changes);
+            assert!(changes.modifications.is_empty(), "{old} to {new}: {:?}", changes.modifications);
+        }
+    }
+
+    for new in [
+        "\"com.acme.frames@2\"",
+        "{ name = \"com.acme.frames@2\" }",
+        qualified,
+        // Written out, the default is in the hash two peers compare.
+        "{ name = \"com.acme.frames@1\", method_names = bare }",
+        "\"jsonrpc\"",
+    ] {
+        let changes = diff(&protocol("\"com.acme.frames@1\""), &protocol(new));
+        assert!(
+            matches!(changes.breaking_changes.as_slice(), [BreakingChange::ChangedWireAnnotation { key, .. }] if key == "envelope"),
+            "{new}: {changes:?}"
+        );
+    }
+}
+
 #[test]
 fn any_change_to_a_bound_is_breaking() {
     let cases = [
