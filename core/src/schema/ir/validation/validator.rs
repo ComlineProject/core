@@ -1451,51 +1451,11 @@ fn check_unverified(
             }
             continue;
         };
-        if matches!(marker, ConfigValue::Str(reason) if reason.trim().is_empty()) {
-            errors.push(
-                Diagnostic::new(
-                    UNVERIFIED_MISSING_REASON,
-                    format!("`@unverified` on protocol `{name}` needs a reason"),
-                )
-                .with_help("every consumer is shown it: say what replaces the check".to_string())
-                .maybe_span(Some(*span)),
-            );
-        }
+        let subject = format!("`@unverified` on protocol `{name}`");
+        let listed = check_reasons(marker, comline_catalog::Scope::Protocol, &subject, Some(*span), errors);
         // The keyed form: a reason for every guarantee given up, and only
         // those, under a guarantee's id.
-        if let ConfigValue::Dict(entries) = marker {
-            let mut listed: Vec<Guarantee> = vec![];
-            for (key, value) in entries {
-                let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(&format!("`@unverified` on protocol `{name}`"), key).maybe_span(Some(*span)));
-                    continue;
-                };
-                if listed.contains(&guarantee) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_DUPLICATE_GUARANTEE,
-                            format!("`@unverified` on protocol `{name}` gives a reason for `{key}` twice"),
-                        )
-                        .maybe_span(Some(*span)),
-                    );
-                    continue;
-                }
-                listed.push(guarantee);
-                if !guarantee.entry().allows_scope(comline_catalog::Scope::Protocol) {
-                    errors.push(wrong_scope(&format!("protocol `{name}`"), key, comline_catalog::Scope::Protocol).maybe_span(Some(*span)));
-                    continue;
-                }
-                if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("`@unverified` on protocol `{name}` needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(Some(*span)),
-                    );
-                }
-            }
+        if let ConfigValue::Dict(_) = marker {
             for guarantee in given_up.iter().filter(|g| !listed.contains(g) && !by_package(g)) {
                 errors.push(
                     Diagnostic::new(
@@ -1515,7 +1475,7 @@ fn check_unverified(
                     Diagnostic::new(
                         UNVERIFIED_NOT_GIVEN_UP,
                         format!(
-                            "`@unverified` on protocol `{name}` lists `{}`, which it doesn't give up",
+                            "{subject} lists `{}`, which it doesn't give up",
                             guarantee.name()
                         ),
                     )
@@ -1538,25 +1498,6 @@ fn check_unverified(
     }
 }
 
-/// `key` at `scope`, which its guarantee doesn't allow: the scopes the
-/// catalog gives it are what's said.
-fn wrong_scope(subject: &str, key: &str, scope: comline_catalog::Scope) -> Diagnostic {
-    use crate::schema::ir::frozen::unit::Guarantee;
-
-    let allowed: Vec<&str> = Guarantee::from_name(key)
-        .map(|g| g.entry().scopes.iter().map(|s| s.as_str()).collect())
-        .unwrap_or_default();
-    Diagnostic::new(
-        UNVERIFIED_WRONG_SCOPE,
-        format!(
-            "`@unverified` on {subject}: `{key}` can't be acknowledged at {} scope; the scopes it allows are {}",
-            scope.as_str(),
-            allowed.join(", ")
-        ),
-    )
-    .with_help(format!("acknowledge `{key}` at one of those, where it's given up"))
-}
-
 /// The `@unverified` markers below the protocol: on a function, an argument,
 /// a struct or error field, a struct, an error or a type alias. Each key has
 /// to be a guarantee that allows the marker's scope, as the catalog says
@@ -1569,7 +1510,7 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
 
     let mut at = |parameters: &[FrozenUnit], scope: Scope, subject: String, span: Option<(usize, usize)>| {
         let Some(value) = crate::schema::ir::unverified::marker(parameters) else { return };
-        check_marker(value, scope, &subject, span, errors);
+        check_reasons(value, scope, &format!("`@unverified` on {subject}"), span, errors);
     };
     for unit in units {
         match unit {
@@ -1611,74 +1552,77 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_marker(
+/// What an `@unverified` at `scope` says, or the package's `unverified`: a
+/// reason for all it covers, or one for each guarantee it lists. Returns
+/// those. `subject` says whose it is, for the messages.
+fn check_reasons(
     value: &ConfigValue,
     scope: comline_catalog::Scope,
     subject: &str,
     span: Option<(usize, usize)>,
     errors: &mut Vec<Diagnostic>,
-) {
+) -> Vec<crate::schema::ir::frozen::unit::Guarantee> {
     use crate::schema::ir::frozen::unit::Guarantee;
 
+    const SAY_WHY: &str = "every consumer is shown it: say what replaces the check";
+    let mut listed = vec![];
+    let mut wrong = |error: Diagnostic| errors.push(error.maybe_span(span));
     match value {
         ConfigValue::Str(reason) => {
             if reason.trim().is_empty() {
-                errors.push(
-                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("`@unverified` on {subject} needs a reason"))
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(span),
+                wrong(
+                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("{subject} needs a reason"))
+                        .with_help(SAY_WHY.to_string()),
                 );
             }
             if !Guarantee::ALL.iter().any(|g| g.entry().allows_scope(scope)) {
-                errors.push(
-                    Diagnostic::new(
-                        UNVERIFIED_WRONG_SCOPE,
-                        format!(
-                            "`@unverified` on {subject}: no guarantee can be acknowledged at {} scope, so it covers nothing",
-                            scope.as_str()
-                        ),
-                    )
-                    .with_help("write it on the protocol".to_string())
-                    .maybe_span(span),
+                let message = format!(
+                    "{subject}: no guarantee can be acknowledged at {} scope, so it covers nothing",
+                    scope.as_str()
+                );
+                wrong(
+                    Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help("write it on the protocol".to_string()),
                 );
             }
         }
         ConfigValue::Dict(entries) => {
-            let mut listed: Vec<Guarantee> = vec![];
             for (key, value) in entries {
                 let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(&format!("`@unverified` on {subject}"), key).maybe_span(span));
+                    wrong(unknown_guarantee(subject, key));
                     continue;
                 };
                 if listed.contains(&guarantee) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_DUPLICATE_GUARANTEE,
-                            format!("`@unverified` on {subject} gives a reason for `{key}` twice"),
-                        )
-                        .maybe_span(span),
-                    );
+                    let message = format!("{subject} gives a reason for `{key}` twice");
+                    wrong(Diagnostic::new(UNVERIFIED_DUPLICATE_GUARANTEE, message));
                     continue;
                 }
                 listed.push(guarantee);
-                if !guarantee.entry().allows_scope(scope) {
-                    errors.push(wrong_scope(subject, key, scope).maybe_span(span));
+                let entry = guarantee.entry();
+                if !entry.allows_scope(scope) {
+                    let allowed: Vec<&str> = entry.scopes.iter().map(|s| s.as_str()).collect();
+                    let message = format!(
+                        "{subject}: `{key}` can't be acknowledged at {} scope; the scopes it allows are {}",
+                        scope.as_str(),
+                        allowed.join(", ")
+                    );
+                    let help = match scope {
+                        comline_catalog::Scope::Package => {
+                            format!("acknowledge `{key}` with `@unverified` where it's given up")
+                        }
+                        _ => format!("acknowledge `{key}` at one of those, where it's given up"),
+                    };
+                    wrong(Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help(help));
                     continue;
                 }
                 if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("`@unverified` on {subject} needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(span),
-                    );
+                    let message = format!("{subject} needs a reason for `{key}`, as a string");
+                    wrong(Diagnostic::new(UNVERIFIED_MISSING_REASON, message).with_help(SAY_WHY.to_string()));
                 }
             }
         }
         _ => {}
     }
+    listed
 }
 
 /// One informational warning for each guarantee a protocol gives up, each
@@ -1745,63 +1689,8 @@ fn unknown_guarantee(subject: &str, key: &str) -> Diagnostic {
 /// `bounded_size`, is acknowledged where it's used). Whether the protocols
 /// give up what it lists is [`check_package_unverified_used`]'s.
 pub fn check_package_unverified(package: &ConfigValue) -> Vec<Diagnostic> {
-    use crate::schema::ir::frozen::unit::Guarantee;
-    use comline_catalog::Scope;
-
-    const SUBJECT: &str = "`unverified` in config.idp";
     let mut errors = vec![];
-    match package {
-        ConfigValue::Str(reason) => {
-            if reason.trim().is_empty() {
-                errors.push(
-                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("{SUBJECT} needs a reason"))
-                        .with_help("every consumer is shown it: say what replaces the check".to_string()),
-                );
-            }
-        }
-        ConfigValue::Dict(entries) => {
-            let mut listed: Vec<Guarantee> = vec![];
-            for (key, value) in entries {
-                let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(SUBJECT, key));
-                    continue;
-                };
-                if listed.contains(&guarantee) {
-                    errors.push(Diagnostic::new(
-                        UNVERIFIED_DUPLICATE_GUARANTEE,
-                        format!("{SUBJECT} gives a reason for `{key}` twice"),
-                    ));
-                    continue;
-                }
-                listed.push(guarantee);
-                let entry = guarantee.entry();
-                if !entry.allows_scope(Scope::Package) {
-                    let allowed: Vec<&str> = entry.scopes.iter().map(|scope| scope.as_str()).collect();
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_WRONG_SCOPE,
-                            format!(
-                                "{SUBJECT}: `{key}` can't be acknowledged at package scope; the scopes it allows are {}",
-                                allowed.join(", ")
-                            ),
-                        )
-                        .with_help(format!("acknowledge `{key}` with `@unverified` where it's given up")),
-                    );
-                    continue;
-                }
-                if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("{SUBJECT} needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string()),
-                    );
-                }
-            }
-        }
-        _ => {}
-    }
+    check_reasons(package, comline_catalog::Scope::Package, "`unverified` in config.idp", None, &mut errors);
     errors
 }
 
