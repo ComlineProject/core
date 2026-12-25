@@ -67,7 +67,7 @@ mod checks {
     use super::Edition;
     use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
     use crate::package::config::idl::grammar::{Congregation, Key, Value};
-    use crate::schema::idl::vocabulary::{self, Deprecation};
+    use crate::schema::idl::vocabulary::Deprecation;
 
     pub const MISSING: DiagnosticCode = DiagnosticCode::error("edition::missing");
     pub const UNKNOWN: DiagnosticCode = DiagnosticCode::error("edition::unknown");
@@ -161,7 +161,8 @@ mod checks {
     }
 
     /// Every use in `source` of a word `edition` deprecates or removes,
-    /// from the words in `table` (the language's own: [`vocabulary::DEPRECATIONS`]).
+    /// from the words in `table` (the language's own:
+    /// [`DEPRECATIONS`](crate::schema::idl::vocabulary::DEPRECATIONS)).
     /// A deprecated word is its deprecation's warning; a removed one is an
     /// [`REMOVED`] error. Each carries a fix when the word has a
     /// replacement.
@@ -246,6 +247,7 @@ mod checks {
     mod tests {
         use super::*;
         use crate::diagnostics::Severity;
+        use crate::schema::idl::vocabulary;
 
         fn config(source: &str) -> Congregation {
             crate::package::config::idl::grammar::parse(source).expect("the config parses")

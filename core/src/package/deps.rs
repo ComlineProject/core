@@ -14,8 +14,9 @@
 // the feature and is unaffected.
 
 // Standard Uses
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 // Crate Uses
 use crate::package::build::cas::storage::{to_cbor, Hash};
@@ -34,6 +35,7 @@ mod inline;
 pub use git::MANIFEST as GIT_CHECKOUT_MANIFEST;
 
 /// A dependency, fetched and compiled.
+#[derive(Debug, Clone)]
 pub struct ResolvedDependency {
     pub name: String,
     /// Where it ended up on disk — a `Path` dependency's target directory, or
@@ -43,8 +45,9 @@ pub struct ResolvedDependency {
     /// `<uri> at <commit>`.
     pub source: String,
     /// The compiled dependency — its own schemas, ready to be merged into
-    /// the consuming project's or vendored into its CAS tree.
-    pub context: ProjectContext,
+    /// the consuming project's or vendored into its CAS tree. Shared by every
+    /// package of the graph that depends on it.
+    pub context: Rc<ProjectContext>,
     /// blake3 hash over the dependency's frozen schema content (all schema
     /// contexts, in order) and its frozen config (`wire`, declared wire entries,
     /// `unverified`, `settings`, ...) — stable across incidental source formatting, and the same
@@ -86,7 +89,7 @@ pub fn without_fetching<T>(f: impl FnOnce() -> T) -> T {
 /// fetched into the shared cache (`config::dependency::cache_root`; a test
 /// picks its own with `with_cache_root`).
 pub fn resolve(dep: &DependencyConfig, project_root: &Path) -> Result<ResolvedDependency> {
-    resolve_with(dep, project_root, &mut HashSet::new())
+    resolve_with(dep, project_root, &mut Graph::default())
 }
 
 /// The checkout of `uri` at `commit` in the shared cache, fetched first if
@@ -97,17 +100,33 @@ pub fn git_checkout(uri: &str, commit: &str) -> Result<PathBuf> {
     git::resolve(uri, commit)
 }
 
-/// [`resolve`], threading a set of package roots currently being compiled
-/// somewhere up this same call stack — every recursive dependency compile
-/// (this package's own dependencies, and theirs, ...) shares one set, so a
-/// cycle anywhere in the graph (A depends on B depends on A, directly or
-/// transitively) is a clean error instead of a stack overflow. Canonical
-/// paths, so a symlink or a relative-vs-absolute spelling difference can't
-/// hide a real cycle from this check.
+/// The dependency graph of a package while it is compiled, shared by every
+/// recursive dependency compile (the package's own dependencies, theirs, ...).
+/// Its packages are told apart by their canonical directory, so a symlink or a
+/// relative-vs-absolute spelling difference can't hide that two are one.
+#[derive(Default)]
+pub(crate) struct Graph {
+    /// The packages being compiled up this same call stack: one that is met
+    /// again depends on itself, which is a clean error instead of a stack
+    /// overflow.
+    in_progress: HashSet<PathBuf>,
+    /// The packages compiled already, each with its content hash. However many
+    /// depend on one, it is compiled once.
+    compiled: HashMap<PathBuf, (Rc<ProjectContext>, Hash)>,
+}
+
+impl Graph {
+    /// The graph of the package in `root`, which is about to be compiled.
+    pub(crate) fn of(root: &Path) -> Self {
+        Graph { in_progress: HashSet::from([canonical(root)]), ..Default::default() }
+    }
+}
+
+/// [`resolve`], within the graph of a package being compiled.
 pub(crate) fn resolve_with(
     dep: &DependencyConfig,
     project_root: &Path,
-    in_progress: &mut HashSet<PathBuf>,
+    graph: &mut Graph,
 ) -> Result<ResolvedDependency> {
     let resolved_path = match &dep.source {
         DependencySource::Path { path, .. } => folded(&project_root.join(path)),
@@ -136,27 +155,32 @@ pub(crate) fn resolve_with(
         );
     }
 
-    let canonical = resolved_path.canonicalize().unwrap_or_else(|_| resolved_path.clone());
-    if !in_progress.insert(canonical.clone()) {
-        bail!(
-            "dependency cycle detected: '{}' (at '{}') depends on a package that's already \
-             being resolved higher up this same dependency chain",
-            dep.name,
-            canonical.display()
-        );
-    }
-
-    let context = compile_package_with(&resolved_path, in_progress).map_err(|e| {
-        eyre!(
-            "dependency `{}`, at `{}`, doesn't compile:\n\n{e}",
-            dep.name,
-            shown(&resolved_path).display()
-        )
-    });
-    in_progress.remove(&canonical);
-    let context = context?;
-
-    let content_hash = hash_frozen_content(&context)?;
+    let canonical = canonical(&resolved_path);
+    let (context, content_hash) = match graph.compiled.get(&canonical) {
+        Some(compiled) => compiled.clone(),
+        None => {
+            if !graph.in_progress.insert(canonical.clone()) {
+                bail!(
+                    "dependency cycle detected: '{}' (at '{}') depends on a package that's already \
+                     being resolved higher up this same dependency chain",
+                    dep.name,
+                    canonical.display()
+                );
+            }
+            let context = compile_package_with(&resolved_path, graph).map_err(|e| {
+                eyre!(
+                    "dependency `{}`, at `{}`, doesn't compile:\n\n{e}",
+                    dep.name,
+                    shown(&resolved_path).display()
+                )
+            });
+            graph.in_progress.remove(&canonical);
+            let context = Rc::new(context?);
+            let content_hash = hash_frozen_content(&context)?;
+            graph.compiled.insert(canonical, (context.clone(), content_hash));
+            (context, content_hash)
+        }
+    };
 
     match dep.declared_hash() {
         Some(declared) => {
@@ -318,13 +342,11 @@ fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()
 /// Resolve every dependency declared in `context`'s raw congregation, in a
 /// deterministic (name-sorted) order regardless of `HashMap` iteration —
 /// matching the freeze order `interpret_assignment_dependencies` already
-/// uses. Shared by [`resolve_dependency_schemas`] (schema merging, during
-/// `compile_package`) and CAS vendoring (during `build`, in
-/// `package::build::cas::build`).
-pub(crate) fn resolve_all(
+/// uses.
+fn resolve_all(
     context: &ProjectContext,
     project_root: &Path,
-    in_progress: &mut HashSet<PathBuf>,
+    graph: &mut Graph,
 ) -> Result<Vec<ResolvedDependency>> {
     let deps = DependencyConfig::parse_dependencies(&context.config.assignments)
         .map_err(|e| eyre!("{e}"))?;
@@ -337,22 +359,8 @@ pub(crate) fn resolve_all(
 
     names
         .into_iter()
-        .map(|name| resolve_with(&deps[name], project_root, in_progress))
+        .map(|name| resolve_with(&deps[name], project_root, graph))
         .collect()
-}
-
-/// Every declared dependency's own schemas, as its own compile froze them.
-pub(crate) struct DependencySchemas {
-    /// Each schema, namespaced under the dependency's declared name, with
-    /// its frozen units already in place (`compile_state.complete`).
-    pub schemas: Vec<SchemaContext>,
-    /// Their sources, for finding the std schemas they import.
-    pub sources: Vec<(Vec<String>, String)>,
-    /// Each dependency's frozen config under its declared name, then its
-    /// own dependencies' (see `ProjectContext::dependency_configs`).
-    pub configs: Vec<(String, Vec<crate::package::config::ir::frozen::FrozenUnit>)>,
-    /// Every package in the graph (see `ProjectContext::dependency_packages`).
-    pub packages: Vec<DependencyPackage>,
 }
 
 /// For every declared dependency: resolve it, verify its hash, and take its
@@ -370,30 +378,33 @@ pub(crate) struct DependencySchemas {
 /// declares it by, else the first name it's declared by in the graph. The
 /// consumer's own schemas can't `use` one it doesn't declare
 /// (`compiler::import_resolver::check_imports`).
+///
+/// Returns the schemas, their frozen units already in place
+/// (`compile_state.complete`), and fills in what else `context` says of its
+/// dependencies.
 pub(crate) fn resolve_dependency_schemas(
-    context: &ProjectContext,
+    context: &mut ProjectContext,
     project_root: &Path,
-    in_progress: &mut HashSet<PathBuf>,
-) -> Result<DependencySchemas> {
+    graph: &mut Graph,
+) -> Result<Vec<SchemaContext>> {
     use crate::schema::ir::provenance::Provenance;
     use std::collections::{BTreeMap, BTreeSet};
 
-    let resolved_all = resolve_all(context, project_root, in_progress)?;
-    let mut found =
-        DependencySchemas { schemas: Vec::new(), sources: Vec::new(), configs: Vec::new(), packages: Vec::new() };
+    let resolved_all = resolve_all(context, project_root, graph)?;
+    let (mut schemas, mut configs, mut packages) = (vec![], vec![], vec![]);
     for resolved in &resolved_all {
-        found.packages.push(DependencyPackage {
+        packages.push(DependencyPackage {
             chain: vec![resolved.name.clone()],
             dir: canonical(&resolved.resolved_path),
             content: resolved.content_hash.to_hex(),
             source: resolved.source.clone(),
         });
-        found.packages.extend(resolved.context.dependency_packages.iter().map(|package| DependencyPackage {
+        packages.extend(resolved.context.dependency_packages.iter().map(|package| DependencyPackage {
             chain: std::iter::once(resolved.name.clone()).chain(package.chain.iter().cloned()).collect(),
             ..package.clone()
         }));
     }
-    one_package_per_name(&found.packages)?;
+    one_package_per_name(&packages)?;
 
     // The module each package (by its content, as #296 tells them apart) is
     // here: the name this package declares it by, else the first name it's
@@ -402,7 +413,7 @@ pub(crate) fn resolve_dependency_schemas(
     for resolved in &resolved_all {
         module_of.entry(resolved.content_hash.to_hex()).or_insert_with(|| resolved.name.clone());
     }
-    for package in &found.packages {
+    for package in &packages {
         module_of.entry(package.content.clone()).or_insert_with(|| package.name().to_string());
     }
     // The packages whose schemas are already here: the direct dependencies,
@@ -422,65 +433,54 @@ pub(crate) fn resolve_dependency_schemas(
             .filter_map(|name| Some((name.to_string(), module(name))).filter(|(from, to)| from != to))
             .collect();
 
-        if !found.configs.iter().any(|(name, _)| *name == resolved.name) {
-            found.configs.push((resolved.name.clone(), resolved.context.config_frozen.clone().unwrap_or_default()));
+        if !configs.iter().any(|(name, _)| *name == resolved.name) {
+            configs.push((resolved.name.clone(), resolved.context.config_frozen.clone().unwrap_or_default()));
         }
         for (name, config) in &resolved.context.dependency_configs {
             let name = module(name);
-            if !found.configs.iter().any(|(seen, _)| *seen == name) {
-                found.configs.push((name, config.clone()));
+            if !configs.iter().any(|(seen, _)| *seen == name) {
+                configs.push((name, config.clone()));
             }
         }
 
-        // Its own schemas.
-        let own_schemas = crate::package::build::glob_schema_sources(&resolved.resolved_path)?;
-        let own: BTreeSet<String> = own_schemas.iter().filter_map(|(namespace, _)| namespace.first().cloned()).collect();
-        for (namespace, source) in own_schemas {
-            let compiled = resolved
-                .context
-                .schema_contexts
-                .iter()
-                .find(|schema| schema.borrow().namespace == namespace)
-                .ok_or_else(|| eyre!("dependency '{}': schema '{}' wasn't compiled", resolved.name, namespace.join("::")))?;
-            let mut prefixed = vec![resolved.name.clone()];
-            prefixed.extend(namespace);
-            let schema = rehome(&compiled.borrow(), &prefixed, &resolved.name, &own, &renames)?;
-            found.schemas.push(schema);
-            found.sources.push((prefixed, source));
+        // Where each of its schemas is in its own package, and what the paths
+        // there begin with.
+        let path = |schema: &SchemaContext| {
+            schema.namespace[usize::from(schema.provenance.is_other_package())..].to_vec()
+        };
+        let mut first: BTreeMap<Provenance, BTreeSet<String>> = BTreeMap::new();
+        for schema in &resolved.context.schema_contexts {
+            let schema = schema.borrow();
+            first.entry(schema.provenance.clone()).or_default().extend(path(&schema).first().cloned());
         }
 
-        // The packages it depends on, as its compile brought them in, each
-        // the first time one reaches it.
+        // Its own schemas, then those of the packages it depends on, as its
+        // compile brought them in, each the first time one reaches it.
         let mut bringing = BTreeSet::new();
         for compiled in &resolved.context.schema_contexts {
             let compiled = compiled.borrow();
-            let Provenance::Dependency(name) = &compiled.provenance else { continue };
-            let Some(content) = contents.get(name.as_str()) else { continue };
-            if brought.contains(*content) && !bringing.contains(*content) {
-                continue;
-            }
-            bringing.insert((*content).clone());
-            let module = module_of[*content].clone();
-            let theirs: BTreeSet<String> = resolved
-                .context
-                .schema_contexts
-                .iter()
-                .filter_map(|schema| {
-                    let schema = schema.borrow();
-                    (schema.provenance == compiled.provenance).then(|| schema.namespace.get(1).cloned()).flatten()
-                })
-                .collect();
-            let mut namespace = vec![module.clone()];
-            namespace.extend(compiled.namespace.iter().skip(1).cloned());
-            let schema = rehome(&compiled, &namespace, &module, &theirs, &renames)?;
-            if let Some(file) = schema.codemap.files().first() {
-                found.sources.push((namespace, file.contents().to_string()));
-            }
-            found.schemas.push(schema);
+            let package = match &compiled.provenance {
+                Provenance::Own => resolved.name.clone(),
+                Provenance::Dependency(name) => {
+                    let Some(content) = contents.get(name.as_str()) else { continue };
+                    if brought.contains(*content) && !bringing.contains(*content) {
+                        continue;
+                    }
+                    bringing.insert((*content).clone());
+                    module_of[*content].clone()
+                }
+                Provenance::Std => continue,
+            };
+            let mut namespace = vec![package.clone()];
+            namespace.extend(path(&compiled));
+            schemas.push(rehome(&compiled, &namespace, &package, &first[&compiled.provenance], &renames)?);
         }
         brought.extend(bringing);
     }
-    Ok(found)
+    context.dependency_configs = configs;
+    context.dependency_packages = packages;
+    context.dependencies = resolved_all;
+    Ok(schemas)
 }
 
 /// `compiled`, a schema of package `package` (as this package names it),
@@ -1747,6 +1747,19 @@ mod tests {
         // `basis`, comes first, and `shared`'s path follows.
         assert_eq!(units, ["basis::units"], "once, under the first name it's declared by");
         assert_eq!(imports_of(&context, "shared::geo"), ["basis::units::Coord"]);
+    }
+
+    /// However many packages of the graph depend on one, it is compiled once.
+    #[test]
+    fn a_package_two_dependencies_share_is_compiled_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = chain(tmp.path(), &[("shared", "../shared"), ("other", "../other")], USES_POINT);
+        package_depending_on(&tmp.path().join("other"), "other", &[("basis", "../base")]);
+
+        let context = crate::package::build::compile_package(&app).unwrap();
+        let [other, shared] = context.dependencies.as_slice() else { panic!("{:?}", context.dependencies) };
+        let base = |of: &ResolvedDependency| of.context.dependencies[0].context.clone();
+        assert!(Rc::ptr_eq(&base(other), &base(shared)));
     }
 
     /// A package reached only through a dependency resolves its own `use`s

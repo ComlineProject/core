@@ -1,6 +1,5 @@
 // Relative Modules
 pub mod interpreter;
-pub mod interpreted;
 pub mod import_resolver;
 pub mod references;
 pub mod alias_resolution;
@@ -14,7 +13,6 @@ pub mod strict;
 
 // Crate Uses
 use crate::schema::idl::grammar::Declaration;
-// use crate::schema::idl::ast::unit::{ASTUnit, SourcedWholeRc};
 
 // External Uses
 

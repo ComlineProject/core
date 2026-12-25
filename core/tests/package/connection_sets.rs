@@ -168,3 +168,44 @@ fn a_forbidden_annotation_is_the_settings_error() {
     let error = error_of(config, schema).unwrap();
     assert!(error.contains("settings::forbidden"), "{error}");
 }
+
+/// What a protocol writes of its own has to be something a set can have, and
+/// what its sets have. The message says which wire entry it is, and whose.
+#[test]
+fn a_protocols_own_wire_has_to_be_its_sets() {
+    let profile = r#"{ "name": "com.acme.frames@1", "kind": "envelope", "facts": {
+        "calls": { "value": "by_id", "proven_by": [] }, "directions": { "value": "both", "proven_by": [] },
+        "errors": { "value": "by_ordinal", "proven_by": [] }, "payload": { "value": "opaque", "proven_by": [] },
+        "protocol": { "value": "named", "proven_by": [] }
+    } }"#;
+    let frames = "envelope = \"com.acme.frames@1\"";
+    let symmetric = "handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" }";
+    // The sets a protocol is in, what it writes, the wire of the set `public`.
+    for (sets, own, public, message) in [
+        ("public", "@envelope = \"comline.call@2\"", "", "writes the envelope `comline.call@2` in `@envelope`, which a set can't have: its `calls` is"),
+        ("public", "@handshake = \"comline.handshake@1\"", "", "writes the handshake `comline.handshake@1` in `@handshake`, which a set can't have: its"),
+        ("public", "@envelope = \"comline.call@3\"", frames, "writes the envelope `comline.call@3`, which isn't its set's: set `public` has `com.acme.frames@1`"),
+        (
+            "public",
+            "@handshake = \"comline.handshake@2\"",
+            symmetric,
+            "writes the handshake `comline.handshake@2`, which isn't its set's: set `public` has `comline.handshake@2` (exchange = symmetric)",
+        ),
+        ("[admin, public]", "@envelope = \"comline.call@3\"", frames, "is in sets whose envelopes differ, so it can't write its own `@envelope`"),
+        ("[admin, public]", "@handshake = \"comline.handshake@2\"", symmetric, "is in sets whose handshakes differ, so it can't write its own `@handshake`"),
+        // A policy is each end's own.
+        ("public", "@handshake = { name = \"comline.handshake@2\", newer_consumer = refuse }", "", ""),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = format!(
+            "wire = {{\n    handshake = \"comline.handshake@2\"\n    declares = {{ \"com.acme.frames@1\" = {{ kind = \"envelope\" \
+             profile = \"frames.json\" }} }}\n}}\nsettings = {{ annotations = {{ envelope = {{ allowed = true }} }} }}\n\
+             connections = {{ public = {{ wire = {{ format = \"json@1\" {public} }} }} }}\n"
+        );
+        write(tmp.path(), &config, &format!("@connection = {sets}\n{own}\nprotocol Ops {{\n    function restart();\n}}\n"));
+        std::fs::write(tmp.path().join("frames.json"), profile).unwrap();
+        let error = compile_package(tmp.path()).err().map(|e| format!("{e:?}")).unwrap_or_default();
+        let expected = if message.is_empty() { String::new() } else { format!("protocol `Ops` {message}") };
+        assert!(error.contains(&expected) && error.is_empty() == expected.is_empty(), "{own} in {sets}: {error}");
+    }
+}

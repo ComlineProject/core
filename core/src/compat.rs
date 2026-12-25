@@ -68,7 +68,7 @@ use crate::schema::ir::diff::{
     analyze_package_changes_with, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
 };
 use crate::schema::ir::frozen::types::TypeRef;
-use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{max_depth, property, schema_namespace, ConfigValue, FrozenUnit};
 use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
 use crate::schema::ir::unverified::WireEntries;
@@ -409,10 +409,9 @@ pub fn history(
     Ok(history)
 }
 
-/// The history of a first version: everything is `target`'s, numbered
-/// from 0 in declaration order (written `@id`s aside).
-fn first_history(new: &Loaded, target: &str) -> Result<History> {
-    let protocols: Vec<ProtocolHistory> = new
+/// The history of a first version, not numbered yet: everything is `target`'s.
+fn unnumbered_history(new: &Loaded, target: &str) -> History {
+    let protocols = new
         .protocols()
         .into_iter()
         .map(|ProtocolDecl { namespace, name, parameters, functions }| ProtocolHistory {
@@ -427,8 +426,14 @@ fn first_history(new: &Loaded, target: &str) -> Result<History> {
             wire_entries: wire_in_play(parameters, &new.configs),
         })
         .collect();
-    let earliers = vec![None; protocols.len()];
-    let mut history = History { protocols, retired: vec![], numbered: false };
+    History { protocols, retired: vec![], numbered: false }
+}
+
+/// The history of a first version, numbered from 0 in declaration order
+/// (written `@id`s aside).
+fn first_history(new: &Loaded, target: &str) -> Result<History> {
+    let mut history = unnumbered_history(new, target);
+    let earliers = vec![None; history.protocols.len()];
     number(&mut history, None, &earliers, new)?;
     Ok(history)
 }
@@ -834,7 +839,7 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
 
     ensure_compatible_store(project_path)?;
     let store = ObjectStore::scratch(project_path);
-    let tree = working_tree(project_path, context, &store)?;
+    let tree = working_tree(context, &store)?;
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
         let version = first_version().to_string();
         let history = history(&store, None, &tree, &release_of(&version))?;
@@ -880,25 +885,7 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
     };
     // Numbered as a first version is; an `@id` the numbering refuses is
     // the build's to report, so the facts leave the numbers at 0.
-    let history = first_history(&loaded, version).unwrap_or_else(|_| History {
-        protocols: loaded
-            .protocols()
-            .into_iter()
-            .map(|ProtocolDecl { namespace, name, parameters, functions }| ProtocolHistory {
-                path: protocol_path(namespace, name),
-                line: version.to_string(),
-                number: 0,
-                functions: functions
-                    .into_iter()
-                    .map(|(f, _)| FunctionFacts { name: f.to_string(), since: version.to_string(), number: 0 })
-                    .collect(),
-                retired: vec![],
-                wire_entries: wire_in_play(parameters, &loaded.configs),
-            })
-            .collect(),
-        retired: vec![],
-        numbered: false,
-    });
+    let history = first_history(&loaded, version).unwrap_or_else(|_| unnumbered_history(&loaded, version));
     assemble(&loaded, &history, version)
 }
 
@@ -958,13 +945,7 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
     use crate::schema::ir::unverified::default_format_known;
     let wire_entries = configs.wire_entries();
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
-    let property = |key: &str| {
-        parameters.iter().find_map(|u| match u {
-            FrozenUnit::Property { name, value } if name == key => Some(value),
-            _ => None,
-        })
-    };
-    let (envelope, envelope_params) = match property("envelope") {
+    let (envelope, envelope_params) = match property(parameters, "envelope") {
         Some(value) => {
             let (name, params) = crate::inspect::split(value);
             (canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params)
@@ -1225,11 +1206,16 @@ impl<'a, 'i> Builder<'a, 'i> {
                     None => Declared::Struct(fields),
                 }
             }
-            FrozenUnit::Error(unit_items::Error { fields, ordinal, name, .. }) => Declared::Error {
-                ordinal: *ordinal,
-                name: name.clone(),
-                fields: self.fields(fields, from, depth),
-            },
+            // The number `from` throws it by, and what it holds where it is
+            // declared.
+            FrozenUnit::Error(error) => {
+                let (schema, declared) = self.index.resolver.declared_error(from, error);
+                Declared::Error {
+                    ordinal: error.ordinal,
+                    name: error.name.clone(),
+                    fields: self.fields(&declared.fields, schema, depth),
+                }
+            }
             FrozenUnit::Enum(unit_items::Enum { variants, .. }) => {
                 let mut names: Vec<String> = variants
                     .iter()
@@ -1384,14 +1370,6 @@ fn shape_hash_with(
         declared: builder.declared.into_iter().map(|d| d.expect("declared")).collect(),
     };
     blake3::hash(&to_cbor(&shape).expect("CBOR of a shape")).to_hex().to_string()
-}
-
-/// A struct's `@max_depth`, as written or filled in from settings.
-fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value: ConfigValue::Integer(n) } if name == "max_depth" => u64::try_from(*n).ok(),
-        _ => None,
-    })
 }
 
 fn render(value: &ConfigValue) -> String {

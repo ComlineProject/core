@@ -8,10 +8,11 @@ use std::fs;
 use comline_core::schema::ir::frozen::unit_items;
 use std::path::Path;
 
-use comline_core::package::build::build;
+use comline_core::package::build::{build, BuildResult};
 use comline_core::package::build::cas::objects::{Commit, EntryMode, Tree};
 use comline_core::package::build::cas::{refs, ObjectStore};
 use comline_core::package::build::VersionBump;
+use comline_core::schema::ir::diff::{BreakingChange, NewFeature};
 use tempfile::TempDir;
 
 fn write_dependency(dir: &Path, schema: &str) {
@@ -74,6 +75,38 @@ fn a_dependency_is_vendored_as_its_own_subtree() {
         .find(|e| e.name == "dep_shared_types")
         .expect("root tree has a dep_shared_types entry");
     assert_eq!(dep_entry.mode, EntryMode::Tree);
+}
+
+/// What a version stores of a dependency is what the package was compiled
+/// with, also where the dependency's files change while it is being built.
+#[test]
+fn a_dependency_is_stored_as_the_package_was_compiled_with_it() {
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_consumer(&consumer_dir, CONSUMER_SCHEMA);
+    let mut stored = vec![];
+    for then in ["struct Thing {\n    id: u64\n}\n", "struct Thing {\n    id: u64\n    more: u8\n}\n"] {
+        write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n");
+        comline_core::package::build::build_with(&consumer_dir, |_| Ok(write_dependency(&dep_dir, then))).unwrap();
+        let (_, tree) = root_tree(&consumer_dir);
+        stored.push(tree.entries.into_iter().find(|e| e.name == "dep_shared_types").unwrap().hash);
+        fs::remove_dir_all(consumer_dir.join(".comline")).unwrap();
+    }
+    assert_eq!(stored[0], stored[1]);
+}
+
+/// A package compiled from sources in memory has none of the dependencies it
+/// declares: a version that says so by leaving them out isn't stored.
+#[test]
+fn dependencies_that_werent_compiled_arent_left_out() {
+    let config = "congregation app\nspecification_version = 1\n\
+        dependencies = {\n    shared_types = { path = \"../shared-types\" }\n}\n";
+    let package = comline_core::package::build::PackageSources::new().config(config);
+    let context = package.schema(["api"], "struct A {\n    id: u64\n}\n").compile().unwrap();
+    let store = ObjectStore::scratch(Path::new("/nonexistent"));
+    let refused = comline_core::package::build::cas::build::working_tree(&context, &store).unwrap_err();
+    assert!(refused.to_string().contains("dependencies (shared_types) weren't compiled with it"), "{refused}");
 }
 
 #[test]
@@ -171,6 +204,131 @@ fn an_unchanged_dependency_contributes_no_bump() {
     // No structural change anywhere (a comment isn't a frozen unit), so nothing
     // new to commit at all.
     assert_eq!(res.version_bump, VersionBump::None);
+}
+
+/// A build of a consumer with the schema `api` against the dependency's schema
+/// `after`, on top of a release against `before`.
+fn rebuilt(before: &str, after: &str, api: &str) -> BuildResult {
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    write_dependency(&dep_dir, before);
+    let consumer_dir = workspace.path().join("consumer");
+    write_consumer(&consumer_dir, api);
+    build(&consumer_dir).unwrap_or_else(|error| panic!("{api}\n{error}"));
+    comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+    write_dependency(&dep_dir, after);
+    build(&consumer_dir).unwrap_or_else(|error| panic!("{api}\n{error}"))
+}
+
+/// A constant of the dependency's is reached however the consumer names it.
+#[test]
+fn a_dependencys_constant_is_reached_by_any_name() {
+    let short = "validator Short for string {\n    most: u32 = 1\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n";
+    for (uses, name) in [
+        ("", "shared_types::models::MAX"),
+        ("use shared_types::models", "models::MAX"),
+        ("use shared_types::models as limits", "limits::MAX"),
+        ("use shared_types::models::MAX", "MAX"),
+        ("use shared_types::models::MAX as MOST", "MOST"),
+    ] {
+        for doc in [
+            format!("@validators = [Short(most = {name})]\n    text: char[max 9]"),
+            format!("size: u32 = {name}"),
+        ] {
+            let api = format!("{uses}\n\n{short}\nstruct Doc {{\n    {doc}\n}}\n");
+            let built = rebuilt("const MAX: u32 = 8\n", "const MAX: u32 = 4\n", &api);
+            // How much it counts for is another matter (core#392).
+            assert_ne!(built.release_bump, VersionBump::None, "{api}");
+        }
+    }
+}
+
+/// A constant of the dependency's counts by what the dependency's own schemas
+/// do with it, where the consumer reaches those.
+#[test]
+fn a_dependencys_constant_counts_by_its_own_use_of_it() {
+    let models = |max: u32| {
+        format!(
+            "const MAX: u32 = {max}\n\nstruct Thing {{\n    @validators = [Short()]\n    text: char[max 9]\n}}\n\nstruct Sized {{\n    size: u32 = MAX\n}}\n\n\
+             validator Short for string {{\n    most: u32 = MAX\n    validate {{\n        assert(value.length <= params.most, \"too long\")\n    }}\n}}\n"
+        )
+    };
+    let bump = |api: &str| rebuilt(&models(8), &models(4), api).release_bump;
+    assert_eq!(bump(CONSUMER_SCHEMA), VersionBump::Major);
+    // Nothing of the consumer's is checked by it.
+    assert_eq!(bump(&CONSUMER_SCHEMA.replace("Thing", "Sized")), VersionBump::Patch);
+    assert_eq!(bump("struct Doc {\n    id: u64\n}\n"), VersionBump::None);
+}
+
+/// What the consumer reaches of one dependency can be another's: `base`'s
+/// `Data`, which only `shared_types` names, and `base`'s `MAX`, which only its
+/// validator checks.
+#[test]
+fn a_dependency_is_reached_through_another() {
+    let workspace = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = workspace.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let base = |id: &str, max: u32| {
+        write("base/src/models.ids", &format!("const MAX: u32 = {max}\n\nstruct Data {{\n    id: {id}\n}}\n"));
+    };
+    let depends = |package: &str, on: &[(&str, &str)]| {
+        let on = on.iter().map(|(name, path)| format!("    {name} = {{ path = \"{path}\" }}\n")).collect::<String>();
+        write(
+            &format!("{package}/config.idp"),
+            &format!("congregation {}\nspecification_version = 1\ndependencies = {{\n{on}}}\n", package.replace('-', "_")),
+        );
+    };
+    write("base/config.idp", "congregation base\nspecification_version = 1\n");
+    depends("shared-types", &[("base", "../base")]);
+    write(
+        "shared-types/src/models.ids",
+        "use base::models\n\nstruct Thing {\n    data: models::Data\n}\n\nstruct Text {\n    @validators = [Short()]\n    text: char[max 9]\n}\n\n\
+         validator Short for string {\n    most: u32 = models::MAX\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n",
+    );
+    depends("consumer", &[("shared_types", "../shared-types"), ("base", "../base")]);
+    let consumer = workspace.path().join("consumer");
+
+    // How much a constant's new value counts for is another matter (core#392).
+    for (reaches, changed, at_least) in
+        [("Thing", ("bool", 8), VersionBump::Major), ("Text", ("u64", 4), VersionBump::Minor)]
+    {
+        base("u64", 8);
+        write("consumer/src/api.ids", &CONSUMER_SCHEMA.replace("Thing", reaches));
+        build(&consumer).unwrap();
+        comline_core::package::build::release(&consumer, &Default::default()).unwrap();
+        base(changed.0, changed.1);
+        let built = build(&consumer).unwrap();
+        let names: Vec<&str> = built.dependency_changes.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["base"], "`{reaches}`");
+        assert!(built.release_bump >= at_least, "`{reaches}`: {:?}", built.release_bump);
+    }
+}
+
+/// The errors a dependency's protocol throws are in reach with it, so a change
+/// to what it throws names them.
+#[test]
+fn what_a_dependencys_protocol_throws_is_reached_with_it() {
+    let models = |thrown: &str| {
+        let errors = ["Missing", "Refused"].map(|name| format!("error {name} {{\n    message = \"no\"\n}}\n"));
+        format!("{}\nprotocol Things {{\n    function get(id: u64) -> u64 ! {thrown};\n}}\n", errors.join("\n"))
+    };
+    let built = rebuilt(&models("Missing"), &models("Refused"), "use shared_types::models\n");
+    let [dependency] = built.dependency_changes.as_slice() else {
+        panic!("{:?}", built.dependency_changes);
+    };
+    assert!(
+        matches!(
+            (dependency.changes.breaking_changes.as_slice(), dependency.changes.new_features.as_slice()),
+            (
+                [BreakingChange::RemovedThrownError { error: removed, .. }],
+                [NewFeature::AddedThrownError { error: added, .. }],
+            ) if removed == "Missing" && added == "Refused"
+        ),
+        "{dependency:?}"
+    );
 }
 
 #[test]

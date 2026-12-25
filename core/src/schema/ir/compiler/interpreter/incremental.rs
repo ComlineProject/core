@@ -718,13 +718,8 @@ fn declaration_kind(declaration: &Declaration) -> Option<&'static str> {
 }
 
 /// A validator's properties as `FrozenUnit::Field`s - its own schema's
-/// lowering, and what an importing schema checks a call's arguments against.
-pub fn freeze_validator_properties(validator: &crate::schema::idl::grammar::Validator) -> Vec<FrozenUnit> {
-    freeze_validator_properties_sized(validator, &|_| None)
-}
-
-/// [`freeze_validator_properties`], a size that names a constant resolved
-/// through `size`.
+/// lowering, and what an importing schema checks a call's arguments against -
+/// with a size that names a constant resolved through `size`.
 pub fn freeze_validator_properties_sized(
     validator: &crate::schema::idl::grammar::Validator,
     size: &dyn Fn(&str) -> Option<u64>,

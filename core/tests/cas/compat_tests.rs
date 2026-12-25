@@ -113,6 +113,31 @@ fn lines_move_only_for_the_protocol_that_breaks() {
     assert_reproducible(dir.path());
 }
 
+/// What a protocol uses under another name is the thing it stands for, when
+/// that is what changes.
+#[test]
+fn a_line_moves_with_what_is_behind_another_name() {
+    let one = "struct User {\n    id: u64\n}\n";
+    let mid = "use package::one::User as Person\n\ntype Entry = Person\n";
+    for (uses, user) in [
+        ("use package::one::User as Person", "Person"),
+        ("use package::one as people", "people::User"),
+        // The other name is another schema's.
+        ("use package::mid", "mid::Entry"),
+    ] {
+        let dir = package(&format!("{uses}\n\nprotocol Users {{\n    function get(id: u64) -> {user};\n}}\n"));
+        let schema = |name: &str, source: &str| fs::write(dir.path().join("src").join(name), source).unwrap();
+        schema("one.ids", one);
+        schema("mid.ids", mid);
+        build(dir.path()).unwrap();
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        schema("one.ids", &one.replace("id: u64", "id: char[max 8]"));
+        build(dir.path()).unwrap();
+        assert_reproducible(dir.path());
+        assert_eq!(line(&facts(dir.path()), "Users"), "0.2.0", "{uses}");
+    }
+}
+
 #[test]
 fn a_function_removed_and_added_again_starts_again() {
     let dir = package(V1);
@@ -611,6 +636,98 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
     assert_eq!(number(&facts(dir.path()), "Admin"), 2);
 }
 
+/// Makes the last build one an older core stored. Before core#391 the copy of an
+/// error, in the schema that throws it, named its field's type as the schema
+/// that declares the error does: `written`, where it is `path` now.
+fn stored_by_an_older_core(dir: &Path, path: &str, written: &str) {
+    use comline_core::package::build::cas::storage::Hash;
+    use comline_core::package::build::cas::update_ref;
+    use comline_core::schema::ir::frozen::cas::blob::{build_tree_from_schema, load_schema_from_tree};
+    use comline_core::schema::ir::frozen::types::TypeRef;
+    use comline_core::schema::ir::frozen::unit::FrozenUnit;
+
+    let store = ObjectStore::new(dir);
+    let read_tree = |hash: &Hash| Tree::from_bytes(&store.read(hash).unwrap()).unwrap();
+    let head = read_ref(dir, REF_HEAD_MAIN_FILENAME).unwrap();
+    let mut commit = Commit::from_bytes(&store.read(&head).unwrap()).unwrap();
+    let mut tree = read_tree(&commit.tree);
+    let mut copies = 0;
+    for entry in tree.entries.iter_mut().filter(|entry| entry.name.starts_with("schema_")) {
+        let mut units = load_schema_from_tree(&store, &read_tree(&entry.hash)).unwrap();
+        for unit in &mut units {
+            if !matches!(unit, FrozenUnit::Error(unit_items::Error { imported_from: Some(_), .. })) {
+                continue;
+            }
+            copies += 1;
+            unit.for_each_type_mut(&mut |ty| {
+                *ty = ty.map_named(&mut |name| {
+                    assert_eq!(name, path);
+                    Some(TypeRef::Named(written.to_string()))
+                });
+            });
+        }
+        let units = build_tree_from_schema(&units, &store).unwrap();
+        entry.hash = store.write(&units.to_bytes().unwrap()).unwrap();
+    }
+    assert_eq!(copies, 1);
+    commit.tree = store.write(&tree.to_bytes().unwrap()).unwrap();
+    update_ref(dir, REF_HEAD_MAIN_FILENAME, &store.write(&commit.to_bytes().unwrap()).unwrap()).unwrap();
+}
+
+/// `Data` can be nothing in the schema that throws the error.
+#[test]
+fn a_thrown_error_an_older_core_stored_is_read_in_its_own_schema() {
+    let common = "struct Data {\n    id: u64\n}\n\nerror Failed {\n    message = \"failed\"\n    data: Data\n}\n";
+    let dir = package("protocol Users {\n    function get(id: u64) -> u64 ! package::common::Failed;\n}\n");
+    fs::write(dir.path().join("src/common.ids"), common).unwrap();
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let released = facts(dir.path());
+    stored_by_an_older_core(dir.path(), "common::Data", "Data");
+
+    assert_eq!(shape(&facts(dir.path()), "Users"), shape(&released, "Users"));
+}
+
+/// An error travels by its number in the schema that throws it, whatever else
+/// the schema that declares it has.
+#[test]
+fn a_thrown_error_has_the_number_it_is_thrown_by() {
+    let shape_after = |other: &str| {
+        let dir = package("protocol Users {\n    function get(id: u64) -> u64 ! package::common::Failed;\n}\n");
+        let common = format!("{other}error Failed {{\n    message = \"failed\"\n}}\n");
+        fs::write(dir.path().join("src/common.ids"), common).unwrap();
+        build(dir.path()).unwrap();
+        shape(&facts(dir.path()), "Users")
+    };
+    assert_eq!(shape_after("error Other {\n    message = \"other\"\n}\n\n"), shape_after(""));
+}
+
+/// A dependency's schemas can be named like its package. `rules::words` in the
+/// copy of its error is the package's `words` then too, not `rules::words`
+/// within it.
+#[cfg(feature = "deps")]
+#[test]
+fn a_thrown_error_of_a_dependency_is_read_in_its_own_schema() {
+    let built = |folder: &str| {
+        let dir = package("protocol Users {\n    function get(id: u64) -> u64 ! rules::api::Failed;\n}\n");
+        config(dir.path(), "dependencies = {\n    rules = { path = \"rules\" }\n}\n");
+        let rules = dir.path().join("rules");
+        fs::create_dir_all(rules.join("src").join(folder)).unwrap();
+        let write = |path: &str, text: &str| fs::write(rules.join(path), text).unwrap();
+        write("config.idp", "congregation rules\nspecification_version = 1\n");
+        write("src/words.ids", "type Word = char[max 8]\n");
+        write(&format!("src/{folder}/words.ids"), "type Word = u64\n");
+        write("src/api.ids", "use package::words\n\nerror Failed {\n    message = \"failed\"\n    word: words::Word\n}\n");
+        build(dir.path()).unwrap();
+        dir
+    };
+    let expected = shape(&facts(built("other").path()), "Users");
+    let named = built("rules");
+    assert_eq!(shape(&facts(named.path()), "Users"), expected);
+    stored_by_an_older_core(named.path(), "rules::words::Word", "words::Word");
+    assert_eq!(shape(&facts(named.path()), "Users"), expected);
+}
+
 // ---------- `comline.handshake@2`'s parameters ----------
 
 /// A package with `handshake = <written>`, whose protocol says why where it
@@ -945,6 +1062,51 @@ fn a_package_stating_its_wire_sees_no_change() {
                 assert!(parameters.is_empty(), "{parameters:?}");
             }
         }
+    }
+}
+
+// ---------- what a name leads to ----------
+
+/// Two schemas with the same names, for different things.
+const ONE: &str = "struct User {\n    id: u64\n}\n\nerror Failed {\n    message = \"failed\"\n    code: u32\n}\n";
+const OTHER: &str = "struct User {\n    id: char[max 8]\n}\n\nerror Failed {\n    message = \"failed\"\n    code: u64\n}\n";
+
+/// A package with the schemas `sources`, by name.
+fn package_of(sources: &[(&str, &str)]) -> TempDir {
+    let dir = package("");
+    fs::remove_file(dir.path().join("src/ping.ids")).unwrap();
+    schemas(dir.path(), sources);
+    dir
+}
+
+fn schemas(dir: &Path, sources: &[(&str, &str)]) {
+    for (name, source) in sources {
+        fs::write(dir.join("src").join(name).with_extension("ids"), source).unwrap();
+    }
+}
+
+/// A schema with the `use`s `uses`, whose protocol `Users` answers with `user`.
+fn users(uses: &str, user: &str) -> String {
+    format!("{uses}\n\nprotocol Users {{\n    function get(id: u64) -> {user};\n}}\n")
+}
+
+#[test]
+fn the_shape_hash_is_of_what_the_names_lead_to() {
+    let shape_of = |uses: &str, user: &str| {
+        let dir = package_of(&[("one", ONE), ("other", OTHER), ("api", &users(uses, user))]);
+        build(dir.path()).unwrap();
+        shape(&facts(dir.path()), "Users")
+    };
+    let one = shape_of("use package::one::User", "User");
+    let other = shape_of("use package::other::User", "User");
+    assert_ne!(one, other);
+    // A `use` before it that has a `User` too doesn't bring that one in.
+    for uses in [
+        "use package::one\nuse package::other::User",
+        "use package::one::*\nuse package::other::User",
+        "use package::other::User\nuse package::one",
+    ] {
+        assert_eq!(shape_of(uses, "User"), other, "{uses}");
     }
 }
 

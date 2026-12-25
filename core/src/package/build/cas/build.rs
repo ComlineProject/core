@@ -93,33 +93,6 @@ fn build_dependency_tree(
     Ok(dep_tree)
 }
 
-/// Resolve and vendor every declared dependency into `root_tree`, one
-/// `dep_<name>` subtree each, returning the resolved dependencies so a
-/// caller that also needs to *diff* them (see `process_changes`) doesn't
-/// have to resolve everything a second time. A no-op (empty vec) when the
-/// project declares none. Building without `feature = "deps"` at all skips
-/// this entirely — the frozen `config` blob still carries each dependency's
-/// declared identity/version either way (`interpret_assignment_dependencies`
-/// doesn't need this feature), just not its vendored schema content.
-#[cfg(feature = "deps")]
-fn vendor_dependencies(
-    project_path: &Path,
-    latest_project: &ProjectContext,
-    store: &ObjectStore,
-    root_tree: &mut Tree,
-) -> Result<Vec<crate::package::deps::ResolvedDependency>> {
-    let mut in_progress = std::collections::HashSet::new();
-    in_progress.insert(project_path.canonicalize().unwrap_or_else(|_| project_path.to_path_buf()));
-    let resolved_deps =
-        crate::package::deps::resolve_all(latest_project, project_path, &mut in_progress)?;
-    for resolved in &resolved_deps {
-        let dep_tree = build_dependency_tree(resolved, store)?;
-        let tree_hash = store.write(&dep_tree.to_bytes()?)?;
-        root_tree.add_entry(EntryMode::Tree, format!("dep_{}", resolved.name), tree_hash);
-    }
-    Ok(resolved_deps)
-}
-
 /// The bump a set of changes calls for on its own.
 fn changes_bump(changes: &SchemaChanges) -> VersionBump {
     if changes.is_breaking() {
@@ -230,19 +203,24 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
     let schema_changes = analyze_package_changes_with(&old_own, &new_own, &facts);
     let mut bump = changes_bump(&schema_changes);
 
-    // A dependency counts only as far as this package reaches into it: the
-    // types its own declarations use or re-export, and what those use,
-    // compared with the same rules, under the dependency's own `wire` and the
+    // A dependency counts only as far as this package reaches into it: what
+    // its own declarations use or re-export, and what those use in turn, in
+    // the same dependency or in another. (One only a dependency depends on is
+    // stored in that one's copy, and isn't read here: core#307.)
+    // Compared with the same rules, under the dependency's own `wire` and the
     // declarations its package sees (its stored config, core#251). A change
     // anywhere else in it doesn't move the version, and adding or removing
     // one is a patch (`analyze_config_changes`).
+    let others: Vec<_> =
+        old_dependencies.values().chain(new_dependencies.values()).map(Vec::as_slice).collect();
+    let reach = reached_by(&[&old_own, &new_own], &others);
     let mut dependency_changes = vec![];
     let names: BTreeSet<&String> = old_dependencies.keys().chain(new_dependencies.keys()).collect();
     for name in names {
-        let before = old_dependencies.get(name).cloned().unwrap_or_default();
-        let after = new_dependencies.get(name).cloned().unwrap_or_default();
-        let reach = reached_by(&[&old_own, &new_own], &[&before, &after]);
-        let (before, after) = (within_reach(&before, &reach), within_reach(&after, &reach));
+        let reached = |dependencies: &BTreeMap<String, Schemas>| {
+            dependencies.get(name).map(|schemas| within_reach(schemas, &reach)).unwrap_or_default()
+        };
+        let (before, after) = (reached(&old_dependencies), reached(&new_dependencies));
         // A dependency's protocols are on its own `wire`, where one is on
         // none stored; the wire entries are the whole package's.
         let facts = WireFacts::of(
@@ -290,8 +268,7 @@ pub fn last_release(store: &ObjectStore, from: Hash) -> Result<(Option<(Hash, Co
 /// schema, every dependency vendored, the congregation and the `//!`
 /// headers. Written to `store`, which may be a
 /// [`scratch`](ObjectStore::scratch) one.
-#[cfg_attr(not(feature = "deps"), allow(unused_variables))]
-pub fn working_tree(project_path: &Path, latest_project: &ProjectContext, store: &ObjectStore) -> Result<Tree> {
+pub fn working_tree(latest_project: &ProjectContext, store: &ObjectStore) -> Result<Tree> {
     let mut root_tree = Tree::new();
 
     // A package the dependencies depend on (core#345) is stored inside the
@@ -317,11 +294,23 @@ pub fn working_tree(project_path: &Path, latest_project: &ProjectContext, store:
         }
     }
 
-    // Vendor every declared dependency's own frozen schema (feature = "deps")
-    // so the commit is reproducible on its own, without re-resolving them;
-    // `compare` diffs the vendored content.
+    // Vendor every declared dependency's own frozen schema (feature = "deps"),
+    // as it was compiled with the package, so the commit is reproducible on
+    // its own; `compare` diffs the vendored content.
     #[cfg(feature = "deps")]
-    vendor_dependencies(project_path, latest_project, store, &mut root_tree)?;
+    {
+        let declared = crate::package::build::declared_dependencies(latest_project)?;
+        eyre::ensure!(
+            declared.len() == latest_project.dependencies.len(),
+            "the package's dependencies ({}) weren't compiled with it, so they can't be stored\n  \
+             help: compile it from its directory, not from sources in memory",
+            declared.join(", ")
+        );
+        for resolved in &latest_project.dependencies {
+            let tree_hash = store.write(&build_dependency_tree(resolved, store)?.to_bytes()?)?;
+            root_tree.add_entry(EntryMode::Tree, format!("dep_{}", resolved.name), tree_hash);
+        }
+    }
 
     // The frozen congregation, so a version is reproducible from the commit
     // alone. A config change alters the root tree, so a rebuild that only
@@ -404,7 +393,7 @@ pub fn process_initial_freezing(
     let store = ObjectStore::new(project_path);
     store.init()?;
 
-    let root_tree = working_tree(project_path, latest_project, &store)?;
+    let root_tree = working_tree(latest_project, &store)?;
 
     // Create initial commit: a build leading to the first release, 0.1.0.
     let initial_version = first_version().to_string();
@@ -474,7 +463,7 @@ pub fn process_changes(project_path: &Path, latest_project: &ProjectContext) -> 
     let prev_tree_bytes = store.read(&parent_commit.tree)?;
     let prev_tree = Tree::from_bytes(&prev_tree_bytes)?;
 
-    let root_tree = working_tree(project_path, latest_project, &store)?;
+    let root_tree = working_tree(latest_project, &store)?;
 
     // Check if tree changed. The facts are left out: they follow from the
     // rest, and a version built before they were stored has none.

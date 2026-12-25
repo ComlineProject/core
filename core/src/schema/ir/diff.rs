@@ -3,8 +3,9 @@
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{
-    schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
+    property, schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
+use crate::schema::ir::resolve::Import;
 use crate::schema::ir::unverified;
 use crate::wire::{official, WireKind, Profile};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
@@ -496,17 +497,7 @@ fn protocol_key(namespace: &str, protocol: &str) -> String {
 
 /// A protocol's `@envelope` name as frozen, either form, unresolved.
 fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "envelope" => match value {
-            ConfigValue::Str(v) => Some(v.as_str()),
-            ConfigValue::Dict(_) => match value.entry("name") {
-                Some(ConfigValue::Str(v)) => Some(v.as_str()),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    })
+    property(parameters, "envelope")?.wire_name()
 }
 
 /// What one version of the package is, for comparing types and constants
@@ -704,48 +695,101 @@ struct Context<'a> {
     namespace: String,
 }
 
-/// The names of a dependency's declarations this package reaches: those
-/// its own declarations (`own`, every version compared) import or use, and
-/// everything those use in turn. Matched by last path segment, which can
-/// only reach too far, never too little.
-pub fn reached_by(own: &[&[Vec<FrozenUnit>]], dependency: &[&[Vec<FrozenUnit>]]) -> BTreeSet<String> {
-    let mut seeds = BTreeSet::new();
-    for schemas in own {
-        for units in schemas.iter() {
-            for unit in units {
-                if let FrozenUnit::Import(unit_items::Import { path, .. }) = unit {
-                    seeds.insert(last_segment(path).to_string());
-                }
-                if let FrozenUnit::Error(unit_items::Error { name, imported_from: Some(_), .. }) = unit {
-                    seeds.insert(name.clone());
-                }
-                uses(unit, &mut seeds);
+/// The declarations of several schemas, by name, and what each uses. All by
+/// the last segment of a path, which can only reach too far, never too little.
+struct Declarations<'a> {
+    by_name: HashMap<String, Vec<(&'a FrozenUnit, usize)>>,
+    schemas: Vec<Shorthands<'a>>,
+}
+
+impl<'a> Declarations<'a> {
+    fn of(schemas: impl IntoIterator<Item = &'a [FrozenUnit]>) -> Self {
+        let mut declarations = Declarations { by_name: HashMap::new(), schemas: vec![] };
+        for units in schemas {
+            for (name, unit) in build_index(units) {
+                declarations.by_name.entry(name).or_default().push((unit, declarations.schemas.len()));
             }
+            declarations.schemas.push(Shorthands::of(units));
+        }
+        declarations
+    }
+
+    /// What the declarations of `name` use.
+    fn used_by(&self, name: &str) -> BTreeSet<String> {
+        let named = self.by_name.get(name).into_iter().flatten();
+        named.flat_map(|(unit, schema)| self.schemas[*schema].used_by(unit)).collect()
+    }
+}
+
+/// What stands, in one schema, for the name a thing is declared by.
+struct Shorthands<'a> {
+    /// The `use`s that give what they bring in another name.
+    renames: Vec<Import<'a>>,
+    /// The errors its functions throw, its own and other schemas', by ordinal.
+    errors: HashMap<u16, &'a str>,
+}
+
+impl<'a> Shorthands<'a> {
+    fn of(units: &'a [FrozenUnit]) -> Self {
+        let renames = units.iter().filter_map(Import::of).filter(|import| import.alias.is_some());
+        let errors = units.iter().filter_map(|unit| match unit {
+            FrozenUnit::Error(unit_items::Error { name, ordinal, .. }) => Some((*ordinal, name.as_str())),
+            _ => None,
+        });
+        Shorthands { renames: renames.collect(), errors: errors.collect() }
+    }
+
+    /// The names (last segments) of what `unit`, a declaration of the schema,
+    /// uses: types, validators, constants, and the errors a protocol throws.
+    fn used_by(&self, unit: &FrozenUnit) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        uses(unit, &mut names);
+        constants_named(unit, &mut names);
+        if let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = unit {
+            for function in functions {
+                if let FrozenUnit::Function(unit_items::Function { throws, .. }) = function {
+                    names.extend(throws.iter().filter_map(|o| self.errors.get(o)).map(ToString::to_string));
+                }
+            }
+        }
+        for import in &self.renames {
+            if import.alias.is_some_and(|alias| names.contains(alias)) {
+                names.insert(last_segment(import.path).to_string());
+            }
+        }
+        names
+    }
+}
+
+/// The names of the other packages' declarations this package reaches: those
+/// its own declarations (`own`, every version compared) import or use, and
+/// everything those use in turn, which can be another package's (`others`, all
+/// of them, in every version). Matched by last path segment, which can only
+/// reach too far, never too little.
+pub fn reached_by(own: &[&[Vec<FrozenUnit>]], others: &[&[Vec<FrozenUnit>]]) -> BTreeSet<String> {
+    let mut seeds = BTreeSet::new();
+    for units in own.iter().copied().flatten() {
+        for unit in units {
+            // An item a `use` renames is among them, by its path.
+            if let FrozenUnit::Import(unit_items::Import { path, .. }) = unit {
+                seeds.insert(last_segment(path).to_string());
+            }
+            if let FrozenUnit::Error(unit_items::Error { name, imported_from: Some(_), .. }) = unit {
+                seeds.insert(name.clone());
+            }
+            uses(unit, &mut seeds);
+            constants_named(unit, &mut seeds);
         }
     }
-    let declarations: HashMap<String, Vec<&FrozenUnit>> = {
-        let mut map: HashMap<String, Vec<&FrozenUnit>> = HashMap::new();
-        for schemas in dependency {
-            for units in schemas.iter() {
-                for (name, unit) in build_index(units) {
-                    map.entry(name).or_default().push(unit);
-                }
-            }
-        }
-        map
-    };
+    let declarations = Declarations::of(others.iter().copied().flatten().map(Vec::as_slice));
     let mut reached = BTreeSet::new();
     let mut work: Vec<String> = seeds.into_iter().collect();
     while let Some(name) = work.pop() {
-        let Some(units) = declarations.get(&name) else { continue };
-        if !reached.insert(name) {
+        if !declarations.by_name.contains_key(&name) || reached.contains(&name) {
             continue;
         }
-        for unit in units {
-            let mut more = BTreeSet::new();
-            uses(unit, &mut more);
-            work.extend(more.into_iter().filter(|n| !reached.contains(n)));
-        }
+        work.extend(declarations.used_by(&name));
+        reached.insert(name);
     }
     reached
 }
@@ -2093,24 +2137,6 @@ fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
     }
 }
 
-// ===== Backward Compatibility =====
-// The Differ trait is used by the (incomplete) autodoc system
-// We keep it here for compatibility, though it's not used by the new diff system
-
-/// Legacy trait for diffing operations (used by autodoc)
-#[allow(unused)]
-pub trait Differ {
-    fn on_namespace_changed(&mut self, old: &str, new: &str);
-    fn on_const_name_changed(&mut self, old: &str, new: &str);
-    fn on_const_kind_changed(&mut self, old: u8, new: u8);
-    fn on_const_default_value_changed(
-        &mut self,
-        name: &str,
-        left_value: Option<&Literal>,
-        right_value: Option<&Literal>,
-    );
-}
-
 /// The names (last segments) of everything protocol `protocol` reaches in
 /// `schemas` (every version compared, the package's own and its
 /// dependencies'): the types its functions take, return and throw, what
@@ -2126,45 +2152,27 @@ pub fn protocol_reach(
     namespaces: Option<&[&str]>,
     schemas: &[&[Vec<FrozenUnit>]],
 ) -> BTreeSet<String> {
-    let mut declarations: HashMap<String, Vec<&FrozenUnit>> = HashMap::new();
-    let mut seeds = BTreeSet::new();
-    for versions in schemas {
-        for units in versions.iter() {
-            for (name, unit) in build_index(units) {
-                declarations.entry(name).or_default().push(unit);
-            }
-            let errors = error_names(units);
-            let here = schema_namespace(units).unwrap_or("");
-            if namespaces.is_some_and(|ns| !ns.contains(&here)) {
-                continue;
-            }
-            for unit in units {
-                let FrozenUnit::Protocol(unit_items::Protocol { name, functions, .. }) = unit else { continue };
-                if name != protocol {
-                    continue;
-                }
-                uses(unit, &mut seeds);
-                constants_named(unit, &mut seeds);
-                for function in functions {
-                    if let FrozenUnit::Function(unit_items::Function { throws, .. }) = function {
-                        seeds.extend(throws.iter().filter_map(|o| errors.get(o).cloned()));
-                    }
-                }
+    let every = || schemas.iter().copied().flatten().map(Vec::as_slice);
+    let mut reached = BTreeSet::new();
+    let mut work: Vec<String> = vec![];
+    for units in every() {
+        let here = schema_namespace(units).unwrap_or("");
+        if namespaces.is_some_and(|ns| !ns.contains(&here)) {
+            continue;
+        }
+        for unit in units {
+            if matches!(unit, FrozenUnit::Protocol(unit_items::Protocol { name, .. }) if name == protocol) {
+                work.extend(Shorthands::of(units).used_by(unit));
             }
         }
     }
-    let mut reached = BTreeSet::new();
-    let mut work: Vec<String> = seeds.into_iter().collect();
+    let declarations = Declarations::of(every());
     while let Some(name) = work.pop() {
-        if name == protocol || !reached.insert(name.clone()) {
+        if name == protocol || reached.contains(&name) {
             continue;
         }
-        for unit in declarations.get(&name).into_iter().flatten() {
-            let mut more = BTreeSet::new();
-            uses(unit, &mut more);
-            constants_named(unit, &mut more);
-            work.extend(more.into_iter().filter(|n| !reached.contains(n)));
-        }
+        work.extend(declarations.used_by(&name));
+        reached.insert(name);
     }
     reached
 }

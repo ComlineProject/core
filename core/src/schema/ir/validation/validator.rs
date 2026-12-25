@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 // Crate Uses
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use super::symbols::{SymbolTable, SymbolType};
-use crate::schema::ir::frozen::unit::{schema_namespace, ConfigValue, DeprecatedValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{self, schema_namespace, ConfigValue, DeprecatedValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::compiler::interpreter::incremental::{NOT_AN_ERROR_PREFIX, UNRESOLVED_PREFIX};
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
@@ -341,13 +341,7 @@ pub fn validate_with(
     // and an integer type's bounds. And its aliases, for the primitive a
     // default is written for.
     let constants = Constants::new(units, namespace, &symbols, imports);
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     // A default has to be its type's kind of value and, for a string with a
     // bound, fit it (core#98).
     let check_default = |ty: &TypeRef, default: &Literal, context: &str, span, errors: &mut Vec<Diagnostic>| {
@@ -854,13 +848,7 @@ fn check_validator_targets(
     imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     let resolve = |written: &TypeRef| resolve_type(written, &local_aliases, symbols, imports);
 
     // `(as written, resolved)` per target, for each local validator that has
@@ -1141,6 +1129,17 @@ pub(super) fn could_be_elsewhere(
     could_be_imported(symbols, name) || imports.reaches(name)
 }
 
+/// What each type alias of a schema stands for, as written.
+pub(crate) fn alias_targets(units: &[FrozenUnit]) -> HashMap<&str, &TypeRef> {
+    units
+        .iter()
+        .filter_map(|unit| match unit {
+            FrozenUnit::TypeAlias(alias) => Some((alias.name.as_str(), &alias.target)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `ty` with every alias replaced by what it stands for, all the way down:
 /// `type Name = string` makes `Name[]` resolve to `string[]`. Local aliases
 /// first; a name this schema doesn't declare goes to `imports`. Bounded, so
@@ -1220,13 +1219,7 @@ fn check_validator_sizes(
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) {
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     let declared_here = |name: &str| {
         units.iter().any(|u| matches!(u, FrozenUnit::Validator(unit_items::Validator { name: n, .. }) if n == name))
     };
@@ -1249,10 +1242,7 @@ fn check_validator_sizes(
                 if *validator != bare || *for_strings != is_string {
                     continue;
                 }
-                let value = args.iter().find_map(|arg| match arg {
-                    FrozenUnit::Property { name, value } if name == property => integer_argument(value, constants),
-                    _ => None,
-                });
+                let value = unit::property(args, property).and_then(|value| integer_argument(value, constants));
                 let Some(value) = value else { continue };
                 let unit = if is_string { "characters" } else { "items" };
                 let at = known_or(*span, site.span);
@@ -1451,51 +1441,11 @@ fn check_unverified(
             }
             continue;
         };
-        if matches!(marker, ConfigValue::Str(reason) if reason.trim().is_empty()) {
-            errors.push(
-                Diagnostic::new(
-                    UNVERIFIED_MISSING_REASON,
-                    format!("`@unverified` on protocol `{name}` needs a reason"),
-                )
-                .with_help("every consumer is shown it: say what replaces the check".to_string())
-                .maybe_span(Some(*span)),
-            );
-        }
+        let subject = format!("`@unverified` on protocol `{name}`");
+        let listed = check_reasons(marker, comline_catalog::Scope::Protocol, &subject, Some(*span), errors);
         // The keyed form: a reason for every guarantee given up, and only
         // those, under a guarantee's id.
-        if let ConfigValue::Dict(entries) = marker {
-            let mut listed: Vec<Guarantee> = vec![];
-            for (key, value) in entries {
-                let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(&format!("`@unverified` on protocol `{name}`"), key).maybe_span(Some(*span)));
-                    continue;
-                };
-                if listed.contains(&guarantee) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_DUPLICATE_GUARANTEE,
-                            format!("`@unverified` on protocol `{name}` gives a reason for `{key}` twice"),
-                        )
-                        .maybe_span(Some(*span)),
-                    );
-                    continue;
-                }
-                listed.push(guarantee);
-                if !guarantee.entry().allows_scope(comline_catalog::Scope::Protocol) {
-                    errors.push(wrong_scope(&format!("protocol `{name}`"), key, comline_catalog::Scope::Protocol).maybe_span(Some(*span)));
-                    continue;
-                }
-                if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("`@unverified` on protocol `{name}` needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(Some(*span)),
-                    );
-                }
-            }
+        if let ConfigValue::Dict(_) = marker {
             for guarantee in given_up.iter().filter(|g| !listed.contains(g) && !by_package(g)) {
                 errors.push(
                     Diagnostic::new(
@@ -1515,7 +1465,7 @@ fn check_unverified(
                     Diagnostic::new(
                         UNVERIFIED_NOT_GIVEN_UP,
                         format!(
-                            "`@unverified` on protocol `{name}` lists `{}`, which it doesn't give up",
+                            "{subject} lists `{}`, which it doesn't give up",
                             guarantee.name()
                         ),
                     )
@@ -1538,25 +1488,6 @@ fn check_unverified(
     }
 }
 
-/// `key` at `scope`, which its guarantee doesn't allow: the scopes the
-/// catalog gives it are what's said.
-fn wrong_scope(subject: &str, key: &str, scope: comline_catalog::Scope) -> Diagnostic {
-    use crate::schema::ir::frozen::unit::Guarantee;
-
-    let allowed: Vec<&str> = Guarantee::from_name(key)
-        .map(|g| g.entry().scopes.iter().map(|s| s.as_str()).collect())
-        .unwrap_or_default();
-    Diagnostic::new(
-        UNVERIFIED_WRONG_SCOPE,
-        format!(
-            "`@unverified` on {subject}: `{key}` can't be acknowledged at {} scope; the scopes it allows are {}",
-            scope.as_str(),
-            allowed.join(", ")
-        ),
-    )
-    .with_help(format!("acknowledge `{key}` at one of those, where it's given up"))
-}
-
 /// The `@unverified` markers below the protocol: on a function, an argument,
 /// a struct or error field, a struct, an error or a type alias. Each key has
 /// to be a guarantee that allows the marker's scope, as the catalog says
@@ -1569,7 +1500,7 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
 
     let mut at = |parameters: &[FrozenUnit], scope: Scope, subject: String, span: Option<(usize, usize)>| {
         let Some(value) = crate::schema::ir::unverified::marker(parameters) else { return };
-        check_marker(value, scope, &subject, span, errors);
+        check_reasons(value, scope, &format!("`@unverified` on {subject}"), span, errors);
     };
     for unit in units {
         match unit {
@@ -1611,74 +1542,77 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_marker(
+/// What an `@unverified` at `scope` says, or the package's `unverified`: a
+/// reason for all it covers, or one for each guarantee it lists. Returns
+/// those. `subject` says whose it is, for the messages.
+fn check_reasons(
     value: &ConfigValue,
     scope: comline_catalog::Scope,
     subject: &str,
     span: Option<(usize, usize)>,
     errors: &mut Vec<Diagnostic>,
-) {
+) -> Vec<crate::schema::ir::frozen::unit::Guarantee> {
     use crate::schema::ir::frozen::unit::Guarantee;
 
+    const SAY_WHY: &str = "every consumer is shown it: say what replaces the check";
+    let mut listed = vec![];
+    let mut wrong = |error: Diagnostic| errors.push(error.maybe_span(span));
     match value {
         ConfigValue::Str(reason) => {
             if reason.trim().is_empty() {
-                errors.push(
-                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("`@unverified` on {subject} needs a reason"))
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(span),
+                wrong(
+                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("{subject} needs a reason"))
+                        .with_help(SAY_WHY.to_string()),
                 );
             }
             if !Guarantee::ALL.iter().any(|g| g.entry().allows_scope(scope)) {
-                errors.push(
-                    Diagnostic::new(
-                        UNVERIFIED_WRONG_SCOPE,
-                        format!(
-                            "`@unverified` on {subject}: no guarantee can be acknowledged at {} scope, so it covers nothing",
-                            scope.as_str()
-                        ),
-                    )
-                    .with_help("write it on the protocol".to_string())
-                    .maybe_span(span),
+                let message = format!(
+                    "{subject}: no guarantee can be acknowledged at {} scope, so it covers nothing",
+                    scope.as_str()
+                );
+                wrong(
+                    Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help("write it on the protocol".to_string()),
                 );
             }
         }
         ConfigValue::Dict(entries) => {
-            let mut listed: Vec<Guarantee> = vec![];
             for (key, value) in entries {
                 let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(&format!("`@unverified` on {subject}"), key).maybe_span(span));
+                    wrong(unknown_guarantee(subject, key));
                     continue;
                 };
                 if listed.contains(&guarantee) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_DUPLICATE_GUARANTEE,
-                            format!("`@unverified` on {subject} gives a reason for `{key}` twice"),
-                        )
-                        .maybe_span(span),
-                    );
+                    let message = format!("{subject} gives a reason for `{key}` twice");
+                    wrong(Diagnostic::new(UNVERIFIED_DUPLICATE_GUARANTEE, message));
                     continue;
                 }
                 listed.push(guarantee);
-                if !guarantee.entry().allows_scope(scope) {
-                    errors.push(wrong_scope(subject, key, scope).maybe_span(span));
+                let entry = guarantee.entry();
+                if !entry.allows_scope(scope) {
+                    let allowed: Vec<&str> = entry.scopes.iter().map(|s| s.as_str()).collect();
+                    let message = format!(
+                        "{subject}: `{key}` can't be acknowledged at {} scope; the scopes it allows are {}",
+                        scope.as_str(),
+                        allowed.join(", ")
+                    );
+                    let help = match scope {
+                        comline_catalog::Scope::Package => {
+                            format!("acknowledge `{key}` with `@unverified` where it's given up")
+                        }
+                        _ => format!("acknowledge `{key}` at one of those, where it's given up"),
+                    };
+                    wrong(Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help(help));
                     continue;
                 }
                 if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("`@unverified` on {subject} needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string())
-                        .maybe_span(span),
-                    );
+                    let message = format!("{subject} needs a reason for `{key}`, as a string");
+                    wrong(Diagnostic::new(UNVERIFIED_MISSING_REASON, message).with_help(SAY_WHY.to_string()));
                 }
             }
         }
         _ => {}
     }
+    listed
 }
 
 /// One informational warning for each guarantee a protocol gives up, each
@@ -1745,63 +1679,8 @@ fn unknown_guarantee(subject: &str, key: &str) -> Diagnostic {
 /// `bounded_size`, is acknowledged where it's used). Whether the protocols
 /// give up what it lists is [`check_package_unverified_used`]'s.
 pub fn check_package_unverified(package: &ConfigValue) -> Vec<Diagnostic> {
-    use crate::schema::ir::frozen::unit::Guarantee;
-    use comline_catalog::Scope;
-
-    const SUBJECT: &str = "`unverified` in config.idp";
     let mut errors = vec![];
-    match package {
-        ConfigValue::Str(reason) => {
-            if reason.trim().is_empty() {
-                errors.push(
-                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("{SUBJECT} needs a reason"))
-                        .with_help("every consumer is shown it: say what replaces the check".to_string()),
-                );
-            }
-        }
-        ConfigValue::Dict(entries) => {
-            let mut listed: Vec<Guarantee> = vec![];
-            for (key, value) in entries {
-                let Some(guarantee) = Guarantee::from_name(key) else {
-                    errors.push(unknown_guarantee(SUBJECT, key));
-                    continue;
-                };
-                if listed.contains(&guarantee) {
-                    errors.push(Diagnostic::new(
-                        UNVERIFIED_DUPLICATE_GUARANTEE,
-                        format!("{SUBJECT} gives a reason for `{key}` twice"),
-                    ));
-                    continue;
-                }
-                listed.push(guarantee);
-                let entry = guarantee.entry();
-                if !entry.allows_scope(Scope::Package) {
-                    let allowed: Vec<&str> = entry.scopes.iter().map(|scope| scope.as_str()).collect();
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_WRONG_SCOPE,
-                            format!(
-                                "{SUBJECT}: `{key}` can't be acknowledged at package scope; the scopes it allows are {}",
-                                allowed.join(", ")
-                            ),
-                        )
-                        .with_help(format!("acknowledge `{key}` with `@unverified` where it's given up")),
-                    );
-                    continue;
-                }
-                if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
-                    errors.push(
-                        Diagnostic::new(
-                            UNVERIFIED_MISSING_REASON,
-                            format!("{SUBJECT} needs a reason for `{key}`, as a string"),
-                        )
-                        .with_help("every consumer is shown it: say what replaces the check".to_string()),
-                    );
-                }
-            }
-        }
-        _ => {}
-    }
+    check_reasons(package, comline_catalog::Scope::Package, "`unverified` in config.idp", None, &mut errors);
     errors
 }
 
@@ -1846,13 +1725,9 @@ fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unveri
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
-        let side = |key: &str| {
-            parameters.iter().find_map(|p| match p {
-                FrozenUnit::Property { name, value: ConfigValue::Name(side) } if name == key => {
-                    annotations::SIDES.contains(&side.as_str()).then_some(side.as_str())
-                }
-                _ => None,
-            })
+        let side = |key: &str| match unit::property(parameters, key)? {
+            ConfigValue::Name(side) => annotations::SIDES.contains(&side.as_str()).then_some(side.as_str()),
+            _ => None,
         };
         let provider = side("provider");
         if let (Some(provider), Some(consumer)) = (provider, side("consumer")) {
@@ -2153,13 +2028,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             _ => None,
         })
         .collect();
-    let aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let aliases = alias_targets(units);
     let is_struct: HashSet<&str> = structs.iter().map(|(n, _, _)| *n).collect();
 
     // `seen` guards against an alias cycle, which alias resolution reports.
@@ -2214,20 +2083,6 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 
     // The structs each infinite struct's never-ending fields reach.
-    fn named_in<'a>(ty: &'a TypeRef, aliases: &HashMap<&str, &'a TypeRef>, out: &mut Vec<&'a str>, depth: usize) {
-        if depth > 64 {
-            return;
-        }
-        match ty {
-            TypeRef::Named(name) => match aliases.get(name.as_str()) {
-                Some(target) => named_in(target, aliases, out, depth + 1),
-                None => out.push(name.as_str()),
-            },
-            TypeRef::Array { element, .. } => named_in(element, aliases, out, depth + 1),
-            TypeRef::Union(members) => members.iter().for_each(|m| named_in(m, aliases, out, depth + 1)),
-            _ => {}
-        }
-    }
     let reaches: HashMap<&str, Vec<&str>> = structs
         .iter()
         .filter(|(name, _, _)| !finite.contains(name))
@@ -2235,7 +2090,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             let mut out = vec![];
             for field in fields.iter().filter(|f| !field_ends(f, &finite)) {
                 if let FrozenUnit::Field(unit_items::Field { ty, .. }) = field {
-                    named_in(ty, &aliases, &mut out, 0);
+                    out.extend(ty.names_through(&aliases));
                 }
             }
             out.retain(|n| is_struct.contains(n) && !finite.contains(n));
@@ -2244,23 +2099,8 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
         .collect();
 
     for (name, _, span) in &structs {
-        if finite.contains(name) {
-            continue;
-        }
         // Does `name` reach itself through never-ending fields?
-        let mut stack: Vec<&str> = reaches.get(name).cloned().unwrap_or_default();
-        let mut visited: HashSet<&str> = HashSet::new();
-        let mut on_cycle = false;
-        while let Some(next) = stack.pop() {
-            if next == *name {
-                on_cycle = true;
-                break;
-            }
-            if visited.insert(next) {
-                stack.extend(reaches.get(next).into_iter().flatten().copied());
-            }
-        }
-        if on_cycle {
+        if leads_back(name, &reaches) {
             errors.push(
                 Diagnostic::new(STRUCT_CYCLE, format!("Cycle detected involving struct '{name}'"))
                     .with_context(format!(
@@ -2274,6 +2114,22 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             );
         }
     }
+}
+
+/// Whether `start` leads back to itself, each name leading to the ones `leads`
+/// has for it.
+pub(crate) fn leads_back(start: &str, leads: &HashMap<&str, Vec<&str>>) -> bool {
+    let mut seen = HashSet::new();
+    let mut left = leads.get(start).cloned().unwrap_or_default();
+    while let Some(name) = left.pop() {
+        if name == start {
+            return true;
+        }
+        if seen.insert(name) {
+            left.extend(leads.get(name).into_iter().flatten());
+        }
+    }
+    false
 }
 
 /// A literal written for a value of type `primitive` - a field or property
