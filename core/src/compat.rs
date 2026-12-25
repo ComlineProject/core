@@ -409,10 +409,9 @@ pub fn history(
     Ok(history)
 }
 
-/// The history of a first version: everything is `target`'s, numbered
-/// from 0 in declaration order (written `@id`s aside).
-fn first_history(new: &Loaded, target: &str) -> Result<History> {
-    let protocols: Vec<ProtocolHistory> = new
+/// The history of a first version, not numbered yet: everything is `target`'s.
+fn unnumbered_history(new: &Loaded, target: &str) -> History {
+    let protocols = new
         .protocols()
         .into_iter()
         .map(|ProtocolDecl { namespace, name, parameters, functions }| ProtocolHistory {
@@ -427,8 +426,14 @@ fn first_history(new: &Loaded, target: &str) -> Result<History> {
             wire_entries: wire_in_play(parameters, &new.configs),
         })
         .collect();
-    let earliers = vec![None; protocols.len()];
-    let mut history = History { protocols, retired: vec![], numbered: false };
+    History { protocols, retired: vec![], numbered: false }
+}
+
+/// The history of a first version, numbered from 0 in declaration order
+/// (written `@id`s aside).
+fn first_history(new: &Loaded, target: &str) -> Result<History> {
+    let mut history = unnumbered_history(new, target);
+    let earliers = vec![None; history.protocols.len()];
     number(&mut history, None, &earliers, new)?;
     Ok(history)
 }
@@ -880,25 +885,7 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
     };
     // Numbered as a first version is; an `@id` the numbering refuses is
     // the build's to report, so the facts leave the numbers at 0.
-    let history = first_history(&loaded, version).unwrap_or_else(|_| History {
-        protocols: loaded
-            .protocols()
-            .into_iter()
-            .map(|ProtocolDecl { namespace, name, parameters, functions }| ProtocolHistory {
-                path: protocol_path(namespace, name),
-                line: version.to_string(),
-                number: 0,
-                functions: functions
-                    .into_iter()
-                    .map(|(f, _)| FunctionFacts { name: f.to_string(), since: version.to_string(), number: 0 })
-                    .collect(),
-                retired: vec![],
-                wire_entries: wire_in_play(parameters, &loaded.configs),
-            })
-            .collect(),
-        retired: vec![],
-        numbered: false,
-    });
+    let history = first_history(&loaded, version).unwrap_or_else(|_| unnumbered_history(&loaded, version));
     assemble(&loaded, &history, version)
 }
 
