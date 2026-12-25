@@ -102,6 +102,47 @@ fn a_refused_wire_says_whether_it_is_the_handshake_or_the_envelope() {
     assert!(error.contains("by_index"), "{error}");
 }
 
+/// A declared handshake is judged by what its profile states, as an official
+/// one is, whoever writes it.
+#[test]
+fn a_declared_handshake_is_judged_by_what_it_states() {
+    for (stated, fine) in [("per_protocol", true), ("whole_schema", false), ("", false)] {
+        let fact = if stated.is_empty() {
+            String::new()
+        } else {
+            format!(r#", "schema_comparison": {{ "value": "{stated}", "proven_by": [] }}"#)
+        };
+        let profile = format!(
+            r#"{{ "name": "com.acme.hello@1", "kind": "handshake", "facts": {{
+                "schema_agreement": {{ "value": "true", "proven_by": [] }},
+                "wire_agreement": {{ "value": "true", "proven_by": [] }}{fact}
+            }} }}"#
+        );
+        // What the package, the set and the protocol write as their handshake.
+        let [hello, official] = ["com.acme.hello@1", "comline.handshake@2"].map(|name| format!("handshake = \"{name}\""));
+        for (package, set, protocol) in [(&hello, "", ""), (&official, hello.as_str(), ""), (&official, hello.as_str(), hello.as_str())] {
+            let tmp = tempfile::tempdir().unwrap();
+            let config = format!(
+                "wire = {{\n    {package}\n    declares = {{ \"com.acme.hello@1\" = {{ kind = \"handshake\" \
+                 profile = \"hello.json\" }} }}\n}}\nconnections = {{ admin = {{ wire = {{ format = \"json@1\" {set} }} }} }}\n"
+            );
+            let own = if protocol.is_empty() { String::new() } else { format!("@{protocol}\n") };
+            write(tmp.path(), &config, &format!("@connection = admin\n{own}protocol Ops {{\n    function restart();\n}}\n"));
+            std::fs::write(tmp.path().join("hello.json"), &profile).unwrap();
+            std::fs::write(tmp.path().join("hello.vectors.json"), "{}").unwrap();
+            let error = compile_package(tmp.path()).err().map(|e| format!("{e:?}")).unwrap_or_default();
+            let at = format!("{stated:?} as {package}, {set:?} and {protocol:?}: {error}");
+            if fine {
+                assert!(error.is_empty(), "{at}");
+            } else {
+                assert!(error.contains("set `admin` can't have the handshake `com.acme.hello@1`"), "{at}");
+                assert!(error.contains("its `schema_comparison` is `whole_schema`"), "{at}");
+                assert_eq!(error.contains("protocol `Ops` writes the handshake"), !protocol.is_empty(), "{at}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_bad_set_name_is_only_one_that_is_not_snake_case() {
     let named = |name: &str| {

@@ -33,6 +33,7 @@ use comline_catalog::fact;
 use crate::config_value;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::wire::{official, WireKind};
+use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::package::config::ir::interpreter::freezing::SetWire;
 use crate::schema::idl::annotations::{self, EnvelopeValue, HandshakeValue, CONNECTION};
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
@@ -360,23 +361,17 @@ fn envelope_problem(name: &str, wire_entries: &WireEntries) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join("; "))
 }
 
-/// What the handshake `name` states as its `schema_comparison`: the profile's,
-/// else the fact's default for a declared handshake that doesn't state it.
-/// `None` for one with no profile.
-fn schema_comparison(name: &str, wire_entries: &WireEntries) -> Option<String> {
-    if let Some(profile) = official::profile(WireKind::Handshake, name) {
-        return profile.schema_comparison();
-    }
-    wire_entries.find(WireKind::Handshake, name).and_then(|_| {
-        comline_catalog::fact(fact::SCHEMA_COMPARISON)?
-            .default
-            .map(String::from)
-    })
+/// What the handshake `name`, official or declared, states as its
+/// `schema_comparison`, else the fact's default. `None` for one with no profile.
+fn schema_comparison<'a>(name: &str, wire_entries: &WireEntries<'a>) -> Option<&'a str> {
+    let ConfigUnit::WireDeclaration { facts, .. } = wire_entries.find(WireKind::Handshake, name)? else { return None };
+    let default = || comline_catalog::fact(fact::SCHEMA_COMPARISON)?.default;
+    facts.get(fact::SCHEMA_COMPARISON).map(String::as_str).or_else(default)
 }
 
 /// Why `name` can't be a set's handshake, from its facts, or `None` if it can.
 fn handshake_problem(name: &str, wire_entries: &WireEntries) -> Option<String> {
-    match schema_comparison(name, wire_entries).as_deref() {
+    match schema_comparison(name, wire_entries) {
         Some("per_protocol") => None,
         Some(other) => Some(format!(
             "its `schema_comparison` is `{other}`, so it judges the whole schema at once and a change in \
