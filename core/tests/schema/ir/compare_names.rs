@@ -560,6 +560,22 @@ fn a_change_to_a_thrown_error_is_seen_in_the_copy() {
     assert_eq!(said(&throwing(&alias, ""), &throwing(&by_alias, "")), ["patch type_respelled"]);
 }
 
+/// An error travels by its number in the schema that throws it, not by the one
+/// it has where it is declared.
+#[test]
+fn a_thrown_errors_number_is_the_throwing_schemas() {
+    let error = |name: &str| format!("error {name} {{\n    message = \"{name}\"\n}}\n\n");
+    let throwing = |declared: [&str; 2], thrown: &str| {
+        let api = format!("use package::common::{{First, Second}}\n\nprotocol P {{\n    function f(id: u64) -> u64 ! {thrown};\n}}\n");
+        version(&[("common", &declared.map(error).concat()), ("api", &api)])
+    };
+    let both = ["major changed_error_ordinal", "major changed_error_ordinal"];
+    let now = throwing(["First", "Second"], "First, Second");
+    // In the copies alone, and in the declarations alone.
+    assert_eq!(said(&now, &throwing(["First", "Second"], "Second, First")), both);
+    assert_eq!(said(&now, &throwing(["Second", "First"], "First, Second")), both);
+}
+
 #[test]
 fn an_error_of_ones_own_is_not_the_one_of_another_schema() {
     let protocol = "protocol P {\n    function f(id: u64) -> u64 ! Failed;\n}\n";
