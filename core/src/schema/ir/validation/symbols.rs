@@ -1,5 +1,4 @@
-// use crate::schema::ir::frozen::unit::FrozenUnit;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::schema::ir::resolve::Import;
 
@@ -8,7 +7,6 @@ pub enum SymbolType {
     Struct,
     Enum,
     Protocol,
-    Function,
     Constant,
     Import,
     Validator,
@@ -32,7 +30,6 @@ impl SymbolType {
             | SymbolType::TypeAlias
             | SymbolType::Import => true,
             SymbolType::Protocol
-            | SymbolType::Function
             | SymbolType::Constant
             | SymbolType::Validator
             | SymbolType::Error => false,
@@ -48,7 +45,6 @@ impl SymbolType {
             SymbolType::Struct => "struct",
             SymbolType::Enum => "enum",
             SymbolType::Protocol => "protocol",
-            SymbolType::Function => "function",
             SymbolType::Constant => "const",
             SymbolType::Import => "use",
             SymbolType::Validator => "validator",
@@ -64,7 +60,6 @@ impl SymbolType {
             SymbolType::Struct => "a struct",
             SymbolType::Enum => "an enum",
             SymbolType::Protocol => "a protocol",
-            SymbolType::Function => "a function",
             SymbolType::Constant => "a constant",
             SymbolType::Import => "an import",
             SymbolType::Validator => "a validator",
@@ -85,11 +80,6 @@ pub struct SymbolEntry {
 
 pub struct SymbolTable<'a> {
     pub symbols: HashMap<&'a str, SymbolEntry>,
-    /// Bare names a `use` brought into scope: the alias in `use ns::Name as X`,
-    /// otherwise the trailing segment of `use ns::Name`. Kept apart from
-    /// `symbols` so it never causes a "duplicate definition" and a real local
-    /// declaration always shadows it.
-    bare_imports: HashSet<&'a str>,
     /// The `use`s themselves, which decide what a name written in a type may
     /// be besides a declaration (see [`Import::brings`]): the rule `compat`
     /// and the sizer resolve a name by too.
@@ -100,7 +90,6 @@ impl<'a> SymbolTable<'a> {
     pub fn new() -> Self {
         Self {
             symbols: HashMap::new(),
-            bare_imports: HashSet::new(),
             imports: Vec::new(),
         }
     }
@@ -108,9 +97,6 @@ impl<'a> SymbolTable<'a> {
     /// Record a `use`: the name it brings into scope bare, if it has one, and
     /// the path it can be written out as.
     pub fn add_import(&mut self, import: Import<'a>) {
-        if let Some(bare) = import.bare() {
-            self.add_bare_import(bare);
-        }
         self.imports.push(import);
     }
 
@@ -124,11 +110,6 @@ impl<'a> SymbolTable<'a> {
     /// its path.
     pub fn imports_of<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s Import<'a>> {
         self.imports.iter().filter(move |import| import.bare() == Some(name))
-    }
-
-    /// Record a bare name made available by a `use`.
-    pub fn add_bare_import(&mut self, name: &'a str) {
-        self.bare_imports.insert(name);
     }
 
     /// Record `name`, or report what already holds it - kind *and* span, so
@@ -153,12 +134,5 @@ impl<'a> SymbolTable<'a> {
 
     pub fn contains(&self, name: &str) -> bool {
         self.symbols.contains_key(name)
-    }
-
-    /// Whether `name` is a bare reference a `use` brought into scope, Rust-style
-    /// (an alias, or the trailing segment of a plain `use ns::Name`). The
-    /// qualified `ns::Name` form resolves through `contains` instead.
-    pub fn is_imported_bare(&self, name: &str) -> bool {
-        self.bare_imports.contains(name)
     }
 }

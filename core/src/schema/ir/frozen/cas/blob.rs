@@ -1,7 +1,7 @@
 // Schema integration utilities for CAS
 // Converts FrozenUnits to CAS blobs and builds trees
 
-use crate::package::build::cas::objects::{Blob, Tree, TreeEntry, EntryMode};
+use crate::package::build::cas::objects::{Blob, Tree, EntryMode};
 use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::schema::ir::frozen::unit::FrozenUnit;

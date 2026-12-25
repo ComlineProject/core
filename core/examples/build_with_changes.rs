@@ -1,6 +1,6 @@
 // Example usage of the new BuildResult API
 
-use comline_core::package::build::{build, BuildResult, VersionBump};
+use comline_core::package::build::{build, VersionBump};
 use comline_core::schema::ir::diff::{BreakingChange, NewFeature, SchemaChanges};
 use std::path::Path;
 

@@ -506,12 +506,6 @@ fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, Str
     Ok(())
 }
 
-// Removed: freeze_project_auto() - no longer needed with CAS
-// CAS automatically handles freezing via process_initial_freezing/process_changes
-
-#[cfg(feature = "compiler")]
-pub struct BuildOptions {}
-
 #[cfg(feature = "compiler")]
 /// Re-export VersionBump from CAS for public API
 pub use cas::VersionBump;
@@ -564,13 +558,5 @@ impl BuildResult {
     /// Check if this was an initial build (no previous version)
     pub fn is_initial_build(&self) -> bool {
         self.previous_version.is_none()
-    }
-
-    /// Check if the version changed
-    pub fn version_changed(&self) -> bool {
-        self.previous_version
-            .as_ref()
-            .map(|prev| prev != &self.current_version)
-            .unwrap_or(false)
     }
 }

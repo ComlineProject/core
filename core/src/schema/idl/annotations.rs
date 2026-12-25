@@ -568,12 +568,6 @@ pub fn check_handshake_or_namespaced(written: &str) -> Result<String, String> {
     official_or_namespaced(check_handshake(written), written)
 }
 
-/// Whether `written` is a spelling of an official wire entry of `kind`, one
-/// the official package declares.
-pub fn is_official(kind: WireKind, written: &str) -> bool {
-    official::resolve(kind, written).is_some()
-}
-
 /// Everything known about one `@key`.
 pub struct AnnotationInfo {
     pub key: &'static str,

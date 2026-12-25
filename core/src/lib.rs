@@ -15,8 +15,6 @@ pub mod wire;
 pub mod inspect;
 pub mod schema;
 pub mod package;
-#[cfg(feature = "compiler")]
-pub mod autodoc;
 pub mod settings;
 pub mod utils;
 // Code generation moved to `ComlineProject/generation` (`comline-codelib-gen`);

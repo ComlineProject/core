@@ -22,7 +22,6 @@ use crate::settings::SettingsDict;
 /// `Value`. `None` for every in-memory/no-filesystem caller (there's
 /// nothing to resolve a reference against) and for a package whose
 /// `settings` is a literal dictionary or absent.
-#[allow(unused)]
 pub fn interpret_context(
     context: &ProjectContext,
     cross_package_override: Option<&SettingsDict>,
@@ -31,11 +30,8 @@ pub fn interpret_context(
     let mut interpreted = vec![];
 
     for assignment in &context.config.assignments {
-        // let file = context.config.0.files().first().unwrap();
-        // let span = file.range_of(node.0).unwrap();
-
         interpreted.append(
-            &mut freezing::interpret_node_into_frozen(context, assignment, cross_package_override)?
+            &mut freezing::interpret_assignment(context, assignment, cross_package_override)?
         );
     }
 
