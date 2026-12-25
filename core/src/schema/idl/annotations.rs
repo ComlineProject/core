@@ -31,7 +31,7 @@ use std::sync::LazyLock;
 
 use crate::config_value::{DictKey, StrVariant, ValueType};
 use crate::wire::{official, WireKind};
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 
 /// Which declaration an `@key=value` annotation attaches to. The grammar
 /// permits annotations on a `struct`, an `error`, a `Field`, a `protocol`,
@@ -204,13 +204,7 @@ impl MethodNames {
     /// What a protocol's `@envelope` says, of any envelope: validation has
     /// already refused `method_names` on one that doesn't name its calls.
     pub fn of_protocol(parameters: &[FrozenUnit]) -> MethodNames {
-        parameters
-            .iter()
-            .find_map(|p| match p {
-                FrozenUnit::Property { name, value } if name == "envelope" => MethodNames::of(value),
-                _ => None,
-            })
-            .unwrap_or_default()
+        property(parameters, "envelope").and_then(MethodNames::of).unwrap_or_default()
     }
 }
 
@@ -235,25 +229,12 @@ impl EnvelopeValue {
     /// can't be told apart anywhere they mean the same. `None` for a value
     /// that isn't a valid envelope, which validation reports.
     pub fn of(value: &ConfigValue) -> Option<EnvelopeValue> {
-        match value {
-            ConfigValue::Str(name) => EnvelopeValue::named(name),
-            ConfigValue::Dict(_) => {
-                let name = match value.entry("name")? {
-                    ConfigValue::Str(name) => name,
-                    _ => return None,
-                };
-                Some(EnvelopeValue { method_names: MethodNames::of(value)?, ..EnvelopeValue::named(name)? })
-            }
-            _ => None,
-        }
+        Some(EnvelopeValue { method_names: MethodNames::of(value)?, ..EnvelopeValue::named(value.wire_name()?)? })
     }
 
     /// A protocol's own `@envelope`, from its parameters.
     pub fn of_protocol(parameters: &[FrozenUnit]) -> Option<EnvelopeValue> {
-        parameters.iter().find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == "envelope" => EnvelopeValue::of(value),
-            _ => None,
-        })
+        property(parameters, "envelope").and_then(EnvelopeValue::of)
     }
 }
 
@@ -410,30 +391,23 @@ impl HandshakeValue {
     /// `@handshake`'s value, `"name"` or `{ name = ..., k = v }`. `None` for a
     /// value that isn't a handshake, which validation reports.
     pub fn of(value: &ConfigValue) -> Option<HandshakeValue> {
-        match value {
-            ConfigValue::Str(name) => Some(HandshakeValue::named(name)),
-            ConfigValue::Dict(entries) => {
-                let ConfigValue::Str(name) = value.entry("name")? else { return None };
-                let params = entries.iter().filter(|(k, _)| k != "name").filter_map(|(k, v)| match v {
-                    ConfigValue::Str(v) | ConfigValue::Name(v) => Some((k.as_str(), v.as_str())),
-                    _ => None,
-                });
-                Some(HandshakeValue::with(name, params))
-            }
+        let entries = match value {
+            ConfigValue::Dict(entries) => entries.as_slice(),
+            _ => &[],
+        };
+        let params = entries.iter().filter(|(k, _)| k != "name").filter_map(|(k, v)| match v {
+            ConfigValue::Str(v) | ConfigValue::Name(v) => Some((k.as_str(), v.as_str())),
             _ => None,
-        }
+        });
+        Some(HandshakeValue::with(value.wire_name()?, params))
     }
 
     /// The handshake a protocol's parameters select: its `@handshake`, which
     /// holds the package's or core's default where that isn't
     /// [`IMPLICIT_HANDSHAKE`], else that.
     pub fn of_protocol(parameters: &[FrozenUnit]) -> HandshakeValue {
-        parameters
-            .iter()
-            .find_map(|p| match p {
-                FrozenUnit::Property { name, value } if name == "handshake" => HandshakeValue::of(value),
-                _ => None,
-            })
+        property(parameters, "handshake")
+            .and_then(HandshakeValue::of)
             .unwrap_or_else(|| HandshakeValue::named(IMPLICIT_HANDSHAKE))
     }
 
@@ -499,12 +473,6 @@ pub fn package_default_handshake<'a>(
     protocols: impl IntoIterator<Item = &'a [FrozenUnit]>,
     package_envelope: &str,
 ) -> &'static str {
-    let property = |parameters: &'a [FrozenUnit], key: &str| {
-        parameters.iter().find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == key => Some(value),
-            _ => None,
-        })
-    };
     let all = protocols.into_iter().all(|parameters| {
         let envelope = match property(parameters, "envelope") {
             Some(value) => EnvelopeValue::of(value).map(|f| f.name),

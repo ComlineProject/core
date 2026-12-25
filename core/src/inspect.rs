@@ -40,7 +40,7 @@ use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
 #[cfg(test)]
 use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE};
 use crate::schema::idl::grammar::Declaration;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::unverified::chain::{text, Chain, Chains};
 use crate::schema::ir::unverified::{self, WireEntries};
 
@@ -353,16 +353,10 @@ struct Protocol<'a> {
 }
 
 fn summarize(p: Protocol) -> ProtocolSummary {
-    let property = |key: &str| {
-        p.parameters.iter().find_map(|u| match u {
-            FrozenUnit::Property { name, value } if name == key => Some(value),
-            _ => None,
-        })
-    };
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(p.config);
     let package_handshake = p.config.iter().any(|u| matches!(u, ConfigUnit::Handshake(_)));
 
-    let envelope = match property("envelope") {
+    let envelope = match property(p.parameters, "envelope") {
         Some(value) => {
             let (name, params) = split(value);
             let name = crate::schema::idl::annotations::canonical_value("envelope", &name)
@@ -404,7 +398,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
         } else {
             Source::CoreDefault
         };
-        let params = property("handshake").map(|v| split(v).1).unwrap_or_default();
+        let params = property(p.parameters, "handshake").map(|v| split(v).1).unwrap_or_default();
         Choice { value, params, source }
     };
 

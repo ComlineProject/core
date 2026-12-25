@@ -26,7 +26,7 @@ use crate::schema::ir::compiler::import_resolver::size_constant;
 use crate::schema::ir::compiler::references::Scope;
 use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 pub use crate::schema::ir::unverified::chain::Tails;
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings, settings_annotation_of,
@@ -396,7 +396,7 @@ fn positive(value: Option<&SettingsValue>) -> Option<u64> {
 }
 
 fn has_max_depth(parameters: &[FrozenUnit]) -> bool {
-    parameters.iter().any(|p| matches!(p, FrozenUnit::Property { name, .. } if name == "max_depth"))
+    property(parameters, "max_depth").is_some()
 }
 
 /// The local structs that can contain themselves: one reaches itself

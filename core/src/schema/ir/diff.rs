@@ -3,7 +3,7 @@
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{
-    schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
+    property, schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
 use crate::schema::ir::unverified;
 use crate::wire::{official, WireKind, Profile};
@@ -496,17 +496,7 @@ fn protocol_key(namespace: &str, protocol: &str) -> String {
 
 /// A protocol's `@envelope` name as frozen, either form, unresolved.
 fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "envelope" => match value {
-            ConfigValue::Str(v) => Some(v.as_str()),
-            ConfigValue::Dict(_) => match value.entry("name") {
-                Some(ConfigValue::Str(v)) => Some(v.as_str()),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    })
+    property(parameters, "envelope")?.wire_name()
 }
 
 /// What one version of the package is, for comparing types and constants

@@ -37,7 +37,7 @@ use crate::package::config::ir::interpreter::freezing::SetWire;
 use crate::schema::idl::annotations::{self, EnvelopeValue, HandshakeValue, CONNECTION};
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
 use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
 use crate::schema::ir::unverified::{envelope_fact, WireEntries};
@@ -469,10 +469,7 @@ fn own_envelope(protocol: &Protocol) -> Option<String> {
 }
 
 fn own_handshake(protocol: &Protocol) -> Option<HandshakeValue> {
-    protocol.parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "handshake" => HandshakeValue::of(value),
-        _ => None,
-    })
+    property(&protocol.parameters, "handshake").and_then(HandshakeValue::of)
 }
 
 /// How a handshake reads in a message: its name, and the parameters that

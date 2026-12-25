@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use crate::package::config::ir::frozen::{self as config, FrozenUnit as ConfigUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::annotations::{package_default_handshake, IMPLICIT_ENVELOPE, IMPLICIT_HANDSHAKE};
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 
 /// The envelope and handshake a package gives its protocols that don't write
 /// their own.
@@ -119,10 +119,7 @@ fn freeze_property(units: &mut [FrozenUnit], key: &str, value: &ConfigValue) {
         let FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) = unit else {
             continue;
         };
-        let declared = parameters
-            .iter()
-            .any(|p| matches!(p, FrozenUnit::Property { name, .. } if name == key));
-        if !declared {
+        if property(parameters, key).is_none() {
             parameters.push(FrozenUnit::Property { name: key.to_string(), value: value.clone() });
         }
     }

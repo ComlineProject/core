@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigFrozenUnit;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit as SchemaFrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit as SchemaFrozenUnit};
 
 use super::merge::{merge, merge_spans};
 use super::value::{SettingsDict, SettingsSpans};
@@ -88,20 +88,17 @@ pub fn effective_schema_settings_spans(
 /// annotation parameters (`FrozenUnit::Property` entries) - `None` if
 /// there's no such annotation.
 pub fn settings_annotation_of(parameters: &[SchemaFrozenUnit]) -> Option<&str> {
-    parameters.iter().find_map(|p| match p {
-        SchemaFrozenUnit::Property { name, value } if name == "settings" => match value {
-            // A bare name is the correct form. A quoted one is accepted
-            // here because it used to resolve (the old flat text had
-            // already had its quotes stripped, so the two were
-            // indistinguishable) - silently ignoring it now would be a
-            // regression. The annotation registry reports the quoting
-            // itself, which is a better outcome than the preset quietly
-            // not applying.
-            ConfigValue::Name(n) | ConfigValue::Str(n) => Some(n.as_str()),
-            _ => None,
-        },
+    match property(parameters, "settings")? {
+        // A bare name is the correct form. A quoted one is accepted
+        // here because it used to resolve (the old flat text had
+        // already had its quotes stripped, so the two were
+        // indistinguishable) - silently ignoring it now would be a
+        // regression. The annotation registry reports the quoting
+        // itself, which is a better outcome than the preset quietly
+        // not applying.
+        ConfigValue::Name(n) | ConfigValue::Str(n) => Some(n.as_str()),
         _ => None,
-    })
+    }
 }
 
 /// `effective_schema_settings` merged with a named preset, if
