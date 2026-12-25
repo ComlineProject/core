@@ -14,7 +14,6 @@ use crate::schema::ir::context::SchemaContext;
 use crate::utils::text::closest;
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
 use crate::schema::ir::frozen::types::{Literal, TypeRef};
-use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::validation::constants::{fits, literal_value, primitive_bound, ResolvedConstant};
 use crate::schema::ir::frozen::unit::FrozenUnit;
 use crate::schema::ir::compiler::interpreter::incremental::freeze_validator_properties_sized;
@@ -150,118 +149,69 @@ pub(crate) fn dependency_of(
 /// types a schema writes.
 type Size<'s> = &'s dyn Fn(&str) -> Option<u64>;
 
-/// The `for` targets of the validator `name` declared in `declarations`,
-/// with that schema's own aliases resolved. `None` when it declares no such
-/// validator. Shared by the build's [`ProjectImports`] and the language
-/// server, which differ only in how they find the declaring schema.
-pub fn declared_validator_targets(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-) -> Option<Vec<TypeRef>> {
-    validator_targets_sized(declarations, name, &|n| size_constant(declarations, None, n))
-}
-
-fn validator_targets_sized(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-    size: Size,
-) -> Option<Vec<TypeRef>> {
-    declarations.iter().find_map(|decl| match &decl.value {
-        Declaration::Validator(v) if v.name() == name => Some(
-            v.targets()
-                .into_iter()
-                .map(|t| resolve_local_aliases(declarations, &TypeRef::from_grammar_sized(t, size), size))
-                .collect(),
-        ),
-        _ => None,
-    })
-}
-
-/// The properties of the validator `name` declared in `declarations`, frozen
-/// as its own schema freezes them, with that schema's own aliases resolved in
-/// their types (the importing schema can't see them). `None` when it declares
-/// no such validator.
-pub fn declared_validator_properties(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-) -> Option<Vec<FrozenUnit>> {
-    validator_properties_sized(declarations, name, &|n| size_constant(declarations, None, n))
-}
-
-fn validator_properties_sized(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-    size: Size,
-) -> Option<Vec<FrozenUnit>> {
-    declarations.iter().find_map(|decl| match &decl.value {
-        Declaration::Validator(v) if v.name() == name => Some(
-            freeze_validator_properties_sized(v, size)
-                .into_iter()
-                .map(|mut field| {
-                    if let FrozenUnit::Field(unit_items::Field { ty, .. }) = &mut field {
-                        *ty = resolve_local_aliases(declarations, ty, size);
-                    }
-                    field
-                })
-                .collect(),
-        ),
-        _ => None,
-    })
-}
-
-/// What the `type` alias `name` declared in `declarations` stands for, with
-/// that schema's own aliases resolved. `None` when it declares no such alias.
-pub fn declared_alias_target(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-) -> Option<TypeRef> {
-    alias_target_sized(declarations, name, &|n| size_constant(declarations, None, n))
-}
-
-fn alias_target_sized(
-    declarations: &[rust_sitter::Spanned<Declaration>],
-    name: &str,
-    size: Size,
-) -> Option<TypeRef> {
-    declarations.iter().find_map(|decl| match &decl.value {
-        Declaration::TypeAlias(a) if a.name() == name => Some(resolve_local_aliases(
-            declarations,
-            &TypeRef::from_grammar_sized(a.target_type(), size),
-            size,
-        )),
-        _ => None,
-    })
+/// Reads what the schema `scope` is of declares, for another schema. `read` is
+/// given what a size that names a constant comes to there, and a function that
+/// resolves that schema's own aliases in a type, which the other can't see.
+/// `None` where a size can't be told (the schema's own build says why): it
+/// would be read as a size of 0.
+fn read_in<T>(scope: &Scope, read: impl FnOnce(Size, &dyn Fn(&TypeRef) -> TypeRef) -> T) -> Option<T> {
+    let told = Cell::new(true);
+    let size = |name: &str| {
+        let size = size_constant(scope.declarations, Some(scope), name);
+        told.set(told.get() && size.is_some());
+        size
+    };
+    let answer = read(&size, &|ty| resolve_local_aliases(scope.declarations, ty, &size, 32));
+    told.get().then_some(answer)
 }
 
 /// `ty` with each alias `declarations` declares replaced by its target, all
-/// the way down. Bounded: an alias cycle is reported elsewhere.
+/// the way down. Bounded, by `left`: an alias cycle is reported elsewhere.
 fn resolve_local_aliases(
     declarations: &[rust_sitter::Spanned<Declaration>],
     ty: &TypeRef,
     size: Size,
+    left: usize,
 ) -> TypeRef {
-    fn go(
-        declarations: &[rust_sitter::Spanned<Declaration>],
-        ty: &TypeRef,
-        size: Size,
-        depth: usize,
-    ) -> TypeRef {
-        if depth == 32 {
-            return ty.clone();
+    ty.map_named(&mut |name| match declaration_of(declarations, name)? {
+        Declaration::TypeAlias(alias) if left > 0 => {
+            let target = TypeRef::from_grammar_sized(alias.target_type(), size);
+            Some(resolve_local_aliases(declarations, &target, size, left - 1))
         }
-        ty.map_named(&mut |name| {
-            declarations.iter().find_map(|decl| match &decl.value {
-                Declaration::TypeAlias(a) if a.name() == name => Some(go(
-                    declarations,
-                    &TypeRef::from_grammar_sized(a.target_type(), size),
-                    size,
-                    depth + 1,
-                )),
-                _ => None,
-            })
-        })
-    }
-    go(declarations, ty, size, 0)
+        _ => None,
+    })
+}
+
+/// What the `type` alias `name` stands for, declared in the schema `scope` is
+/// of. `None` when it declares no such alias. This and the two below are shared
+/// by the build's [`ProjectImports`] and the language server, which differ only
+/// in how they find the declaring schema.
+pub fn declared_alias_target(scope: &Scope, name: &str) -> Option<TypeRef> {
+    let Declaration::TypeAlias(alias) = declaration_of(scope.declarations, name)? else { return None };
+    read_in(scope, |size, resolved| resolved(&TypeRef::from_grammar_sized(alias.target_type(), size)))
+}
+
+/// The `for` targets of the validator `name`, declared in the schema `scope` is
+/// of. `None` when it declares no such validator.
+pub fn declared_validator_targets(scope: &Scope, name: &str) -> Option<Vec<TypeRef>> {
+    let Declaration::Validator(validator) = declaration_of(scope.declarations, name)? else { return None };
+    read_in(scope, |size, resolved| {
+        validator.targets().into_iter().map(|ty| resolved(&TypeRef::from_grammar_sized(ty, size))).collect()
+    })
+}
+
+/// The properties of the validator `name`, declared in the schema `scope` is of
+/// and frozen as that schema freezes them. `None` when it declares no such
+/// validator.
+pub fn declared_validator_properties(scope: &Scope, name: &str) -> Option<Vec<FrozenUnit>> {
+    let Declaration::Validator(validator) = declaration_of(scope.declarations, name)? else { return None };
+    read_in(scope, |size, resolved| {
+        let mut properties = freeze_validator_properties_sized(validator, size);
+        for property in &mut properties {
+            property.for_each_type_mut(&mut |ty| *ty = resolved(ty));
+        }
+        properties
+    })
 }
 
 /// [`ImportLookup`] for a build: what a schema's names mean in its
@@ -282,25 +232,12 @@ impl<'a> ProjectImports<'a> {
         Self { scope: Scope::new(declarations, namespace, project), namespace, project }
     }
 
-    /// `read` of the schema that declares what `name`, as the schema's units
-    /// hold it, names: with the name it has there, and what a size that names
-    /// a constant comes to there. `None` where one of those can't be told (that
-    /// schema's own build says why): it would be read as a size of 0.
-    fn declaring<T>(
-        &self,
-        name: &str,
-        read: impl FnOnce(&SchemaContext, &str, Size) -> Option<T>,
-    ) -> Option<T> {
+    /// `read` of the scope of the other schema that declares what `name`, as this
+    /// one's units hold it, names, with the name it has there.
+    fn declaring<T>(&self, name: &str, read: impl FnOnce(&Scope, &str) -> Option<T>) -> Option<T> {
         let (schema, declared) = self.scope.frozen_elsewhere(name)?;
         let schema = schema.borrow();
-        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
-        let sized = Cell::new(true);
-        let answer = read(&schema, &declared, &|n| {
-            let size = size_constant(&schema.declarations, Some(&scope), n);
-            sized.set(sized.get() && size.is_some());
-            size
-        });
-        answer.filter(|_| sized.get())
+        read(&Scope::new(&schema.declarations, &schema.namespace, self.project), &declared)
     }
 }
 
@@ -319,8 +256,8 @@ impl ImportLookup for ProjectImports<'_> {
     }
 
     fn kind(&self, name: &str) -> Option<SymbolType> {
-        self.declaring(name, |schema, name, _| {
-            Some(match declaration_of(&schema.declarations, name)? {
+        self.declaring(name, |scope, name| {
+            Some(match declaration_of(scope.declarations, name)? {
                 Declaration::Const(_) => SymbolType::Constant,
                 Declaration::Struct(_) => SymbolType::Struct,
                 Declaration::Enum(_) => SymbolType::Enum,
@@ -334,35 +271,25 @@ impl ImportLookup for ProjectImports<'_> {
     }
 
     fn validator_targets(&self, name: &str) -> Option<Vec<TypeRef>> {
-        self.declaring(name, |schema, name, size| {
-            validator_targets_sized(&schema.declarations, name, size)
-        })
+        self.declaring(name, declared_validator_targets)
     }
 
     fn alias_target(&self, name: &str) -> Option<TypeRef> {
-        self.declaring(name, |schema, name, size| {
-            alias_target_sized(&schema.declarations, name, size)
-        })
+        self.declaring(name, declared_alias_target)
     }
 
     fn validator_properties(&self, name: &str) -> Option<Vec<FrozenUnit>> {
-        self.declaring(name, |schema, name, size| {
-            validator_properties_sized(&schema.declarations, name, size)
-        })
+        self.declaring(name, declared_validator_properties)
     }
 
     fn carries_data(&self, name: &str) -> Option<bool> {
-        let (schema, name) = self.scope.frozen_elsewhere(name)?;
-        let schema = schema.borrow();
-        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
-        Some(DeclaredData { answers: Answers::new() }.named(&scope, &name))
+        self.declaring(name, |scope, name| {
+            Some(DeclaredData { answers: Answers::new() }.named(scope, name))
+        })
     }
 
     fn constant(&self, name: &str) -> Option<ResolvedConstant> {
-        let (schema, name) = self.scope.frozen_elsewhere(name)?;
-        let schema = schema.borrow();
-        let scope = Scope::new(&schema.declarations, &schema.namespace, self.project);
-        constant_in(&scope, &name, 0)
+        self.declaring(name, |scope, name| constant_in(scope.declarations, Some(scope), name, 0))
     }
 }
 
@@ -370,37 +297,26 @@ impl ImportLookup for ProjectImports<'_> {
 /// declared, ends here.
 const MAX_CONSTANTS: usize = 32;
 
-/// The constant `name` names in the schema `scope` is of: one it declares, or
-/// one of another schema, with its value followed through further constants
-/// the same way, each in the schema that declares it. `None` when there's no
-/// such constant, or its value doesn't come to one its type holds: that
-/// schema's own build says why.
-fn constant_in(scope: &Scope, name: &str, depth: usize) -> Option<ResolvedConstant> {
-    if depth == MAX_CONSTANTS {
-        return None;
-    }
-    scope.declared(name, |scope, declaration| match declaration {
-        Declaration::Const(constant) => {
-            constant_value(constant, |next| constant_in(scope, next, depth + 1))
-        }
-        _ => None,
-    })?
-}
-
-/// [`constant_in`], of a schema on its own: the constants it declares.
-fn own_constant(
+/// The constant `name` names in a schema with these `declarations`: what its
+/// `scope` says the name is, or for a schema on its own, one it declares. Its
+/// value is followed through further constants the same way, each in the schema
+/// that declares it. `None` when there's no such constant, or its value doesn't
+/// come to one its type holds: that schema's own build says why.
+fn constant_in(
     declarations: &[rust_sitter::Spanned<Declaration>],
+    scope: Option<&Scope>,
     name: &str,
     depth: usize,
 ) -> Option<ResolvedConstant> {
-    if depth == MAX_CONSTANTS {
-        return None;
-    }
-    match declaration_of(declarations, name)? {
-        Declaration::Const(constant) => {
-            constant_value(constant, |next| own_constant(declarations, next, depth + 1))
+    let value = |scope: Option<&Scope>, declaration: &Declaration| match declaration {
+        Declaration::Const(constant) if depth < MAX_CONSTANTS => {
+            constant_value(constant, |next| constant_in(declarations, scope, next, depth + 1))
         }
         _ => None,
+    };
+    match scope {
+        Some(scope) => scope.declared(name, |scope, declaration| value(Some(scope), declaration))?,
+        None => value(None, declaration_of(declarations, name)?),
     }
 }
 
@@ -432,27 +348,15 @@ pub fn size_constant(
 ) -> Option<u64> {
     use crate::schema::ir::frozen::types::PrimitiveType as P;
     use crate::schema::ir::validation::constants::ConstantValue;
-    // An integer type's bound: `char[max u16::MAX]`.
-    if let Some(bound) = primitive_bound(name) {
-        return match bound.ok()?.value {
-            ConstantValue::Integer(n) if bound_is_unsigned(name) => u64::try_from(n).ok(),
-            _ => None,
-        };
-    }
-    let resolved = match scope {
-        Some(scope) => constant_in(scope, name, 0),
-        None => own_constant(declarations, name, 0),
-    }?;
+    let resolved = match primitive_bound(name) {
+        // An integer type's bound: `char[max u16::MAX]`.
+        Some(bound) => bound.ok()?,
+        None => constant_in(declarations, scope, name, 0)?,
+    };
     match (resolved.ty, resolved.value) {
         (P::U8 | P::U16 | P::U32 | P::U64, ConstantValue::Integer(n)) => u64::try_from(n).ok(),
         _ => None,
     }
-}
-
-/// Whether `ty::BOUND` names an unsigned type's bound: a size is never
-/// negative, so `s8::MIN` isn't one.
-fn bound_is_unsigned(name: &str) -> bool {
-    name.starts_with('u')
 }
 
 /// [`carries_data`] for a type declared in another schema, read from its
