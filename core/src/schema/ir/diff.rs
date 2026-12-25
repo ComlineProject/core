@@ -2157,6 +2157,15 @@ fn compare_annotations(target: &str, old: &[FrozenUnit], new: &[FrozenUnit], cha
                     continue;
                 }
             }
+            // Those are the official ones. A declared envelope has the same two
+            // forms, and its `method_names` counts as written, as it does in the
+            // hash two peers compare.
+            if let (Some(old), Some(new)) = (old_props.get(key), new_props.get(key)) {
+                let method_names = |value: &ConfigValue| value.entry("method_names").map(render_value);
+                if old.wire_name().is_some_and(|name| new.wire_name() == Some(name)) && method_names(old) == method_names(new) {
+                    continue;
+                }
+            }
         }
         match key {
             // Build-time only: it never reaches a peer or generated code.
