@@ -2144,27 +2144,20 @@ fn compare_annotations(target: &str, old: &[FrozenUnit], new: &[FrozenUnit], cha
             }
         }
         // `"jsonrpc"` is shorthand for `{ name = "jsonrpc" }`, and an alias
-        // spells the same envelope: compared by what they mean. An absent
-        // `@envelope` means `comline.call@2` (core freezes any other default in).
+        // spells the same envelope: compared by what they mean, which is what
+        // their parameter hash covers. An absent `@envelope` means
+        // `comline.call@2` (core freezes any other default in).
         if key == "envelope" {
-            use crate::schema::idl::annotations::{EnvelopeValue, IMPLICIT_ENVELOPE};
-            let meaning = |props: &BTreeMap<&str, &ConfigValue>| match props.get(key) {
-                Some(value) => EnvelopeValue::of(value),
-                None => EnvelopeValue::named(IMPLICIT_ENVELOPE),
-            };
-            if let (Some(old), Some(new)) = (meaning(&old_props), meaning(&new_props)) {
-                if old == new {
-                    continue;
+            use crate::schema::idl::annotations::{canonical_value, MethodNames, IMPLICIT_ENVELOPE};
+            let [old, new] = [&old_props, &new_props].map(|props| match props.get(key) {
+                Some(value) => {
+                    let name = value.wire_name()?;
+                    Some((canonical_value(key, name).unwrap_or(name), MethodNames::of(value)?))
                 }
-            }
-            // Those are the official ones. A declared envelope has the same two
-            // forms, and its `method_names` counts as written, as it does in the
-            // hash two peers compare.
-            if let (Some(old), Some(new)) = (old_props.get(key), new_props.get(key)) {
-                let method_names = |value: &ConfigValue| value.entry("method_names").map(render_value);
-                if old.wire_name().is_some_and(|name| new.wire_name() == Some(name)) && method_names(old) == method_names(new) {
-                    continue;
-                }
+                None => Some((IMPLICIT_ENVELOPE, MethodNames::default())),
+            });
+            if old.is_some() && old == new {
+                continue;
             }
         }
         match key {

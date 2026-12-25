@@ -785,6 +785,37 @@ fn only_a_changed_exchange_moves_the_handshakes_parameter_hash() {
     assert_eq!(both.param_hash, symmetric.param_hash);
 }
 
+/// Where the comparison says that an envelope didn't change, a peer from before
+/// has the hash that `comline.handshake@2` compares; and only there.
+#[test]
+fn an_envelope_that_compares_equal_hashes_equal() {
+    let write = |dir: &Path, envelope: &str| {
+        schema(dir, &format!("@envelope = {envelope}\n{UNMARKED}"));
+        build(dir).unwrap()
+    };
+    let hash = |dir: &Path| facts(dir).wire_entries.into_iter().find(|e| e.kind == "envelope").unwrap().param_hash;
+    let forms = [
+        ("jsonrpc", "\"jsonrpc\""),
+        ("jsonrpc", "{ name = \"json-rpc\" }"),
+        ("jsonrpc", "{ method_names = \"bare\", name = \"jsonrpc\" }"),
+        ("jsonrpc, qualified", "{ name = \"jsonrpc\", method_names = qualified }"),
+        ("comline.call@3", "\"comline.call@3\""),
+    ];
+    for (old_means, old) in forms {
+        for (new_means, new) in forms.into_iter().filter(|(_, new)| *new != old) {
+            let dir = package(UNMARKED);
+            let allowed = "settings = { annotations = { envelope = { allowed = true } } }\n";
+            fs::write(dir.path().join("config.idp"), format!("congregation test\nspecification_version = 1\n{allowed}")).unwrap();
+            write(dir.path(), old);
+            release(dir.path(), &ReleaseRequest::default()).unwrap();
+            let before = hash(dir.path());
+            let bump = write(dir.path(), new).release_bump;
+            assert_eq!(bump == VersionBump::None, old_means == new_means, "{old} to {new}: {bump:?}");
+            assert_eq!(hash(dir.path()) == before, old_means == new_means, "{old} to {new}");
+        }
+    }
+}
+
 /// A built version of `from`, released, then `to`: its bump and line.
 fn step(from: (&str, &str), to: (&str, &str)) -> (VersionBump, String, PackageFacts, PackageFacts) {
     let dir = package(from.1);

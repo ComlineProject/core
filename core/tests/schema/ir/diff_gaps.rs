@@ -334,6 +334,7 @@ fn a_declared_envelope_is_the_same_in_either_form() {
     let qualified = "{ name = \"com.acme.frames@1\", method_names = qualified }";
     for (one, other) in [
         ("\"com.acme.frames@1\"", "{ name = \"com.acme.frames@1\" }"),
+        ("\"com.acme.frames@1\"", "{ name = \"com.acme.frames@1\", method_names = bare }"),
         (qualified, "{ method_names = \"qualified\", name = \"com.acme.frames@1\" }"),
     ] {
         for (old, new) in [(one, other), (other, one)] {
@@ -347,8 +348,6 @@ fn a_declared_envelope_is_the_same_in_either_form() {
         "\"com.acme.frames@2\"",
         "{ name = \"com.acme.frames@2\" }",
         qualified,
-        // Written out, the default is in the hash two peers compare.
-        "{ name = \"com.acme.frames@1\", method_names = bare }",
         "\"jsonrpc\"",
     ] {
         let changes = diff(&protocol("\"com.acme.frames@1\""), &protocol(new));

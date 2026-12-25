@@ -200,11 +200,10 @@ pub struct WireEntryFacts {
     pub kind: String,
     /// The canonical name (`comline.packed@1`, `comline.call@2`, `comline.handshake@1`).
     pub name: String,
-    /// Its parameters as written (an envelope's `{ name = ..., k = v }`
-    /// entries other than `name`), plus `profile`: a declared wire entry's
-    /// profile hash. A handshake's are its wire parameters only, and only
-    /// those not at their default: its policies are each end's own, so two
-    /// ends differing in them still agree.
+    /// Its parameters that aren't at their default: an envelope's
+    /// `{ name = ..., k = v }` entries other than `name`, and a handshake's wire
+    /// parameters (its policies are each end's own, so two ends differing in
+    /// them still agree). Plus `profile`: a declared wire entry's profile hash.
     pub params: BTreeMap<String, String>,
     /// blake3, hex, of the CBOR of `(kind, name, params)`.
     pub param_hash: String,
@@ -942,13 +941,17 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
 /// it was built.
 fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireEntryFacts> {
     use crate::wire::{official, WireKind};
-    use crate::schema::idl::annotations::{canonical_value, HandshakeValue, IMPLICIT_ENVELOPE};
+    use crate::schema::idl::annotations::{canonical_value, HandshakeValue, MethodNames, IMPLICIT_ENVELOPE};
     use crate::schema::ir::unverified::default_format_known;
     let wire_entries = configs.wire_entries();
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
     let (envelope, envelope_params) = match property(parameters, "envelope") {
         Some(value) => {
-            let (name, params) = crate::inspect::split(value);
+            let (name, mut params) = crate::inspect::split(value);
+            // A default written out hashes as leaving it out, as a handshake's does.
+            if MethodNames::of(value) == Some(MethodNames::default()) {
+                params.remove("method_names");
+            }
             (canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params)
         }
         None => (wire_envelope.unwrap_or(IMPLICIT_ENVELOPE).to_string(), BTreeMap::new()),
