@@ -541,7 +541,12 @@ const ERRORS: &str = "use package::base::{LIMIT, WORD, Data, Short}\n\nerror Fai
 fn names_in_slot(api: &str) -> (Vec<String>, Vec<String>) {
     let project = compile(&[("base", BASE), ("errors", ERRORS), ("api", api)])
         .unwrap_or_else(|error| panic!("{api}\n{error}"));
-    let units = units(&project, "api");
+    names_in_last(&units(&project, "api"))
+}
+
+/// The types, then the constants and the validators, that the last of `units`
+/// names: the slot of the error a schema throws.
+fn names_in_last(units: &[FrozenUnit]) -> (Vec<String>, Vec<String>) {
     let slot = units.last().expect("the slot is last");
     let mut types = vec![];
     slot.for_each_type(&mut |ty| ty.for_each_name(&mut |name| types.push(name.to_string())));
@@ -756,8 +761,15 @@ mod across {
             &root.join("app/config.idp"),
             "congregation app\nspecification_version = 1\ndependencies = {\n    rules = { path = \"../rules\" }\n}\n",
         );
-        // What `rules`' `package::limits` is not.
+        // `package::units` is a directory of schemas, with none of its own.
+        write(&root.join("rules/src/units/size.ids"), "const MAX: u32 = 8\n\ntype Size = u32\n");
+        write(
+            &root.join("rules/src/boxes.ids"),
+            "use package::units\n\ntype Label = char[max units::size::MAX]\n\nerror Full {\n    message = \"full\"\n    size: units::size::Size = units::size::MAX\n}\n",
+        );
+        // What `rules`' `package::limits` and `package::units` are not.
         write(&root.join("app/src/limits.ids"), "const LIMIT: u32 = 400\n");
+        write(&root.join("app/src/units/size.ids"), "const MAX: u32 = 400\n\ntype Size = bool\n");
         write(&root.join("app/src/api.ids"), api);
         compile_package(&root.join("app")).map_err(|e| e.to_string())
     }
@@ -789,6 +801,17 @@ mod across {
         let error = app(&doc("name: text::Name = \"abcdefghi\"")).err().expect("9 characters");
         assert!(error.contains("the type holds at most 8"), "{error}");
         app(&doc("size: u8 = text::MOST")).unwrap_or_else(|error| panic!("8 is a u8: {error}"));
+    }
+
+    #[test]
+    fn a_directory_of_schemas_a_dependency_uses_is_its_own() {
+        let api = "use rules::boxes\n\nstruct Doc {\n    label: boxes::Label = \"abcdefgh\"\n}\n\nprotocol P {\n    function f(id: u64) -> u64 ! boxes::Full;\n}\n";
+        let project = app(api).unwrap_or_else(|error| panic!("{error}"));
+        let (types, others) = names_in_last(&units(&project, "api"));
+        assert_eq!(types, ["rules::units::size::Size"]);
+        assert_eq!(others, ["rules::units::size::MAX"]);
+        let error = app(&api.replace("abcdefgh", "abcdefghi")).err().expect("9 characters");
+        assert!(error.contains("the type holds at most 8"), "{error}");
     }
 
     #[test]
