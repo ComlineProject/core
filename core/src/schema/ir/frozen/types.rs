@@ -10,6 +10,7 @@
 //! [`Condition`], so a generator can emit the check without re-parsing the
 //! condition text.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde_derive::{Deserialize, Serialize};
@@ -250,6 +251,20 @@ impl TypeRef {
         }
     }
 
+    /// Every name this type comes down to, each of `aliases` replaced by what
+    /// it stands for. An alias is followed once, so a cycle of them ends.
+    pub fn names_through<'a>(&'a self, aliases: &HashMap<&str, &'a TypeRef>) -> Vec<&'a str> {
+        let (mut names, mut followed, mut left) = (vec![], HashSet::new(), vec![self]);
+        while let Some(ty) = left.pop() {
+            ty.for_each_name(&mut |name| match aliases.get(name) {
+                Some(target) if followed.insert(name) => left.push(target),
+                Some(_) => {}
+                None => names.push(name),
+            });
+        }
+        names
+    }
+
     /// `self` with every `Named` part replaced by what `resolve` maps it to
     /// (`None` keeps it). Used to see through `type` aliases.
     pub fn map_named(&self, resolve: &mut impl FnMut(&str) -> Option<TypeRef>) -> TypeRef {
@@ -475,5 +490,14 @@ mod tests {
             TypeRef::Primitive(PrimitiveType::F32),
         ]);
         assert_eq!(either.to_string(), "union(string f32)");
+    }
+
+    /// Followed every time it is written, this cycle would take 2^n steps.
+    #[test]
+    fn names_through_a_cycle_of_aliases_ends() {
+        let union = |names: &[&str]| TypeRef::Union(names.iter().map(|n| TypeRef::Named(n.to_string())).collect());
+        let (a, b) = (union(&["A", "B", "B", "User"]), union(&["A", "A", "Order"]));
+        let aliases = HashMap::from([("A", &a), ("B", &b)]);
+        assert_eq!(TypeRef::Named("A".into()).names_through(&aliases), ["User", "Order"]);
     }
 }

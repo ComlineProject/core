@@ -543,6 +543,12 @@ fn get_suggestion(token: &str) -> Option<String> {
     }
 }
 
+/// Each of `diagnostics`, about the same source, [`render`]ed.
+#[cfg(feature = "compiler")]
+pub fn render_each(diagnostics: &[Diagnostic], filename: &str, source: &str) -> Vec<String> {
+    diagnostics.iter().map(|diagnostic| render(diagnostic, filename, source)).collect()
+}
+
 /// Render one diagnostic as a rich, source-span-aware string via
 /// `ariadne`. Falls back to a flat `message\n  context` when there's no
 /// span, or if rendering itself fails.
@@ -613,13 +619,6 @@ pub fn render(d: &Diagnostic, filename: &str, source: &str) -> String {
         Ok(()) => String::from_utf8_lossy(&buf).into_owned(),
         Err(_) => flat(),
     }
-}
-
-/// [`render`] for several diagnostics against the same source, joined with
-/// blank lines (e.g. several validation errors found in one schema).
-#[cfg(feature = "compiler")]
-pub fn render_all(ds: &[Diagnostic], filename: &str, source: &str) -> String {
-    ds.iter().map(|d| render(d, filename, source)).collect::<Vec<_>>().join("\n\n")
 }
 
 #[cfg(test)]

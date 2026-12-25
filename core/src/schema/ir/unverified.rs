@@ -58,7 +58,7 @@ use crate::wire::{official, WireKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::annotations::{self, DEFAULT_FORMAT, DEFAULT_ENVELOPE, FORMAT_JSON, HANDSHAKE_NONE, IMPLICIT_ENVELOPE, IMPLICIT_HANDSHAKE};
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit, Guarantee};
 use comline_catalog::fact;
 
 /// The annotation key.
@@ -124,11 +124,8 @@ pub fn scope_named(name: &str) -> Option<comline_catalog::Scope> {
 /// ([`SCOPES_KEY`]), sorted by guarantee, then outermost scope first.
 pub fn acknowledgements(parameters: &[FrozenUnit]) -> Vec<Acknowledgement> {
     let mut found = vec![];
-    let record = parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value: ConfigValue::Dict(entries) } if name == SCOPES_KEY => Some(entries),
-        _ => None,
-    });
-    for (guarantee, at) in record.into_iter().flatten() {
+    let Some(ConfigValue::Dict(record)) = property(parameters, SCOPES_KEY) else { return found };
+    for (guarantee, at) in record {
         let (Some(guarantee), ConfigValue::Dict(at)) = (Guarantee::from_name(guarantee), at) else { continue };
         for (key, reason) in at {
             let (Some((scope, path)), ConfigValue::Str(reason)) = (key.split_once(' '), reason) else { continue };
@@ -329,40 +326,17 @@ pub fn misfit<'a>(parameters: &'a [FrozenUnit], wire_entries: &WireEntries<'a>) 
 
 /// The handshake a protocol's parameters select, canonical.
 pub fn handshake(parameters: &[FrozenUnit]) -> &str {
-    parameters
-        .iter()
-        .find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == "handshake" => {
-                let ConfigValue::Str(v) = (match value {
-                    ConfigValue::Dict(_) => value.entry("name")?,
-                    other => other,
-                }) else {
-                    return None;
-                };
-                Some(annotations::canonical_value("handshake", v).unwrap_or(v.as_str()))
-            }
-            _ => None,
-        })
-        .unwrap_or(IMPLICIT_HANDSHAKE)
+    property(parameters, "handshake")
+        .and_then(ConfigValue::wire_name)
+        .map_or(IMPLICIT_HANDSHAKE, |name| annotations::canonical_value("handshake", name).unwrap_or(name))
 }
 
 /// The envelope a protocol uses, as written: its own `@envelope` (either
 /// form), else the package's. A compiled protocol carries it unless it's
 /// [`annotations::IMPLICIT_ENVELOPE`], what an absent one has always meant.
 pub fn envelope<'a>(parameters: &'a [FrozenUnit], wire_entries: &WireEntries<'a>) -> &'a str {
-    parameters
-        .iter()
-        .find_map(|p| match p {
-            FrozenUnit::Property { name, value } if name == "envelope" => match value {
-                ConfigValue::Str(v) => Some(v.as_str()),
-                ConfigValue::Dict(_) => match value.entry("name") {
-                    Some(ConfigValue::Str(v)) => Some(v.as_str()),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        })
+    property(parameters, "envelope")
+        .and_then(ConfigValue::wire_name)
         .or(wire_entries.envelope)
         .unwrap_or(IMPLICIT_ENVELOPE)
 }
@@ -599,10 +573,7 @@ pub fn cause_of(parameters: &[FrozenUnit], wire_entries: &WireEntries, guarantee
 
 /// The `@unverified` value, as written.
 pub fn marker(parameters: &[FrozenUnit]) -> Option<&ConfigValue> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == KEY => Some(value),
-        _ => None,
-    })
+    property(parameters, KEY)
 }
 
 /// The `@unverified` reason, if the marker carries a string.
@@ -656,10 +627,7 @@ fn reason_in(value: &ConfigValue, guarantee: Guarantee) -> Option<&str> {
 /// What the package's `unverified` covers for this protocol, as frozen
 /// ([`PACKAGE_KEY`]): a dictionary from guarantee to reason.
 pub fn package_scope(parameters: &[FrozenUnit]) -> Option<&ConfigValue> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == PACKAGE_KEY => Some(value),
-        _ => None,
-    })
+    property(parameters, PACKAGE_KEY)
 }
 
 /// The package's reason for `guarantee` for this protocol, if its `unverified`
@@ -724,9 +692,7 @@ pub fn frozen_set(parameters: &[FrozenUnit]) -> &[Guarantee] {
 /// package's handshake and envelope are frozen into them
 /// ([`PackageWire`](crate::schema::ir::package_wire::PackageWire)).
 pub fn inherits(units: &[FrozenUnit]) -> Vec<Inherits> {
-    let writes = |parameters: &[FrozenUnit], key: &str| {
-        parameters.iter().any(|p| matches!(p, FrozenUnit::Property { name, .. } if name == key))
-    };
+    let writes = |parameters: &[FrozenUnit], key: &str| property(parameters, key).is_some();
     units
         .iter()
         .filter_map(|unit| match unit {

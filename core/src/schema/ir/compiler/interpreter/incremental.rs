@@ -10,8 +10,7 @@ use crate::schema::ir::compiler::alias_resolution::check_aliases;
 use crate::schema::ir::compiler::references::{check_references, declaration_of, Scope};
 use crate::schema::ir::compiler::settings::resolution::check_settings_conflicts;
 use crate::schema::ir::compiler::import_resolver::{
-    check_imports, declared_symbol_names, importable_names, resolve_use_to_schema, size_constant,
-    ImportResolver,
+    check_imports, declared_symbol_names, resolve_use_to_schema, size_constant,
 };
 use crate::schema::ir::resolve::{declared_name, Import};
 use crate::schema::ir::frozen::types::{Condition, Literal, TypeRef};
@@ -135,7 +134,7 @@ impl IncrementalInterpreter {
                             alias,
                             span,
                         ),
-                        None => vec![FrozenUnit::Import(unit_items::Import { path: extract_use_path(&use_stmt.path), alias, span })],
+                        None => vec![FrozenUnit::Import(unit_items::Import { path: written_import(&use_stmt.path), alias, span })],
                     };
                     frozen_units.extend(units);
                 }
@@ -719,13 +718,8 @@ fn declaration_kind(declaration: &Declaration) -> Option<&'static str> {
 }
 
 /// A validator's properties as `FrozenUnit::Field`s - its own schema's
-/// lowering, and what an importing schema checks a call's arguments against.
-pub fn freeze_validator_properties(validator: &crate::schema::idl::grammar::Validator) -> Vec<FrozenUnit> {
-    freeze_validator_properties_sized(validator, &|_| None)
-}
-
-/// [`freeze_validator_properties`], a size that names a constant resolved
-/// through `size`.
+/// lowering, and what an importing schema checks a call's arguments against -
+/// with a size that names a constant resolved through `size`.
 pub fn freeze_validator_properties_sized(
     validator: &crate::schema::idl::grammar::Validator,
     size: &dyn Fn(&str) -> Option<u64>,
@@ -745,36 +739,17 @@ pub fn freeze_validator_properties_sized(
         .collect()
 }
 
-/// Extract path string from UsePath enum
-/// TODO: This is a placeholder - should integrate with full resolver
-fn extract_use_path(use_path: &crate::schema::idl::grammar::UsePath) -> String {
-    use crate::schema::idl::grammar::UsePath;
-
-    match use_path {
-        UsePath::Absolute(scoped) => scoped.to_string(),
-        UsePath::Relative(rel) => {
-            // Convert parent::path to absolute later in resolver
-            format!("{}::{}", rel.prefix.keyword(), rel.path.to_string())
-        }
-        UsePath::Glob(glob) => {
-            format!("{}::*", glob.path.to_string())
-        }
-        UsePath::Multi(multi) => {
-            // For now, just use the base path
-            // TODO: Handle multi-imports properly
-            multi.path.to_string()
-        }
-        UsePath::RelativeGlob(glob) => format!("{}::*", glob.prefix.keyword()),
-        UsePath::RelativeMulti(multi) => multi.prefix.keyword().to_string(),
-    }
+/// The path a `use` freezes as in a schema on its own: a list's is the one it
+/// lists from.
+fn written_import(use_path: &UsePath) -> String {
+    let (path, names) = use_path.split();
+    let all = if names.is_some_and(|names| names == ["*"]) { "::*" } else { "" };
+    path.join("::") + all
 }
 
-/// Resolve a `use` declaration against the rest of the project, emitting one
-/// `FrozenUnit::Import` per resolved target (multiple for a multi-import).
-///
-/// Only same-package targets are actually located and symbol-checked today;
-/// external dependency/stdlib paths still resolve to a namespace string (via
-/// `ImportResolver`) but aren't loaded/merged into this schema's context yet.
+/// The `FrozenUnit::Import`s a `use` freezes as in a project: what it names,
+/// and each name it brings in from a schema or lists. Whether those exist is
+/// for `check_imports` to say.
 fn resolve_use_declaration(
     project_context: &ProjectContext,
     current_namespace: &[String],
@@ -782,70 +757,23 @@ fn resolve_use_declaration(
     alias: Option<String>,
     span: (usize, usize),
 ) -> Vec<FrozenUnit> {
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
+    let target = resolve_use_to_schema(project_context, current_namespace, use_path);
+    let path = target.resolved.absolute_namespace.join("::");
+    let import = |path, alias| FrozenUnit::Import(unit_items::Import { path, alias, span });
+    let within = |names: Vec<String>| names.into_iter().map(|name| import(format!("{path}::{name}"), None)).collect();
+    let declared = || target.schema.iter().flat_map(|schema| declared_symbol_names(&schema.borrow())).collect();
 
-    let target = match resolve_use_to_schema(project_context, &resolver, current_namespace, use_path) {
-        Ok(target) => target,
-        Err(message) => {
-            tracing::warn!("Failed to resolve use path: {}", message);
-            return vec![FrozenUnit::Import(unit_items::Import { path: format!("<unresolved: {}>", message), alias, span })];
-        }
-    };
-
-    let joined_namespace = target.resolved.absolute_namespace.join("::");
-
-    // Glob import: `use ns::*;` — an alias here is meaningless.
-    if target.resolved.symbols == ["*".to_string()] {
-        let mut units = vec![FrozenUnit::Import(unit_items::Import { path: format!("{}::*", joined_namespace), alias: None, span })];
-        if let Some(schema) = &target.schema {
-            units.extend(declared_symbol_names(&schema.borrow()).into_iter().map(|name| {
-                FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", joined_namespace, name), alias: None, span })
-            }));
-        }
-        return units;
+    // An alias (`use ... as X`) is of one target: of a glob or a list it is
+    // meaningless.
+    let symbols = target.resolved.symbols;
+    if symbols == ["*"] {
+        return [vec![import(format!("{path}::*"), None)], within(declared())].concat();
     }
-
-    // Item imports: `use ns::{A, B};` — an alias here is meaningless.
-    if !target.resolved.symbols.is_empty() {
-        return target
-            .resolved
-            .symbols
-            .iter()
-            .map(|item| {
-                if !matches!(&target.schema, Some(schema) if importable_names(&schema.borrow()).contains(item))
-                {
-                    tracing::warn!("Symbol '{}' not found in schema '{}'", item, joined_namespace);
-                }
-                FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", joined_namespace, item), alias: None, span })
-            })
-            .collect();
+    if !symbols.is_empty() {
+        return within(symbols);
     }
-
-    // Whole-namespace or single-symbol import (`use ns;` / `use ns::Symbol;`).
-    // The alias (`use ... as X`) binds `X` to that one target.
-    match &target.schema {
-        Some(schema) if target.remaining.is_empty() => {
-            let ns = schema.borrow().namespace_joined();
-            let mut units = vec![FrozenUnit::Import(unit_items::Import { path: ns.clone(), alias, span })];
-            units.extend(
-                declared_symbol_names(&schema.borrow())
-                    .into_iter()
-                    .map(|name| FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", ns, name), alias: None, span })),
-            );
-            units
-        }
-        Some(schema) => {
-            let symbol = target.remaining.join("::");
-            let schema_namespace = schema.borrow().namespace_joined();
-
-            if !importable_names(&schema.borrow()).contains(&symbol) {
-                tracing::warn!("Symbol '{}' not found in schema '{}'", symbol, schema_namespace);
-            }
-
-            vec![FrozenUnit::Import(unit_items::Import { path: format!("{}::{}", schema_namespace, symbol), alias, span })]
-        }
-        // Not part of this project (external dependency, stdlib, or genuinely
-        // unresolved) - fall back to the raw resolved namespace.
-        None => vec![FrozenUnit::Import(unit_items::Import { path: joined_namespace, alias, span })],
-    }
+    // A schema brings its names in too; anything else is one name.
+    let whole = target.schema.is_some() && target.remaining.is_empty();
+    let names = if whole { within(declared()) } else { vec![] };
+    [vec![import(path.clone(), alias)], names].concat()
 }

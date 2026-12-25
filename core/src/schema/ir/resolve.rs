@@ -316,36 +316,56 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The error `error`, which the schema `from` holds, as it is declared, and
+    /// the schema that declares it. Of another schema's error that it throws,
+    /// `from` holds a copy: its names are written for `from`, or before core#391
+    /// for the declaring schema, and nothing says which. The copy itself where
+    /// that schema isn't given.
+    pub fn declared_error<'e>(
+        &self,
+        from: usize,
+        error: &'e unit_items::Error,
+    ) -> (usize, &'e unit_items::Error)
+    where
+        'a: 'e,
+    {
+        let declared = error.imported_from.as_ref().and_then(|namespace| {
+            let schema = self.schema_at(&self.schemas[from], namespace)?;
+            match self.schemas[schema].declared.get(error.name.as_str())? {
+                FrozenUnit::Error(declared) => Some((schema, declared)),
+                _ => None,
+            }
+        });
+        declared.unwrap_or((from, error))
+    }
+
     /// The declaration the path `namespace::Name` of a `use` in `schema`
     /// names.
     fn locate(&self, schema: &Schema<'a>, path: &str) -> Result<Found<'a>, Unresolved> {
         let Some((namespace, name)) = path.rsplit_once("::") else {
             return Err(Unresolved::NotAType);
         };
-        let at = match schema.package {
-            // A path in another package is written as that package does:
-            // its own schemas' first, then std and the other packages'.
-            Some(package) => {
-                let within = format!("{package}::{namespace}");
-                match self.scope_of(&within) {
-                    Some(at) => Some(at),
-                    None if self
-                        .roots
-                        .contains(namespace.split("::").next().unwrap_or(namespace)) =>
-                    {
-                        self.scope_of(namespace)
-                    }
-                    None => None,
-                }
-            }
-            None => self.scope_of(namespace),
-        };
-        let at = at.ok_or_else(|| Unresolved::NotLoaded(path.to_string()))?;
+        let at = self
+            .schema_at(schema, namespace)
+            .ok_or_else(|| Unresolved::NotLoaded(path.to_string()))?;
         match self.schemas[at].declared.get(name) {
             Some(unit) if is_type(unit) => Ok(Found { schema: at, unit }),
             Some(_) => Err(Unresolved::NotAType),
             None => Err(Unresolved::NotDeclared(path.to_string())),
         }
+    }
+
+    /// The schema `schema` means by the path `namespace`.
+    fn schema_at(&self, schema: &Schema<'a>, namespace: &str) -> Option<usize> {
+        let Some(package) = schema.package else {
+            return self.scope_of(namespace);
+        };
+        // A path in another package is written as that package does: its own
+        // schemas' first, then std and the other packages'.
+        self.scope_of(&format!("{package}::{namespace}")).or_else(|| {
+            let first = namespace.split("::").next().unwrap_or(namespace);
+            self.roots.contains(first).then(|| self.scope_of(namespace)).flatten()
+        })
     }
 }
 
@@ -360,6 +380,22 @@ mod tests {
             name: name.to_string(),
             fields: vec![],
             span: (0, 0),
+        })
+    }
+
+    /// An error of the schema, or the copy of the one the schema `from` declares.
+    fn error(name: &str, from: Option<&str>) -> FrozenUnit {
+        FrozenUnit::Error(unit_items::Error {
+            docstring: None,
+            parameters: vec![],
+            ordinal: 0,
+            imported_from: from.map(str::to_string),
+            name: name.to_string(),
+            message: String::new(),
+            fields: vec![],
+            span: None,
+            message_span: None,
+            uninterpolated: vec![],
         })
     }
 
@@ -514,6 +550,29 @@ mod tests {
             Err(Unresolved::NotDeclared("limits::Gone".into()))
         );
         assert_eq!(at("limits"), Err(Unresolved::NotAType));
+    }
+
+    #[test]
+    fn another_schemas_error_is_read_where_it_is_declared() {
+        let copy = || error("Failed", Some("common"));
+        let schemas = vec![
+            schema("common", vec![error("Failed", None)]),
+            schema("api", vec![copy(), error("Gone", Some("nowhere")), error("Own", None)]),
+            // A dependency's says what the schema is called in its own package.
+            schema("p0::common", vec![error("Failed", None)]),
+            schema("p0::api", vec![copy()]),
+        ];
+        let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), ["p0"]);
+        let declared = |schema: &str, at: usize| {
+            let from = resolver.scope_of(schema).unwrap();
+            let FrozenUnit::Error(error) = &schemas[from][at] else { panic!("an error") };
+            let (schema, error) = resolver.declared_error(from, error);
+            (resolver.namespace(schema), error.imported_from.is_some())
+        };
+        assert_eq!(declared("api", 1), ("common", false));
+        assert_eq!(declared("api", 2), ("api", true), "a schema that isn't given");
+        assert_eq!(declared("api", 3), ("api", false), "its own");
+        assert_eq!(declared("p0::api", 1), ("p0::common", false));
     }
 
     #[test]

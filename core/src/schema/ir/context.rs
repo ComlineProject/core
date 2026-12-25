@@ -1,12 +1,8 @@
 // Standard Uses
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 // Crate Uses
-// use crate::package::config::idl::grammar::Congregation;
-// use crate::package::config::ir::frozen::FrozenUnit;
-// use crate::schema::idl::ast::unit::{ASTUnit as SchemaASTUnit, Details};
 use crate::diagnostics::Diagnostic;
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::FrozenUnit;
@@ -19,23 +15,10 @@ use crate::utils::codemap::CodeMap;
 #[derive(Debug, Clone, Default)]
 pub struct CompileState {
     pub complete: bool,
-    pub namespace: Option<String>,
-}
-
-#[allow(unused)]
-impl CompileState {
-    pub(crate) fn to_frozen(&self) -> Vec<FrozenUnit> {
-        let interpreted = vec![
-            FrozenUnit::Namespace(self.namespace.clone().unwrap_or_default())
-        ];
-
-        interpreted
-    }
 }
 
 #[derive(Debug, Clone)]
 pub struct SchemaContext {
-    //pub name: String,
     pub namespace: Vec<String>,
     /// Which package the schema came from: the package's own, a
     /// dependency's, or `std`'s (core#315). Set where it is added to the
@@ -47,7 +30,6 @@ pub struct SchemaContext {
     pub frozen_schema: RefCell<Option<Vec<FrozenUnit>>>,
     // source map for reporting
     pub codemap: CodeMap,
-    // pub project_context: Option<&'a RefCell<ProjectContext<'a>>>,
     pub compile_state: RefCell<CompileState>,
     /// Non-fatal diagnostics accumulated while compiling this schema (e.g. a
     /// reference to a `@deprecated` struct/error) - kept structured, not
@@ -101,7 +83,6 @@ impl SchemaContext {
     /// the frozen IR and the facts have it. A path (`/`) is made from the
     /// segments where one is wanted, never compared as text.
     pub fn namespace_joined(&self) -> String { self.namespace.join("::") }
-    pub fn namespace_as_path(&self) -> PathBuf { PathBuf::from(&self.namespace.join("/")) }
 
     /// Render a diagnostic against this schema's own source, falling back
     /// to a flat message when this context has no registered file to
@@ -121,6 +102,13 @@ impl SchemaContext {
             return flat;
         };
         crate::diagnostics::render(diagnostic, file.filename(), file.contents())
+    }
+
+    /// The error of a check this schema fails: what it does wrong (`has
+    /// invalid sizes`), then each of `diagnostics` rendered.
+    pub fn report(&self, what: &str, diagnostics: &[Diagnostic]) -> String {
+        let rendered: Vec<String> = diagnostics.iter().map(|diagnostic| self.render(diagnostic)).collect();
+        format!("Schema '{}' {what}:\n{}", self.namespace_joined(), rendered.join("\n\n"))
     }
 }
 

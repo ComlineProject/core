@@ -237,6 +237,23 @@ impl FrozenUnit {
     }
 }
 
+/// The value of the property `name` among `units`: an annotation, of the
+/// `parameters` of what it's written on, or an argument of a validator's.
+pub fn property<'a>(units: &'a [FrozenUnit], name: &str) -> Option<&'a ConfigValue> {
+    units.iter().find_map(|unit| match unit {
+        FrozenUnit::Property { name: key, value } if key == name => Some(value),
+        _ => None,
+    })
+}
+
+/// A declaration's `@max_depth`, as written or filled in from settings.
+pub fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
+    match property(parameters, "max_depth")? {
+        ConfigValue::Integer(n) => u64::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
 /// What an `@key = value` annotation was written as, preserved rather than
 /// rendered to text.
 ///
@@ -298,6 +315,15 @@ impl ConfigValue {
     pub fn entry(&self, key: &str) -> Option<&ConfigValue> {
         match self {
             ConfigValue::Dict(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The name `@envelope` or `@handshake` gives, in either form: `"name"`,
+    /// or `{ name = "name", ... }`.
+    pub fn wire_name(&self) -> Option<&str> {
+        match self.entry("name").unwrap_or(self) {
+            ConfigValue::Str(name) => Some(name),
             _ => None,
         }
     }

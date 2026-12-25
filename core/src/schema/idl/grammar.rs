@@ -77,20 +77,40 @@ pub mod grammar {
         RelativeMulti(RelativeMultiPath),
     }
 
+    impl UsePath {
+        /// The segments of its path, as they are written, and the names it
+        /// lists after them: `*` for a glob, `None` for a path on its own.
+        pub fn split(&self) -> (Vec<&str>, Option<Vec<&str>>) {
+            fn listed(items: &[Identifier]) -> Option<Vec<&str>> {
+                Some(items.iter().map(|item| item.text.as_str()).collect())
+            }
+            let (prefix, path, names) = match self {
+                UsePath::Absolute(path) => (None, Some(path), None),
+                UsePath::Relative(rel) => (Some(&rel.prefix), Some(&rel.path), None),
+                UsePath::Glob(glob) => (None, Some(&glob.path), Some(vec!["*"])),
+                UsePath::Multi(multi) => (None, Some(&multi.path), listed(&multi.items)),
+                UsePath::RelativeGlob(glob) => (Some(&glob.prefix), None, Some(vec!["*"])),
+                UsePath::RelativeMulti(multi) => (Some(&multi.prefix), None, listed(&multi.items)),
+            };
+            let path = path.into_iter().flat_map(|path| path.text.split("::"));
+            (prefix.map(RelativePrefix::keyword).into_iter().chain(path).collect(), names)
+        }
+    }
+
     /// Relative path: self::path or parent::path or package::path.
     ///
     /// Currently unreachable through real parsing: `self`/`parent`/
     /// `package` text always lexes as part of `UsePath::Absolute`'s
     /// `ScopedIdentifier` instead (that leaf's regex greedily matches the
     /// whole `self::Profile`, always winning the lexer's longest-match
-    /// tie-break over `RelativePrefix`'s short keyword leaves). The actual
-    /// resolution for these three words happens in
-    /// `schema::ir::compiler::import_resolver::try_resolve_relative_prefix`,
-    /// which detects them inside an already-parsed `Absolute` path instead
-    /// - see that function's doc for why fixing this at the grammar level
-    /// was attempted and reverted. The one place the keyword does win is a
-    /// prefix with nothing but `::*` or `::{...}` after it, which has its own
-    /// productions: [`RelativeGlobPath`] and [`RelativeMultiPath`].
+    /// tie-break over `RelativePrefix`'s short keyword leaves). Fixing that
+    /// here needs another shape of `ScopedIdentifier`, which was tried, and
+    /// breaks `GlobPath`'s trailing `::*` and `MultiPath`'s trailing `::{...}`.
+    /// So the three words are read where a path is resolved
+    /// (`import_resolver::resolve_path`), however it parsed. The one place the
+    /// keyword does win is a prefix with nothing but `::*` or `::{...}` after
+    /// it, which has its own productions: [`RelativeGlobPath`] and
+    /// [`RelativeMultiPath`].
     #[derive(Debug, Clone)]
     pub struct RelativePath {
         pub prefix: RelativePrefix,
@@ -106,8 +126,7 @@ pub mod grammar {
     /// matches more than the keyword (`parent::common`); with nothing after
     /// the prefix but `::*` the regex matches just `parent`, the same length
     /// as the keyword, and the keyword leaf wins. A prefix followed by a
-    /// further segment still parses as `Absolute`/`Glob`/`Multi` and is
-    /// resolved by `try_resolve_relative_prefix`.
+    /// further segment still parses as `Absolute`/`Glob`/`Multi`.
     #[derive(Debug, Clone)]
     pub struct RelativeGlobPath {
         pub prefix: RelativePrefix,

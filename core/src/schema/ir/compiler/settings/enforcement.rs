@@ -115,7 +115,7 @@ fn check_unverified_gate(
     span: Option<(usize, usize)>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if !parameters.iter().any(|p| matches!(p, FrozenUnit::Property { name, .. } if name == crate::schema::ir::unverified::KEY)) {
+    if crate::schema::ir::unverified::marker(parameters).is_none() {
         return;
     }
     let settings_name = settings_annotation_of(parameters);

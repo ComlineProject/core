@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{max_depth, FrozenUnit};
 use crate::schema::ir::resolve::Resolver;
 
 /// A declaration, as far as its size goes.
@@ -106,14 +106,4 @@ fn decl(unit: &FrozenUnit) -> Decl<'_> {
         }
         _ => Decl::Opaque,
     }
-}
-
-/// A declaration's `@max_depth`, as written or filled in from settings.
-fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value: ConfigValue::Integer(n) } if name == "max_depth" => {
-            u64::try_from(*n).ok()
-        }
-        _ => None,
-    })
 }

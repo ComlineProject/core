@@ -15,5 +15,4 @@ pub mod module_docs;  // `//!` module/package docstrings, for editors and docs
 
 pub mod constants {
     pub const SCHEMA_EXTENSION: &str = "ids";
-    // pub const UNIT_EXTENSION: &str = "idu";
 }

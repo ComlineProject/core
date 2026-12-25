@@ -1,4 +1,3 @@
-use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::Compile;
 use comline_core::schema::ir::validation::validate;

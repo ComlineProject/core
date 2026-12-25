@@ -1,23 +1,13 @@
 // Relative Modules
 pub mod cas;
-#[cfg(feature = "compiler")]
-pub mod loader;
 
 // Standard Uses
 use std::collections::BTreeMap;
 use std::slice::Iter;
 use std::iter::FilterMap;
 
-// Crate Uses
-#[cfg(feature = "compiler")]
-use crate::package::config::ir::context::ProjectContext;
-
 // External Uses
 use serde_derive::{Serialize, Deserialize};
-
-
-#[cfg(feature = "compiler")]
-pub type FrozenWhole = (ProjectContext, Vec<FrozenUnit>);
 
 
 /// Persisted into `.comline/` as CBOR, same as `schema::ir::frozen::unit::FrozenUnit`
@@ -148,9 +138,6 @@ pub enum RegistryKind {
     LocalStorage, RegistryServer
 }
 
-pub const MINIMUM_VERSION: &str = "0.0.1";
-
-
 pub fn namespace(units: &[FrozenUnit]) -> Option<&str> {
     for unit in units {
         if let FrozenUnit::Namespace(namespace) = unit {
@@ -181,18 +168,6 @@ pub fn dependencies(units: &[FrozenUnit]) -> Vec<&Dependency> {
     }
 
     deps
-}
-
-#[allow(clippy::type_complexity)]
-pub fn schema_paths(units: &[FrozenUnit])
-    -> FilterMap<Iter<'_, FrozenUnit>, fn(&FrozenUnit) -> Option<&str>>
-{
-    units.iter().filter_map(|unit| {
-        match unit {
-            FrozenUnit::SchemaPath(path) => Some(path),
-            _ => None
-        }
-    })
 }
 
 pub fn publish_registries(
