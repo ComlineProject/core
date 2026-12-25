@@ -10,7 +10,7 @@ use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::compiler::alias_resolution::check_aliases;
 use crate::schema::ir::compiler::connection_sets;
 use crate::schema::ir::compiler::import_resolver::{
-    check_imports, resolve_use_to_schema, ImportResolver, ProjectImports,
+    check_imports, resolve_use_to_schema, ProjectImports,
 };
 use crate::schema::ir::compiler::interpreter::IncrementalInterpreter;
 use crate::schema::ir::compiler::references::{check_references, names_written, Scope};
@@ -838,7 +838,6 @@ fn compile_order(project_context: &ProjectContext, imports: &Leads) -> Vec<Rc<Re
 /// Each schema's namespace, and the namespaces of the project's schemas
 /// its `use` declarations import.
 fn schema_imports(project_context: &ProjectContext) -> Leads {
-    let resolver = ImportResolver::new(vec![], Default::default(), None);
     let mut edges = Leads::new();
 
     for schema_context in project_context.schema_contexts.iter() {
@@ -868,15 +867,8 @@ fn schema_imports(project_context: &ProjectContext) -> Leads {
 
         for decl in &schema_context.declarations {
             if let Declaration::Use(use_stmt) = &decl.value {
-                let Ok(target) = resolve_use_to_schema(
-                    project_context,
-                    &resolver,
-                    &schema_context.namespace,
-                    &use_stmt.path,
-                ) else {
-                    continue;
-                };
-
+                let target =
+                    resolve_use_to_schema(project_context, &schema_context.namespace, &use_stmt.path);
                 if let Some(target_schema) = target.schema {
                     let to_namespace = target_schema.borrow().namespace_joined();
                     if to_namespace != from_namespace {

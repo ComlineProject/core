@@ -57,10 +57,10 @@ use crate::package::stdlib;
 use crate::schema::idl::annotations;
 use crate::schema::idl::grammar::{
     Annotation, AnnotationCall, AnnotationValue, Declaration, Expression, Field, SizeValue, Throws,
-    Type, Use, UsePath,
+    Type, Use,
 };
 use crate::schema::ir::compiler::import_resolver::{
-    dependency_of, importable_names, is_namespace, resolve_use_to_schema, ImportResolver,
+    dependency_of, from_root, importable_names, is_namespace, is_prefix, resolve_use_to_schema,
 };
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
@@ -524,12 +524,11 @@ impl<'p> Scope<'p> {
             uses: vec![],
             first_declaration: None,
         };
-        let resolver = ImportResolver::new(vec![], Default::default(), None);
         for decl in declarations {
             let declared = match &decl.value {
                 Declaration::Use(stmt) => {
                     scope.uses.push(decl.span);
-                    scope.add_use(&resolver, stmt, decl.span);
+                    scope.add_use(stmt, decl.span);
                     continue;
                 }
                 Declaration::Const(c) => c.name(),
@@ -551,15 +550,10 @@ impl<'p> Scope<'p> {
         self.bindings.push(binding);
     }
 
-    fn add_use(&mut self, resolver: &ImportResolver, stmt: &Use, span: (usize, usize)) {
+    fn add_use(&mut self, stmt: &Use, span: (usize, usize)) {
         let alias = stmt.alias.as_ref().map(|a| a.name.text.clone());
-        let target =
-            match resolve_use_to_schema(self.project, resolver, &self.namespace, &stmt.path) {
-                Ok(target) => target,
-                Err(_) => return self.add_unresolved(stmt, alias, span),
-            };
-        let parts = target.resolved.absolute_namespace.clone();
-        let symbols = &target.resolved.symbols;
+        let target = resolve_use_to_schema(self.project, &self.namespace, &stmt.path);
+        let (parts, symbols) = (target.resolved.absolute_namespace, target.resolved.symbols);
         let item = |name: &str, weak: bool| {
             let mut path = parts.clone();
             path.push(name.to_string());
@@ -576,7 +570,7 @@ impl<'p> Scope<'p> {
 
         // `use ns::*`: every name `ns` has, which a declaration or another
         // `use` of the name takes precedence over, as in Rust.
-        if symbols.len() == 1 && symbols[0] == "*" {
+        if symbols == ["*"] {
             match &target.schema {
                 Some(schema) => {
                     for name in importable_names(&schema.borrow()) {
@@ -590,7 +584,7 @@ impl<'p> Scope<'p> {
         }
         // `use ns::{A, B}`.
         if !symbols.is_empty() {
-            for name in symbols {
+            for name in &symbols {
                 let binding = item(name, false);
                 self.bind(binding);
             }
@@ -617,56 +611,6 @@ impl<'p> Scope<'p> {
             single: true,
             aliased: alias.is_some(),
         });
-    }
-
-    /// A `use` whose path doesn't resolve at all (`parent` from the root):
-    /// what it names is still brought in, as written.
-    fn add_unresolved(&mut self, stmt: &Use, alias: Option<String>, span: (usize, usize)) {
-        let (path, items): (String, Vec<String>) = match &stmt.path {
-            UsePath::Absolute(path) => (path.text.clone(), vec![]),
-            UsePath::Relative(rel) => (rel.path.to_string(), vec![]),
-            UsePath::Multi(multi) => (
-                multi.path.to_string(),
-                multi.items.iter().map(|i| i.text.clone()).collect(),
-            ),
-            UsePath::RelativeMulti(multi) => (
-                String::new(),
-                multi.items.iter().map(|i| i.text.clone()).collect(),
-            ),
-            UsePath::Glob(_) | UsePath::RelativeGlob(_) => {
-                self.opaque_glob = true;
-                return;
-            }
-        };
-        let parts: Vec<String> = path
-            .split("::")
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect();
-        if items.is_empty() {
-            if let Some(last) = parts.last().cloned() {
-                self.bind(Binding {
-                    name: alias.clone().unwrap_or(last),
-                    kind: Kind::Unknown,
-                    path: parts.clone(),
-                    weak: false,
-                    span,
-                    single: true,
-                    aliased: alias.is_some(),
-                });
-            }
-        }
-        for name in items {
-            self.bind(Binding {
-                name,
-                kind: Kind::Unknown,
-                path: parts.clone(),
-                weak: false,
-                span,
-                single: false,
-                aliased: false,
-            });
-        }
     }
 
     /// Whether `parts` is a namespace without a schema of its own: a
@@ -731,35 +675,21 @@ impl<'p> Scope<'p> {
 
     /// The path from the package's root that `written`, a qualified name, is.
     fn path_of(&self, written: &str) -> Result<Vec<String>, Refusal> {
-        let (first, rest) = written.split_once("::").unwrap_or((written, ""));
-        let rest = rest.split("::").map(str::to_string);
+        let path: Vec<String> = written.split("::").map(str::to_string).collect();
+        let first = &path[0];
         if let Some(binding) = self.binding(first, |k| k != Kind::Item) {
-            return Ok(binding.path.iter().cloned().chain(rest).collect());
+            return Ok([&binding.path[..], &path[1..]].concat());
         }
         if self.declares(first) || self.binding(first, |_| true).is_some() {
             // A declaration or an item is no qualifier.
             return Err(Refusal::QualifierNotInScope);
         }
-        let root: Vec<String> = match first {
-            "package" => self.dependency.iter().cloned().collect(),
-            "self" => self.namespace.clone(),
-            "parent" => {
-                let mut up = self.namespace.clone();
-                up.pop().ok_or(Refusal::QualifierNotInScope)?;
-                up
-            }
-            // A dependency's schemas are read, not judged: what isn't under its
-            // own package is a package it depends on, or `std`.
-            _ if self.dependency.is_some() => {
-                let path: Vec<String> = written.split("::").map(str::to_string).collect();
-                let within: Vec<String> = self.dependency.iter().chain(&path).cloned().collect();
-                let schema = self.project.find_schema_by_import_namespace_parts(&within);
-                return Ok(if schema.is_some() { within } else { path });
-            }
-            root if self.roots.contains(root) => vec![root.to_string()],
-            _ => return Err(Refusal::QualifierNotInScope),
-        };
-        Ok(root.into_iter().chain(rest).collect())
+        // A dependency's schemas are read, not judged: what else a path of one
+        // starts with is a package it depends on.
+        if !is_prefix(first) && !self.roots.contains(first) && self.dependency.is_none() {
+            return Err(Refusal::QualifierNotInScope);
+        }
+        Ok(from_root(&path, &self.namespace, self.dependency.as_deref()))
     }
 
     /// The binding of `name` that wins: a strong one before one from a `*`.
