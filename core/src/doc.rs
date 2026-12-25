@@ -51,17 +51,19 @@ use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::package::config::ir::context::{Origin, ProjectContext};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::idl::module_docs::module_docs;
 use crate::schema::ir::diff::{
     analyze_package_changes_with, reached_by, within_reach, BreakingChange, Modification,
     NewFeature, Version, WireFacts,
 };
-use crate::schema::ir::resolve::Import;
+use crate::schema::ir::provenance::{Provenance, STD};
+use crate::schema::ir::resolve::{declared_name, Resolver};
 use crate::schema::ir::snippet;
 use crate::schema::ir::frozen::types::TypeRef;
-use crate::schema::ir::size::{self, FrozenLookup};
-use crate::schema::ir::frozen::unit::{DeprecatedValue, FrozenUnit};
+use crate::schema::ir::size;
+use crate::schema::ir::frozen::unit::{schema_namespace, DeprecatedValue, FrozenUnit};
 use crate::settings::{SettingsDict, SettingsValue};
 
 // External Uses
@@ -490,7 +492,6 @@ pub const DOCS_ENTRY: &str = "docs";
 
 /// The `//!` headers of the package `context` compiled.
 pub fn frozen_docs(context: &ProjectContext) -> FrozenDocs {
-    let index = Index::of(context);
     let package = match &context.origin {
         Origin::Disk(path) => std::fs::read_to_string(path)
             .ok()
@@ -502,7 +503,7 @@ pub fn frozen_docs(context: &ProjectContext) -> FrozenDocs {
         .iter()
         .filter_map(|schema| {
             let schema = schema.borrow();
-            if !index.own(&schema.namespace) {
+            if schema.provenance.is_other_package() {
                 return None;
             }
             let docs = schema.codemap.files().first().and_then(|f| module_docs(f.contents()))?;
@@ -541,11 +542,15 @@ pub fn frozen_config(context: &ProjectContext) -> Vec<ConfigUnit> {
 /// The frozen schemas `context` compiled for its own package, for
 /// [`changelog`].
 pub fn frozen_schemas(context: &ProjectContext) -> Vec<Vec<FrozenUnit>> {
-    let index = Index::of(context);
+    compiled(context, |schema| !schema.provenance.is_other_package())
+}
+
+/// The frozen units of each schema of `context` that `wanted` takes.
+fn compiled(context: &ProjectContext, wanted: impl Fn(&SchemaContext) -> bool) -> Vec<Vec<FrozenUnit>> {
     context
         .schema_contexts
         .iter()
-        .filter(|schema| index.own(&schema.borrow().namespace))
+        .filter(|schema| wanted(&schema.borrow()))
         .filter_map(|schema| schema.borrow().frozen_schema.borrow().clone())
         .collect()
 }
@@ -556,187 +561,111 @@ pub fn frozen_schemas(context: &ProjectContext) -> Vec<Vec<FrozenUnit>> {
 /// (`BuildResult::current_version`, a commit's `version`), so the caller
 /// passes it.
 pub fn model(context: &ProjectContext, version: Option<String>) -> DocModel {
-    let mut headers = frozen_docs(context);
-    let package = Package {
-        name: context.config.name.value.to_string(),
-        version,
-        docs: headers.package.take(),
-    };
-
-    let index = Index::of(context);
     let mut protocols = inspect::protocols(context)
         .into_iter()
         .filter(|p| !p.dependency)
         .collect::<Vec<_>>();
-
-    // Every compiled schema, the package's and what it reaches: a type's
-    // names resolve into a dependency's or `std`'s.
-    let compiled: Vec<Vec<FrozenUnit>> = context
-        .schema_contexts
-        .iter()
-        .filter_map(|schema| schema.borrow().frozen_schema.borrow().clone())
-        .collect();
-    let sizing = Sizing {
-        formats: size_formats(context, &protocols),
-        lookup: FrozenLookup::with_packages(
-            compiled.iter().map(Vec::as_slice),
-            // The packages the schemas came from: the dependencies', and `std`.
-            context
-                .schema_contexts
-                .iter()
-                .filter_map(|schema| schema.borrow().provenance.package().map(str::to_string))
-                .chain(std::iter::once(crate::schema::ir::provenance::STD.to_string()))
-                .collect::<std::collections::BTreeSet<String>>(),
-        ),
-    };
-
-    let mut modules = vec![];
-    for schema in &context.schema_contexts {
-        let schema = schema.borrow();
-        if !index.own(&schema.namespace) {
-            continue;
-        }
-        let frozen = schema.frozen_schema.borrow();
-        let units = frozen.as_deref().unwrap_or(&[]);
-        let path = schema.namespace.join("::");
-        let scope = Scope {
-            index: &index,
-            namespace: path.clone(),
-            units,
-            sizing: Some(&sizing),
-        };
-        let units = units
-            .iter()
-            .filter_map(|unit| {
-                let mut unit = scope.unit(unit)?;
-                if let Unit::Protocol { name, wire, .. } = &mut unit {
-                    let at = protocols
-                        .iter()
-                        .position(|p| p.schema == path && &p.name == name);
-                    *wire = at.map(|at| protocols.remove(at));
-                }
-                Some(unit)
-            })
-            .collect();
-        modules.push(Module {
-            docs: headers.modules.remove(&path),
-            path,
-            units,
-        });
-    }
-
-    let own = frozen_schemas(context);
     let others = context
         .schema_contexts
         .iter()
-        .filter_map(|schema| {
-            let schema = schema.borrow();
-            if index.own(&schema.namespace) {
-                return None;
+        .filter_map(|schema| schema.borrow().provenance.package().map(str::to_string));
+    let mut model = documented(
+        &context.config.name.value.to_string(),
+        version,
+        &compiled(context, |_| true),
+        others,
+        frozen_docs(context),
+        &size_formats(context, &protocols),
+    );
+    for module in &mut model.modules {
+        for unit in &mut module.units {
+            if let Unit::Protocol { name, wire, .. } = unit {
+                let at = protocols
+                    .iter()
+                    .position(|p| p.schema == module.path && &p.name == name);
+                *wire = at.map(|at| protocols.remove(at));
             }
-            let units = schema.frozen_schema.borrow().clone()?;
-            Some((schema.namespace.clone(), units))
+        }
+    }
+    model
+}
+
+/// The documentation of the package `name`, whose schemas are among `schemas`
+/// with those of the packages `others`: of these, what the package reaches.
+/// Its types are sized in `formats`.
+fn documented(
+    name: &str,
+    version: Option<String>,
+    schemas: &[Vec<FrozenUnit>],
+    others: impl IntoIterator<Item = String>,
+    mut headers: FrozenDocs,
+    formats: &[(&'static str, &'static size::Sizes)],
+) -> DocModel {
+    let names = Resolver::new(schemas.iter().map(Vec::as_slice), others);
+    let scope = |at: usize, formats| Scope { package: name, names: &names, at, units: &schemas[at], formats };
+    let (others, own): (Vec<usize>, Vec<usize>) =
+        (0..schemas.len()).partition(|at| names.is_other_package(*at));
+
+    let units = |of: &[usize]| of.iter().map(|at| std::slice::from_ref(&schemas[*at])).collect::<Vec<_>>();
+    let reach = reached_by(&units(&own), &units(&others));
+    let mut dependencies: BTreeMap<String, Vec<Module>> = BTreeMap::new();
+    for at in others {
+        // Its names are read among all of its units: what is reached leaves
+        // out the `use`s.
+        let scope = scope(at, &[]);
+        let reached = within_reach(std::slice::from_ref(&schemas[at]), &reach);
+        let units: Vec<Unit> = reached.iter().flatten().filter_map(|u| scope.unit(u)).collect();
+        if !units.is_empty() {
+            let (package, path) = scope.place(at);
+            dependencies.entry(package).or_default().push(Module { path, docs: None, units });
+        }
+    }
+    let modules = own
+        .into_iter()
+        .map(|at| {
+            let scope = scope(at, formats);
+            let path = names.namespace(at).to_string();
+            Module {
+                docs: headers.modules.remove(&path),
+                path,
+                units: schemas[at].iter().filter_map(|u| scope.unit(u)).collect(),
+            }
         })
         .collect();
     DocModel {
         model_version: DOC_MODEL_VERSION,
-        package,
+        package: Package {
+            name: name.to_string(),
+            version,
+            docs: headers.package,
+        },
         modules,
         changelog: vec![],
-        dependencies: dependencies(&index, &own, others),
+        dependencies: dependencies
+            .into_iter()
+            .map(|(package, modules)| Dependency { package, modules })
+            .collect(),
     }
-}
-
-/// What `own` (the package's own frozen schemas) reaches of `others` (every
-/// other compiled schema, by namespace), one [`Dependency`] per package
-/// reached.
-fn dependencies(
-    index: &Index,
-    own: &[Vec<FrozenUnit>],
-    others: Vec<(Vec<String>, Vec<FrozenUnit>)>,
-) -> Vec<Dependency> {
-    let all: Vec<Vec<FrozenUnit>> = others.iter().map(|(_, units)| units.clone()).collect();
-    let reach = reached_by(&[own], &[&all]);
-    let mut packages: BTreeMap<String, Vec<(Vec<String>, Vec<FrozenUnit>)>> = BTreeMap::new();
-    for (namespace, units) in others {
-        let package = index.split(&namespace).0.to_string();
-        packages.entry(package).or_default().push((namespace, units));
-    }
-    let mut dependencies = vec![];
-    for (package, schemas) in packages {
-        let all: Vec<Vec<FrozenUnit>> = schemas.iter().map(|(_, units)| units.clone()).collect();
-        let kept = within_reach(&all, &reach);
-        let modules: Vec<Module> = schemas
-            .iter()
-            .zip(&kept)
-            .filter_map(|((namespace, _), units)| {
-                let scope = Scope {
-                    index,
-                    namespace: namespace.join("::"),
-                    units,
-                    sizing: None,
-                };
-                let units: Vec<Unit> = units.iter().filter_map(|u| scope.unit(u)).collect();
-                if units.is_empty() {
-                    return None;
-                }
-                Some(Module {
-                    path: index.split(namespace).1,
-                    docs: None,
-                    units,
-                })
-            })
-            .collect();
-        if !modules.is_empty() {
-            dependencies.push(Dependency { package, modules });
-        }
-    }
-    dependencies
 }
 
 /// The names of the dependencies a built version vendored (its root tree's
 /// `dep_<name>` entries), for [`model_frozen`] and [`own_frozen_schemas`].
 pub fn frozen_dependencies(root: &Tree) -> Vec<String> {
-    root.entries
-        .iter()
-        .filter(|e| e.mode == EntryMode::Tree)
-        .filter_map(|e| e.name.strip_prefix("dep_").map(str::to_string))
-        .collect()
+    crate::compat::vendored(root).map(str::to_string).collect()
 }
 
 /// Of a built version's frozen schemas (its root tree's, which hold every
 /// compiled schema: the package's own, its dependencies' and `std`'s), the
 /// package's own, for [`changelog`]. `dependencies` are
 /// [`frozen_dependencies`].
-pub fn own_frozen_schemas(
-    name: &str,
-    schemas: &[Vec<FrozenUnit>],
-    dependencies: &[String],
-) -> Vec<Vec<FrozenUnit>> {
-    let index = Index {
-        own_name: name.to_string(),
-        dependencies: dependencies.to_vec(),
-        declared: BTreeMap::new(),
-    };
+pub fn own_frozen_schemas(schemas: &[Vec<FrozenUnit>], dependencies: &[String]) -> Vec<Vec<FrozenUnit>> {
+    let dependencies = dependencies.iter().cloned().collect();
+    let own = |namespace| !Provenance::of_namespace(namespace, &dependencies).is_other_package();
     schemas
         .iter()
-        .filter(|units| match frozen_namespace(units) {
-            Some(namespace) => index.own(&segments(&namespace)),
-            None => true,
-        })
+        .filter(|units| schema_namespace(units).is_none_or(own))
         .cloned()
         .collect()
-}
-
-fn frozen_namespace(units: &[FrozenUnit]) -> Option<String> {
-    units.iter().find_map(|u| match u {
-        FrozenUnit::Namespace(ns) => Some(ns.clone()),
-        _ => None,
-    })
-}
-
-fn segments(namespace: &str) -> Vec<String> {
-    namespace.split("::").map(str::to_string).collect()
 }
 
 /// The documentation of a built version of package `name`: its frozen
@@ -755,56 +684,10 @@ pub fn model_frozen(
     version: Option<String>,
     schemas: &[Vec<FrozenUnit>],
     dependencies: &[String],
-    mut headers: FrozenDocs,
+    headers: FrozenDocs,
 ) -> DocModel {
-    let namespace = |units: &[FrozenUnit]| frozen_namespace(units);
-    let index = Index {
-        own_name: name.to_string(),
-        dependencies: dependencies.to_vec(),
-        declared: schemas
-            .iter()
-            .filter_map(|units| {
-                Some((namespace(units)?, units.iter().filter_map(declared_name).collect()))
-            })
-            .collect(),
-    };
-    let mut own = vec![];
-    let mut others = vec![];
-    for units in schemas {
-        match namespace(units) {
-            Some(ns) if !index.own(&segments(&ns)) => others.push((segments(&ns), units.clone())),
-            _ => own.push(units.clone()),
-        }
-    }
-    let modules = own
-        .iter()
-        .filter_map(|units| {
-            let path = namespace(units)?;
-            let scope = Scope {
-                index: &index,
-                namespace: path.clone(),
-                units,
-                sizing: None,
-            };
-            Some(Module {
-                docs: headers.modules.remove(&path),
-                units: units.iter().filter_map(|u| scope.unit(u)).collect(),
-                path,
-            })
-        })
-        .collect();
-    let dependencies = self::dependencies(&index, &own, others);
-    DocModel {
-        model_version: DOC_MODEL_VERSION,
-        package: Package {
-            name: name.to_string(),
-            version,
-            docs: headers.package,
-        },
-        modules,
-        changelog: vec![],
-        dependencies,
-    }
+    let others = dependencies.iter().cloned().chain([STD.to_string()]);
+    documented(name, version, schemas, others, headers, &[])
 }
 
 /// The model's JSON Schema (draft-07), as committed in
@@ -850,136 +733,18 @@ fn doc(docstring: &Option<String>) -> Option<Doc> {
         .map(parse_docstring)
 }
 
-/// Every compiled unit name, by schema namespace, and which namespaces are
-/// the package's own.
-struct Index {
-    own_name: String,
-    dependencies: Vec<String>,
-    /// Namespace (`api`, `billing::api`, `std::validators`) to the names it
-    /// declares.
-    declared: BTreeMap<String, Vec<String>>,
-}
-
-impl Index {
-    fn of(context: &ProjectContext) -> Self {
-        let mut declared = BTreeMap::new();
-        for schema in &context.schema_contexts {
-            let schema = schema.borrow();
-            let frozen = schema.frozen_schema.borrow();
-            let names = frozen
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(declared_name)
-                .collect();
-            declared.insert(schema.namespace.join("::"), names);
-        }
-        Index {
-            own_name: context.config.name.value.to_string(),
-            dependencies: context
-                .dependency_configs
-                .iter()
-                .map(|(n, _)| n.clone())
-                .collect(),
-            declared,
-        }
-    }
-
-    /// The package a namespace belongs to, and the module within it.
-    fn split<'a>(&'a self, namespace: &'a [String]) -> (&'a str, String) {
-        match namespace {
-            [first, rest @ ..]
-                if !rest.is_empty() && (first == "std" || self.dependencies.contains(first)) =>
-            {
-                (first, rest.join("::"))
-            }
-            _ => (&self.own_name, namespace.join("::")),
-        }
-    }
-
-    fn own(&self, namespace: &[String]) -> bool {
-        self.split(namespace).0 == self.own_name
-    }
-
-    /// The unit `name` in the namespace `namespace`, if it declares one.
-    fn find(&self, namespace: &str, name: &str) -> Option<UnitRef> {
-        let names = self.declared.get(namespace)?;
-        if !names.iter().any(|n| n == name) {
-            return None;
-        }
-        let segments: Vec<String> = namespace.split("::").map(str::to_string).collect();
-        let (package, schema) = self.split(&segments);
-        Some(UnitRef {
-            package: package.to_string(),
-            schema,
-            name: name.to_string(),
-        })
-    }
-
-    /// A `::` path (`types::User`, `app::types::User`, `std::x::Y`).
-    fn path(&self, path: &str) -> Option<UnitRef> {
-        let (namespace, name) = path.rsplit_once("::")?;
-        self.find(namespace, name).or_else(|| {
-            let local = namespace.strip_prefix(&self.own_name)?.strip_prefix("::")?;
-            self.find(local, name)
-        })
-    }
-}
-
-fn declared_name(unit: &FrozenUnit) -> Option<String> {
-    match unit {
-        FrozenUnit::Struct(unit_items::Struct { name, .. })
-        | FrozenUnit::Enum(unit_items::Enum { name, .. })
-        | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
-        | FrozenUnit::Validator(unit_items::Validator { name, .. })
-        | FrozenUnit::Constant(unit_items::Constant { name, .. })
-        | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => Some(name.clone()),
-        FrozenUnit::Error(unit_items::Error {
-            name,
-            imported_from: None,
-            ..
-        }) => Some(name.clone()),
-        _ => None,
-    }
-}
-
 /// One schema, while its units are documented.
 struct Scope<'a> {
-    index: &'a Index,
-    /// The schema's namespace, `::`-joined.
-    namespace: String,
+    /// The name of the package the documentation is of.
+    package: &'a str,
+    /// What the names in every compiled schema name.
+    names: &'a Resolver<'a>,
+    /// The schema, as `names` numbers it, and all its units.
+    at: usize,
     units: &'a [FrozenUnit],
-    /// What the package's types take in its formats, where the model has it:
-    /// not for a dependency's modules or a built version's.
-    sizing: Option<&'a Sizing<'a>>,
-}
-
-/// The formats the documented package's protocols use that have size rules,
-/// and the names its types resolve through, for [`SizeRange`].
-struct Sizing<'a> {
-    formats: Vec<(&'static str, &'static size::Sizes)>,
-    lookup: FrozenLookup<'a>,
-}
-
-impl Sizing<'_> {
-    /// What `ty`, written in the schema `namespace`, takes in each format.
-    fn of(&self, ty: &TypeRef, namespace: &str) -> Vec<SizeRange> {
-        let Some(scope) = self.lookup.scope_of(namespace) else {
-            return vec![];
-        };
-        self.formats
-            .iter()
-            .filter_map(|(format, rules)| {
-                let range = size::range(ty, rules, &self.lookup, scope)?;
-                Some(SizeRange {
-                    format: format.to_string(),
-                    min: range.min,
-                    max: range.max,
-                    upper_bound: range.upper_bound,
-                })
-            })
-            .collect()
-    }
+    /// The formats its types are sized in: none for a dependency's modules
+    /// or a built version's.
+    formats: &'a [(&'static str, &'static size::Sizes)],
 }
 
 /// The official formats with size rules that the package's own protocols use,
@@ -1011,29 +776,38 @@ fn size_formats(
 impl Scope<'_> {
     /// What `ty` takes in each of the package's formats.
     fn sizes(&self, ty: &TypeRef) -> Vec<SizeRange> {
-        self.sizing.map(|s| s.of(ty, &self.namespace)).unwrap_or_default()
+        self.formats
+            .iter()
+            .filter_map(|(format, rules)| {
+                let range = size::range(ty, rules, self.names, self.at)?;
+                Some(SizeRange {
+                    format: format.to_string(),
+                    min: range.min,
+                    max: range.max,
+                    upper_bound: range.upper_bound,
+                })
+            })
+            .collect()
+    }
+
+    /// The package the schema `at` is of, and its path there.
+    fn place(&self, at: usize) -> (String, String) {
+        let namespace = self.names.namespace(at);
+        let (package, path) = match namespace.split_once("::") {
+            Some(parts) if self.names.is_other_package(at) => parts,
+            _ => (self.package, namespace),
+        };
+        (package.to_string(), path.to_string())
     }
 
     /// What `name`, written in this schema, names.
     fn resolve(&self, name: &str) -> Option<UnitRef> {
-        if name.contains("::") {
-            return self.index.path(name);
-        }
-        if let Some(found) = self.index.find(&self.namespace, name) {
-            return Some(found);
-        }
-        Import::in_order(self.units).into_iter().find_map(|Import { path, alias }| {
-            if let Some(glob) = path.strip_suffix("::*") {
-                return self
-                    .index
-                    .find(glob, name)
-                    .or_else(|| self.index.path(&format!("{glob}::{name}")));
-            }
-            let (_, last) = path.rsplit_once("::").unwrap_or(("", path));
-            if alias.unwrap_or(last) != name {
-                return None;
-            }
-            self.index.path(path)
+        let found = self.names.resolve(self.at, name).ok()?;
+        let (package, schema) = self.place(found.schema);
+        Some(UnitRef {
+            package,
+            schema,
+            name: declared_name(found.unit)?.to_string(),
         })
     }
 
@@ -1096,20 +870,12 @@ impl Scope<'_> {
             }) if *o == ordinal => Some((name, imported_from)),
             _ => None,
         });
-        match error {
-            Some((name, None)) => Type::Named {
-                name: name.clone(),
-                target: self.resolve(name),
-            },
-            Some((name, Some(from))) => Type::Named {
-                name: name.clone(),
-                target: self.index.find(from, name).or_else(|| self.resolve(name)),
-            },
-            None => Type::Named {
-                name: format!("#{ordinal}"),
-                target: None,
-            },
-        }
+        let (name, target) = match error {
+            Some((name, None)) => (name.clone(), self.resolve(name)),
+            Some((name, Some(from))) => (name.clone(), self.resolve(&format!("{from}::{name}"))),
+            None => (format!("#{ordinal}"), None),
+        };
+        Type::Named { name, target }
     }
 
     fn unit(&self, unit: &FrozenUnit) -> Option<Unit> {
@@ -1793,11 +1559,28 @@ mod tests {
         paths.sort();
         assert_eq!(paths, ["api", "types", "web"]);
         assert_eq!(frozen.dependencies, model.dependencies);
-        assert_eq!(own_frozen_schemas("shop", &all, &[]), frozen_schemas(&context));
+        assert_eq!(own_frozen_schemas(&all, &[]), frozen_schemas(&context));
 
         let json = serde_json::to_value(&model).unwrap();
         let back: DocModel = serde_json::from_value(json).unwrap();
         assert_eq!(back, model);
+    }
+
+    /// The model of the package `name`, written into `root` with `schemas`, and
+    /// with `dependencies`: the name of each and its path.
+    #[cfg(feature = "deps")]
+    fn model_of(root: &Path, name: &str, dependencies: &[(&str, &str)], schemas: &[(&str, &str)]) -> DocModel {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let mut config = CONFIG.replace("congregation shop", &format!("congregation {name}")) + "dependencies = {\n";
+        for (name, path) in dependencies {
+            config += &format!("    {name} = {{ path = \"{path}\" }}\n");
+        }
+        std::fs::write(dir.join("config.idp"), config + "}\n").unwrap();
+        for (path, source) in schemas {
+            std::fs::write(dir.join(format!("src/{path}.ids")), source).unwrap();
+        }
+        model(&crate::package::build::compile_package(&dir).unwrap(), None)
     }
 
     /// A dependency's protocol is listed with the errors it throws, which its
@@ -1806,20 +1589,9 @@ mod tests {
     #[test]
     fn a_dependencys_protocol_is_listed_with_what_it_throws() {
         let tmp = tempfile::tempdir().unwrap();
-        let rules = tmp.path().join("rules");
-        std::fs::create_dir_all(rules.join("src")).unwrap();
-        std::fs::write(rules.join("config.idp"), CONFIG.replace("congregation shop", "congregation rules")).unwrap();
-        std::fs::write(
-            rules.join("src/checks.ids"),
-            "error Refused {\n    message = \"refused\"\n}\n\nerror Unused {\n    message = \"unused\"\n}\n\nprotocol Checks {\n    function check(id: u64) ! Refused;\n}\n",
-        )
-        .unwrap();
-        let dir = package(&tmp.path().join("shop"), TYPES);
-        let config = format!("{CONFIG}dependencies = {{\n    rules = {{ path = \"../rules\" }}\n}}\n");
-        std::fs::write(dir.join("config.idp"), config).unwrap();
-        std::fs::write(dir.join("src/web.ids"), "use rules::checks::Checks\n").unwrap();
-        let context = crate::package::build::compile_package(&dir).unwrap();
-        let model = model(&context, None);
+        let checks = "error Refused {\n    message = \"refused\"\n}\n\nerror Unused {\n    message = \"unused\"\n}\n\nprotocol Checks {\n    function check(id: u64) ! Refused;\n}\n";
+        model_of(tmp.path(), "rules", &[], &[("checks", checks)]);
+        let model = model_of(tmp.path(), "shop", &[("rules", "../rules")], &[("web", "use rules::checks::Checks\n")]);
 
         let [dependency] = model.dependencies.as_slice() else { panic!("{:?}", model.dependencies) };
         let mut names = vec![];
@@ -1834,6 +1606,73 @@ mod tests {
         assert_eq!(names, ["Refused"]);
         let refused = UnitRef { package: "rules".into(), schema: "checks".into(), name: "Refused".into() };
         assert_eq!(thrown, [&Type::Named { name: "Refused".into(), target: Some(refused) }]);
+    }
+
+    /// Each name of a type or an error in `module`, and what it links to.
+    #[cfg(feature = "deps")]
+    fn links(module: &Module) -> Vec<String> {
+        fn within(value: &serde_json::Value, links: &mut Vec<String>) {
+            if value["kind"] == "named" {
+                let [package, schema, name] = ["package", "schema", "name"].map(|part| value["target"][part].as_str().unwrap_or("-"));
+                links.push(format!("{} -> {package}/{schema}/{name}", value["name"].as_str().unwrap()));
+            }
+            match value {
+                serde_json::Value::Array(values) => values.iter().for_each(|v| within(v, links)),
+                serde_json::Value::Object(values) => values.values().for_each(|v| within(v, links)),
+                _ => {}
+            }
+        }
+        let mut links = vec![];
+        within(&serde_json::to_value(module).unwrap(), &mut links);
+        links
+    }
+
+    /// A name in a dependency's schema is what that schema means by it (#388):
+    /// a unit of its own package, also where the documented one has another of
+    /// the name, or of a package it depends on.
+    #[cfg(feature = "deps")]
+    #[test]
+    fn a_dependencys_names_link_to_what_they_are_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let types = "struct User {\n    id: u64\n}\n\nerror Refused {\n    message = \"refused\"\n}\n";
+        let api = "use package::types::{User, Refused}\nuse package::types::User as Person\nuse base::units::Length\n\n\
+            struct Page {\n    owner: User\n    reader: Person\n    width: Length\n}\n\n\
+            protocol Pages {\n    function get() -> Page ! Refused;\n}\n";
+        let web = "use package::types::{User, Refused}\nuse doc_lib::api::Pages\n\n\
+            protocol Web {\n    function show(user: User) -> doc_lib::api::Page ! Refused;\n}\n";
+        model_of(tmp.path(), "base", &[], &[("units", "struct Length {\n    mm: u32\n}\n")]);
+        model_of(tmp.path(), "doc_lib", &[("base", "../base")], &[("types", types), ("api", api)]);
+        let model = model_of(tmp.path(), "shop", &[("doc_lib", "../doc_lib")], &[("types", types), ("web", web)]);
+
+        let module = |modules: &[Module], path: &str| links(modules.iter().find(|m| m.path == path).unwrap());
+        assert_eq!(
+            module(&model.modules, "web"),
+            ["User -> shop/types/User", "doc_lib::api::Page -> doc_lib/api/Page", "Refused -> shop/types/Refused"]
+        );
+        let [base, doc_lib] = model.dependencies.as_slice() else { panic!("{:?}", model.dependencies) };
+        assert_eq!((base.package.as_str(), base.modules[0].path.as_str()), ("base", "units"));
+        assert_eq!(
+            module(&doc_lib.modules, "api"),
+            [
+                "User -> doc_lib/types/User",
+                "Person -> doc_lib/types/User",
+                "Length -> base/units/Length",
+                "Page -> doc_lib/api/Page",
+                "Refused -> doc_lib/types/Refused",
+            ]
+        );
+    }
+
+    /// A dependency can have the package's own name. Its modules are its own.
+    #[cfg(feature = "deps")]
+    #[test]
+    fn a_dependency_named_like_the_package_is_a_dependency() {
+        let tmp = tempfile::tempdir().unwrap();
+        model_of(&tmp.path().join("other"), "shop", &[], &[("types", TYPES)]);
+        let model = model_of(tmp.path(), "shop", &[("shop", "../other/shop")], &[("web", "use shop::types::Customer\n")]);
+        let paths = |modules: &[Module]| modules.iter().map(|m| m.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&model.modules), ["web"]);
+        assert_eq!(paths(&model.dependencies[0].modules), ["types"]);
     }
 
     #[test]

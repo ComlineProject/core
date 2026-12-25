@@ -245,9 +245,10 @@ impl<'a> Resolver<'a> {
             .into_iter()
             .map(|units| {
                 let namespace = schema_namespace(units).unwrap_or("");
+                // As in `Provenance::of_namespace`: of at least two segments.
                 let package = namespace
-                    .split("::")
-                    .next()
+                    .split_once("::")
+                    .map(|(first, _)| first)
                     .filter(|first| roots.contains(*first));
                 let mut declared = HashMap::new();
                 for unit in units {
@@ -589,6 +590,8 @@ mod tests {
                 ],
             ),
             schema("std::http", vec![unit("Request")]),
+            // Named like the package, which a build refuses since core#256.
+            schema("p0", vec![]),
         ];
         let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), ["p0", "std"]);
         let at = |name| namespace_of(&resolver, &schemas, "p0::s1", name);
@@ -603,6 +606,7 @@ mod tests {
         assert_eq!(at("Gone"), Err(Unresolved::NotLoaded("base::Gone".into())));
         assert!(resolver.is_other_package(resolver.scope_of("p0::s1").unwrap()));
         assert!(!resolver.is_other_package(resolver.scope_of("s0").unwrap()));
+        assert!(!resolver.is_other_package(resolver.scope_of("p0").unwrap()));
     }
 
     #[test]
