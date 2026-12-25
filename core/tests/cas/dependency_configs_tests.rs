@@ -508,7 +508,7 @@ fn compat_doesnt_claim_what_it_cant_see() {
     // The same package, built again with this core: not "no changes".
     let store = ObjectStore::scratch(&dir);
     let context = compile_package(&dir).unwrap();
-    let same = working_tree(&dir, &context, &store).unwrap();
+    let same = working_tree(&context, &store).unwrap();
     let comparison = compare(&store, &old, &same).unwrap();
     assert_eq!(
         comparison.unseen,
@@ -525,7 +525,7 @@ fn compat_doesnt_claim_what_it_cant_see() {
     // break, as it is whenever the facts aren't known.
     write(&dir.join("src/api.ids"), AFTER);
     let changed = compile_package(&dir).unwrap();
-    let new = working_tree(&dir, &changed, &store).unwrap();
+    let new = working_tree(&changed, &store).unwrap();
     let comparison = compare(&store, &old, &new).unwrap();
     assert_eq!(
         comparison.unseen,
