@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 // Crate Uses
+use crate::diagnostics::{render, render_each};
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::compiler::alias_resolution::check_aliases;
@@ -99,14 +100,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     for (schema, findings) in connection_findings_by_schema(&connection_findings) {
         match schema {
             Some(index) => {
-                let schema = own_schemas[index].borrow();
-                let rendered: Vec<String> =
-                    findings.iter().map(|diagnostic| schema.render(diagnostic)).collect();
-                schema_errors.push(format!(
-                    "Schema '{}' has invalid connection sets:\n{}",
-                    schema.namespace_joined(),
-                    rendered.join("\n\n")
-                ));
+                schema_errors.push(own_schemas[index].borrow().report("has invalid connection sets", &findings));
             }
             None => {
                 let source = match &project_context.origin {
@@ -115,10 +109,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
                     }
                     _ => String::new(),
                 };
-                let rendered: Vec<String> = findings
-                    .iter()
-                    .map(|diagnostic| crate::diagnostics::render(diagnostic, "config.idp", &source))
-                    .collect();
+                let rendered = render_each(&findings, "config.idp", &source);
                 schema_errors.push(format!("config.idp's `connections` is invalid:\n{}", rendered.join("\n\n")));
             }
         }
@@ -162,27 +153,11 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         // name in, so the one never causes the other.
         let mut unnamed = false;
         if let Err(errors) = check_imports(&declarations, &namespace, project_context) {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has unresolved imports:\n{}",
-                namespace.join("::"),
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has unresolved imports", &errors));
             unnamed = true;
         }
         if let Err(errors) = check_references(&declarations, &namespace, project_context) {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has names that aren't in scope:\n{}",
-                namespace.join("::"),
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has names that aren't in scope", &errors));
             unnamed = true;
         }
         if unnamed {
@@ -190,33 +165,14 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         }
 
         if let Err(errors) = check_aliases(&declarations, Some((&namespace, project_context))) {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' failed alias resolution:\n{}",
-                namespace.join("::"),
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("failed alias resolution", &errors));
             continue;
         }
 
         if let Err(errors) =
             crate::schema::ir::compiler::annotation_forms::check_annotation_forms(&declarations)
         {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has invalid annotations:
-{}",
-                namespace.join("::"),
-                rendered.join("
-
-")
-            ));
+            schema_errors.push(schema_context.borrow().report("has invalid annotations", &errors));
             continue;
         }
 
@@ -224,28 +180,12 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             &declarations,
             Some((&namespace, project_context)),
         ) {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has invalid sizes:\n{}",
-                namespace.join("::"),
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has invalid sizes", &errors));
             continue;
         }
 
         if let Err(errors) = check_settings_conflicts(&declarations) {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has invalid settings:\n{}",
-                namespace.join("::"),
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has invalid settings", &errors));
             continue;
         }
 
@@ -256,8 +196,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         );
 
         // Inject Namespace unit
-        let namespace_joined = schema_context.borrow().namespace_joined();
-        frozen_units.insert(0, FrozenUnit::Namespace(namespace_joined.clone()));
+        frozen_units.insert(0, FrozenUnit::Namespace(schema_context.borrow().namespace_joined()));
         // What each protocol takes from the package is read before the
         // package's handshake is frozen in, which makes it look its own.
         let inherits = crate::schema::ir::unverified::inherits(&frozen_units);
@@ -319,13 +258,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             unseen_chains(&frozen_units, &held, &own_name)
         };
         if !unseen.is_empty() {
-            let rendered: Vec<String> =
-                unseen.iter().map(|error| schema_context.borrow().render(error)).collect();
-            schema_errors.push(format!(
-                "Schema '{}' has chains this build can't see:\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has chains this build can't see", &unseen));
         }
         // A protocol with more chains than a consumer can accept one by one is
         // refused here, in its own package, so that nobody publishes one that
@@ -336,15 +269,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             too_many_chains(&frozen_units, &held)
         };
         if !too_many.is_empty() {
-            let rendered: Vec<String> = too_many
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' has protocols with too many chains:\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has protocols with too many chains", &too_many));
         }
         let unbounded = bounded.errors;
         strict_errors.extend(bounded.strict);
@@ -366,31 +291,14 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         );
         schema_context.borrow().warnings.borrow_mut().extend(warnings);
         if !fatal.is_empty() {
-            let rendered: Vec<String> =
-                fatal.iter().map(|error| schema_context.borrow().render(error)).collect();
-            schema_errors.push(format!(
-                "Schema '{}' has a diagnostic escalated to a build failure:\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has a diagnostic escalated to a build failure", &fatal));
         }
         if !strict_errors.is_empty() {
-            let rendered: Vec<String> =
-                strict_errors.iter().map(|error| schema_context.borrow().render(error)).collect();
-            schema_errors.push(format!(
-                "Schema '{}' breaks strict mode for `@unverified` (`annotations.unverified.strict`):\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            let breaks = "breaks strict mode for `@unverified` (`annotations.unverified.strict`)";
+            schema_errors.push(schema_context.borrow().report(breaks, &strict_errors));
         }
         if !unbounded.is_empty() {
-            let rendered: Vec<String> =
-                unbounded.iter().map(|error| schema_context.borrow().render(error)).collect();
-            schema_errors.push(format!(
-                "Schema '{}' has values without a maximum:\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("has values without a maximum", &unbounded));
         }
 
         let imports = ProjectImports::new(&declarations, &namespace, project_context);
@@ -401,27 +309,11 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
                 );
                 schema_context.borrow().warnings.borrow_mut().extend(warnings);
                 if !fatal.is_empty() {
-                    let rendered: Vec<String> = fatal
-                        .iter()
-                        .map(|error| schema_context.borrow().render(error))
-                        .collect();
-                    schema_errors.push(format!(
-                        "Schema '{}' has a diagnostic escalated to a build failure:\n{}",
-                        namespace_joined,
-                        rendered.join("\n\n")
-                    ));
+                    schema_errors.push(schema_context.borrow().report("has a diagnostic escalated to a build failure", &fatal));
                 }
             }
             Err(errors) => {
-                let rendered: Vec<String> = errors
-                    .iter()
-                    .map(|error| schema_context.borrow().render(error))
-                    .collect();
-                schema_errors.push(format!(
-                    "Schema '{}' failed validation:\n{}",
-                    namespace_joined,
-                    rendered.join("\n\n")
-                ));
+                schema_errors.push(schema_context.borrow().report("failed validation", &errors));
             }
         }
 
@@ -430,7 +322,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         // by its own package, under its own edition.
         let source = schema_context.borrow().codemap.files().first().map(|f| f.contents().to_string());
         if let Some(source) = source {
-            let (removed, deprecated): (Vec<_>, Vec<_>) = crate::edition::deprecations(
+            let (mut removed, deprecated): (Vec<_>, Vec<_>) = crate::edition::deprecations(
                 &source,
                 project_context.edition(),
                 crate::schema::idl::vocabulary::DEPRECATIONS,
@@ -441,17 +333,9 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
                 &frozen_units, deprecated, &own_settings, &package_settings_spans,
             );
             schema_context.borrow().warnings.borrow_mut().extend(deprecated);
-            let failing: Vec<String> = removed
-                .iter()
-                .chain(&fatal)
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            if !failing.is_empty() {
-                schema_errors.push(format!(
-                    "Schema '{}' uses words its edition removed:\n{}",
-                    namespace_joined,
-                    failing.join("\n\n")
-                ));
+            removed.extend(fatal);
+            if !removed.is_empty() {
+                schema_errors.push(schema_context.borrow().report("uses words its edition removed", &removed));
             }
         }
 
@@ -465,15 +349,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         if let Err(errors) =
             check_settings_enforcement(&gated_units, &own_settings, &package_settings_spans)
         {
-            let rendered: Vec<String> = errors
-                .iter()
-                .map(|error| schema_context.borrow().render(error))
-                .collect();
-            schema_errors.push(format!(
-                "Schema '{}' failed settings enforcement:\n{}",
-                namespace_joined,
-                rendered.join("\n\n")
-            ));
+            schema_errors.push(schema_context.borrow().report("failed settings enforcement", &errors));
         }
 
         *schema_context.borrow().frozen_schema.borrow_mut() = Some(frozen_units);
@@ -489,7 +365,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             covered.sort();
             covered.dedup();
             if let Some(error) = crate::schema::ir::compiler::strict::check_package_keyed(package_unverified, &covered) {
-                schema_errors.push(crate::diagnostics::render(&error, "config.idp", ""));
+                schema_errors.push(render(&error, "config.idp", ""));
             }
         }
     }
@@ -505,7 +381,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         let (warnings, fatal) =
             resolve_diagnostic_overrides(&frozen, unused, &own_settings, &package_settings_spans);
         first.borrow().warnings.borrow_mut().extend(warnings);
-        schema_errors.extend(fatal.iter().map(|d| crate::diagnostics::render(d, "config.idp", "")));
+        schema_errors.extend(render_each(&fatal, "config.idp", ""));
     }
 
     if !schema_errors.is_empty() {
@@ -621,8 +497,7 @@ fn check_package_unverified(
     if problems.is_empty() {
         return Ok(());
     }
-    let rendered: Vec<String> = problems.iter().map(|d| crate::diagnostics::render(d, "config.idp", "")).collect();
-    bail!("config.idp's `unverified` is invalid:\n{}", rendered.join("\n\n"))
+    bail!("config.idp's `unverified` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"))
 }
 
 /// What a schema knows of `name`, a name its frozen units use, that another

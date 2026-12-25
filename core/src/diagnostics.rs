@@ -543,6 +543,12 @@ fn get_suggestion(token: &str) -> Option<String> {
     }
 }
 
+/// Each of `diagnostics`, about the same source, [`render`]ed.
+#[cfg(feature = "compiler")]
+pub fn render_each(diagnostics: &[Diagnostic], filename: &str, source: &str) -> Vec<String> {
+    diagnostics.iter().map(|diagnostic| render(diagnostic, filename, source)).collect()
+}
+
 /// Render one diagnostic as a rich, source-span-aware string via
 /// `ariadne`. Falls back to a flat `message\n  context` when there's no
 /// span, or if rendering itself fails.
