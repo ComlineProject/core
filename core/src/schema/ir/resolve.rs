@@ -6,7 +6,8 @@
 //!
 //! 1. a declaration of the schema itself, by its bare name;
 //! 2. a `use` of the schema: the name it brings in (its alias, else the last
-//!    segment of its path), or a qualified path that is its path exactly;
+//!    segment of its path), or a qualified path that is its path exactly. Of
+//!    several, the `use` of the item is the one ([`Import::in_order`]);
 //! 3. a qualified name, which is a path from the package's root: the schema
 //!    of that namespace, and its declaration.
 //!
@@ -41,7 +42,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::schema::ir::frozen::unit::{schema_namespace, FrozenUnit};
+use crate::schema::ir::frozen::unit::{schema_namespace, FrozenUnit, Span};
 use crate::schema::ir::frozen::unit_items;
 
 /// One `use` of a schema, as the IR freezes it: the path it resolved to and
@@ -62,6 +63,47 @@ impl<'a> Import<'a> {
             }),
             _ => None,
         }
+    }
+
+    /// The imports of the schema `units`, in the order a bare name is looked
+    /// for among them: those a `use` writes out, then those of a `*`, then
+    /// those of a whole-schema `use`.
+    ///
+    /// The last two are frozen as the `use` itself followed by one import for
+    /// each name the schema has, all at the place of the `use`. A `use` of the
+    /// item goes before a `*`, as in the compiler's rule, and a whole-schema
+    /// `use` brings in no bare name: only a schema frozen before that rule
+    /// (core#290) has one that needs it.
+    pub fn in_order(units: &'a [FrozenUnit]) -> Vec<Self> {
+        let mut order: [Vec<Self>; 3] = Default::default();
+        // The last `use` whose names can follow: its schema, its place, and
+        // where in the order they go.
+        let mut listing: Option<(&str, Span, usize)> = None;
+        for unit in units {
+            let FrozenUnit::Import(unit_items::Import { path, alias, span }) = unit else {
+                continue;
+            };
+            let listed = listing.filter(|(schema, place, _)| {
+                let within = path.rsplit_once("::").map(|(namespace, _)| namespace);
+                place == span && within == Some(*schema)
+            });
+            let at = match (listed, path.strip_suffix("::*")) {
+                (Some((_, _, at)), _) => at,
+                (None, Some(schema)) => {
+                    listing = Some((schema, *span, 1));
+                    1
+                }
+                (None, None) => {
+                    listing = Some((path, *span, 2));
+                    0
+                }
+            };
+            order[at].push(Import {
+                path,
+                alias: alias.as_deref(),
+            });
+        }
+        order.concat()
     }
 
     /// The name it brings into scope on its own, Rust-style: its alias, else
@@ -157,6 +199,7 @@ struct Schema<'a> {
     /// The package whose schema this is, where it isn't the one being
     /// compiled: its `use`s name the schemas of its own package without it.
     package: Option<&'a str>,
+    /// Its `use`s, by precedence ([`Import::in_order`]).
     imports: Vec<Import<'a>>,
     declared: HashMap<&'a str, &'a FrozenUnit>,
 }
@@ -181,7 +224,7 @@ impl<'a> Schema<'a> {
 /// What a name points at, before the declaration is found.
 enum Reach<'a, 's> {
     Declared(&'a FrozenUnit),
-    /// Each `use` that brings it in, in order.
+    /// Each `use` that brings it in, by precedence.
     Imported(Vec<&'s Import<'a>>),
     /// A qualified name, which is the path of its declaration from the
     /// package's root.
@@ -215,7 +258,7 @@ impl<'a> Resolver<'a> {
                 Schema {
                     namespace,
                     package,
-                    imports: units.iter().filter_map(Import::of).collect(),
+                    imports: Import::in_order(units),
                     declared,
                 }
             })
@@ -320,8 +363,14 @@ mod tests {
     }
 
     fn import(path: &str, alias: Option<&str>) -> FrozenUnit {
-        FrozenUnit::Import(unit_items::Import { path: path.to_string(), alias: alias.map(str::to_string), span: (0, 0) })
+        import_at(0, path, alias)
     }
+
+    /// An import of the `use` at `at`.
+    fn import_at(at: usize, path: &str, alias: Option<&str>) -> FrozenUnit {
+        FrozenUnit::Import(unit_items::Import { path: path.to_string(), alias: alias.map(str::to_string), span: (at, at + 1) })
+    }
+
 
     fn schema(namespace: &str, mut units: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
         units.insert(0, FrozenUnit::Namespace(namespace.to_string()));
@@ -495,6 +544,43 @@ mod tests {
         assert_eq!(at("Gone"), Err(Unresolved::NotLoaded("base::Gone".into())));
         assert!(resolver.is_other_package(resolver.scope_of("p0::s1").unwrap()));
         assert!(!resolver.is_other_package(resolver.scope_of("s0").unwrap()));
+    }
+
+    #[test]
+    fn an_item_its_use_names_goes_before_what_a_whole_schemas_lists() {
+        let units = [
+            // `use package::one`
+            import_at(0, "one", None),
+            import_at(0, "one::User", None),
+            import_at(0, "one::Item", None),
+            // `use package::two::*`
+            import_at(1, "two::*", None),
+            import_at(1, "two::User", None),
+            import_at(1, "two::Item", None),
+            // `use package::three::{User, Data}`
+            import_at(2, "three::User", None),
+            import_at(2, "three::Data", None),
+            // `use package::four as f`, then `use package::four::Item`
+            import_at(3, "four", Some("f")),
+            import_at(3, "four::User", None),
+            import_at(4, "four::Item", None),
+            // `use package::one::User as Person`
+            import_at(5, "one::User", Some("Person")),
+        ];
+        let written_out = ["one", "three::User", "three::Data", "four", "four::Item", "one::User"];
+        let globs = ["two::*", "two::User", "two::Item"];
+        let whole_schemas = ["one::User", "one::Item", "four::User"];
+        let order = Import::in_order(&units);
+        let paths: Vec<&str> = order.iter().map(|import| import.path).collect();
+        assert_eq!(paths, [&written_out[..], &globs, &whole_schemas].concat());
+
+        let schemas = ["one", "two", "three", "four"].map(|name| schema(name, vec![unit("User"), unit("Item")]));
+        let schemas = [&schemas[..], &[schema("app", units.to_vec())]].concat();
+        let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), Vec::<String>::new());
+        let at = |name| namespace_of(&resolver, &schemas, "app", name);
+        assert_eq!(at("User"), Ok("three"));
+        assert_eq!(at("Item"), Ok("four"));
+        assert_eq!(at("Person"), Ok("one"));
     }
 
     #[test]
