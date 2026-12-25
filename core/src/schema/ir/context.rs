@@ -103,5 +103,12 @@ impl SchemaContext {
         };
         crate::diagnostics::render(diagnostic, file.filename(), file.contents())
     }
+
+    /// The error of a check this schema fails: what it does wrong (`has
+    /// invalid sizes`), then each of `diagnostics` rendered.
+    pub fn report(&self, what: &str, diagnostics: &[Diagnostic]) -> String {
+        let rendered: Vec<String> = diagnostics.iter().map(|diagnostic| self.render(diagnostic)).collect();
+        format!("Schema '{}' {what}:\n{}", self.namespace_joined(), rendered.join("\n\n"))
+    }
 }
 

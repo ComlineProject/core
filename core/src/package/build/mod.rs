@@ -480,10 +480,7 @@ fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, Str
                 context.add_schema_context(Rc::new(RefCell::new(schema_ctx)));
             }
             Err(diagnostics) => {
-                let rendered: Vec<String> = diagnostics
-                    .iter()
-                    .map(|d| crate::diagnostics::render(d, &name, source))
-                    .collect();
+                let rendered = crate::diagnostics::render_each(&diagnostics, &name, source);
                 bail!("Failed to parse schema '{}':\n\n{}", name, rendered.join("\n"))
             }
         }

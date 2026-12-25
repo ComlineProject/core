@@ -31,10 +31,7 @@ impl Compile for ProjectInterpreter {
 impl ProjectInterpreter {
     pub fn from_config_source(source: &str) -> Result<ProjectContext> {
         let congregation = crate::package::config::idl::parse::parse_config(source).map_err(|diagnostics| {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| crate::diagnostics::render(diagnostic, "config.idp", source))
-                .collect();
+            let rendered = crate::diagnostics::render_each(&diagnostics, "config.idp", source);
             eyre::eyre!("Failed to parse config.idp:\n\n{}", rendered.join("\n"))
         })?;
 
