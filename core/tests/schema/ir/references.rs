@@ -19,6 +19,7 @@ use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::types::TypeRef;
 use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::provenance::Provenance;
 use comline_core::utils::codemap::CodeMap;
 
 use std::cell::RefCell;
@@ -408,6 +409,44 @@ fn a_use_that_fails_to_resolve_still_brings_its_name_in() {
         error.contains("import::unresolved") && !error.contains("reference::"),
         "{error}"
     );
+}
+
+/// A package only a dependency depends on (core#345) has no name here: what it
+/// declares isn't offered, as no path would reach it.
+#[test]
+fn what_only_a_dependency_depends_on_is_not_suggested() {
+    for (written, says) in [
+        (
+            "Id",
+            "no schema of this package or its dependencies declares 'Id'",
+        ),
+        ("units::Id", "nothing declares `units::Id`"),
+        (
+            "package::base::units::Id",
+            "there is no schema `package::base::units`",
+        ),
+    ] {
+        let mut project = build_project();
+        add_schema(
+            &mut project,
+            &["api"],
+            &format!("struct A {{\n    id: {written}\n}}\n"),
+        );
+        add_schema(&mut project, &["base", "units"], "type Id = u64\n");
+        project.schema_contexts[1].borrow_mut().provenance = Provenance::Dependency("base".into());
+
+        let errors = reference_errors(&project, &["api"]);
+        assert_eq!(errors.len(), 1, "{written}: {errors:?}");
+        let text = format!(
+            "{} {:?} {:?}",
+            errors[0].context, errors[0].help, errors[0].fix
+        );
+        assert!(text.contains(says), "{written}: {text}");
+        assert!(
+            !text.contains("write `") && errors[0].fix.is_none(),
+            "{written}: {text}"
+        );
+    }
 }
 
 // ---- What a qualified reference freezes as.

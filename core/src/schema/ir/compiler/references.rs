@@ -60,7 +60,8 @@ use crate::schema::idl::grammar::{
     Type, Use,
 };
 use crate::schema::ir::compiler::import_resolver::{
-    dependency_of, from_root, importable_names, is_namespace, is_prefix, resolve_use_to_schema,
+    dependency_of, from_root, importable_names, is_namespace, is_prefix, own_path,
+    resolve_use_to_schema, PACKAGE,
 };
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
@@ -689,7 +690,12 @@ impl<'p> Scope<'p> {
         if !is_prefix(first) && !self.roots.contains(first) && self.dependency.is_none() {
             return Err(Refusal::QualifierNotInScope);
         }
-        Ok(from_root(&path, &self.namespace, self.dependency.as_deref()))
+        let own = is_prefix(first) && self.dependency.is_none();
+        let path = from_root(&path, &self.namespace, self.dependency.as_deref());
+        Ok(match own {
+            true => own_path(self.project, &self.namespace, path),
+            false => path,
+        })
     }
 
     /// The binding of `name` that wins: a strong one before one from a `*`.
@@ -1018,11 +1024,12 @@ impl<'p> Scope<'p> {
 
     /// How the namespace `namespace` of the project is written from anywhere:
     /// the package's own from `package`, `std`'s and a dependency's from their
-    /// names.
+    /// names. One that leads out of the package ([`own_path`]) is from `package`
+    /// already.
     fn absolute(&self, namespace: &[String]) -> String {
         match namespace.first() {
-            Some(first) if self.roots.contains(first) => namespace.join("::"),
-            _ => std::iter::once("package")
+            Some(first) if first == PACKAGE || self.roots.contains(first) => namespace.join("::"),
+            _ => std::iter::once(PACKAGE)
                 .chain(namespace.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join("::"),
@@ -1031,7 +1038,8 @@ impl<'p> Scope<'p> {
 
     /// The namespaces of the project's schemas (not this one) that declare
     /// `name` as `role` and end with `qualifier`; where none does, `std`'s that
-    /// nothing merged in.
+    /// nothing merged in. Not those of a package only a dependency depends on
+    /// (core#345), which has no name here.
     fn declaring(&self, name: &str, qualifier: &[&str], role: Role) -> Vec<Vec<String>> {
         let ends = |namespace: &[String]| {
             namespace.len() >= qualifier.len()
@@ -1044,7 +1052,12 @@ impl<'p> Scope<'p> {
         for schema in &self.project.schema_contexts {
             let schema = schema.borrow();
             let namespace = &schema.namespace;
-            if *namespace != self.namespace
+            let named = schema
+                .provenance
+                .package()
+                .is_none_or(|package| self.roots.contains(package));
+            if named
+                && *namespace != self.namespace
                 && ends(namespace)
                 && declares_as(&schema.declarations, name, role)
                 && !found.contains(namespace)
@@ -1242,7 +1255,7 @@ impl<'p> Scope<'p> {
         let context = match &schema {
             _ if own => format!("this schema doesn't declare '{name}'"),
             Some(_) => format!("`{at}` doesn't declare '{name}'"),
-            None if namespace.is_empty() || self.is_namespace(namespace) => {
+            None if at == PACKAGE || self.is_namespace(namespace) => {
                 format!("`{at}` holds schemas, and declares nothing itself")
             }
             None => format!("there is no schema `{at}`"),
@@ -1252,8 +1265,13 @@ impl<'p> Scope<'p> {
             .with_span(span);
 
         // What is called that is somewhere else: its path, or its name for one
-        // of this schema's own.
-        let found = self.declaring(name, &[], role);
+        // of this schema's own. A path that leads out of the package says which.
+        let mut found = self.declaring(name, &[], role);
+        if namespace.first().is_some_and(|first| first == PACKAGE) {
+            if let Some(there) = found.iter().position(|ns| ns[..] == namespace[1..]) {
+                found = vec![found.swap_remove(there)];
+            }
+        }
         let here = self.own(name).is_some_and(|declaration| role.is(declaration));
         let (write, help) = match found.as_slice() {
             _ if here => {
