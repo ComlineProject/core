@@ -182,9 +182,9 @@ pub fn keys() -> Vec<ConfigKey> {
 
     let id = ConfigKey::new(
         "id",
-        "The package's identity, written by comline build",
+        "The package's identity, written by comline package build",
         "The package's identity for the compatibility check: 32 lowercase hex digits. \
-         `comline new` and `comline build` write one when it's missing. A rename keeps it, a \
+         `comline package new` and `comline package build` write one when it's missing. A rename keeps it, a \
          copy must change it, and changing it is a major change."
             .into(),
         ConfigShape::String,

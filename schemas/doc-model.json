@@ -121,7 +121,7 @@
       "type": "object"
     },
     "BreakingChangeEntry": {
-      "description": "One change, as `comline diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
+      "description": "One change, as `comline store diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
       "oneOf": [
         {
           "properties": {
@@ -868,7 +868,7 @@
       "type": "object"
     },
     "Changelog": {
-      "description": "What changed from one version to another, as `comline diff` reports it.\n\nNames in it are as the declarations write them, not qualified by\nmodule.",
+      "description": "What changed from one version to another, as `comline store diff` reports it.\n\nNames in it are as the declarations write them, not qualified by\nmodule.",
       "properties": {
         "breaking": {
           "description": "Changes an older peer can't work with: a major bump.",
@@ -1167,7 +1167,7 @@
       "type": "object"
     },
     "ModificationEntry": {
-      "description": "One change, as `comline diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
+      "description": "One change, as `comline store diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
       "oneOf": [
         {
           "description": "A docstring's text changed: a declaration's (`S`) or a member's\n(`S.field`, `P.function`). Documentation only: a patch.",
@@ -1355,7 +1355,7 @@
       "type": "object"
     },
     "NewFeatureEntry": {
-      "description": "One change, as `comline diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
+      "description": "One change, as `comline store diff` reports it (its `kind` and that kind's\nfields), with the IDL it's about: one line of the declaration or member\nbefore (`old`) and after (`new`), printed from the frozen schemas. An\naddition has only `new`, a removal only `old`, and a kind with nothing\nto print as IDL (a docstring change, an error's ordinal) neither.",
       "oneOf": [
         {
           "properties": {

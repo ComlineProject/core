@@ -28,7 +28,7 @@ impl Edition {
     /// Every edition this core knows, oldest first.
     pub const ALL: &'static [Edition] = &[Edition::E1];
 
-    /// The newest edition, which `comline new` writes.
+    /// The newest edition, which `comline package new` writes.
     pub const LATEST: Edition = Edition::E1;
 
     /// The number written in `config.idp`.
@@ -108,7 +108,7 @@ mod checks {
 
     fn missing(source: &str) -> Diagnostic {
         let latest = Edition::LATEST;
-        // At the end of the `congregation <name>` line, where `comline new`
+        // At the end of the `congregation <name>` line, where `comline package new`
         // puts it: before that line's newline, so the file's own line
         // endings stay as they are.
         let line = congregation_line(source);

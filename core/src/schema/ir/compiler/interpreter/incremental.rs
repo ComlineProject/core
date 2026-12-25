@@ -51,7 +51,7 @@ impl IncrementalInterpreter {
         use_context: Option<(&[String], &ProjectContext)>,
     ) -> Result<Vec<FrozenUnit>, Vec<Diagnostic>> {
         if let Some((current_namespace, project_context)) = use_context {
-            // Both are reported, as `comline build` reports them.
+            // Both are reported, as `comline package build` reports them.
             let mut errors = check_imports(&declarations, current_namespace, project_context)
                 .err()
                 .unwrap_or_default();
@@ -294,7 +294,7 @@ impl IncrementalInterpreter {
 
                     // `check_settings_conflicts` (run earlier by
                     // `check_and_from_declarations`) already rejects a
-                    // conflicting block on the real `comline build`/`check`
+                    // conflicting block on the real `comline package build`/`check`
                     // path - this lenient fallback only matters for a
                     // caller that skips that pre-pass entirely (e.g.
                     // `from_declarations`/`from_source`).

@@ -572,7 +572,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        type alias (checked wherever the alias is used).",
         default: "no validators run",
         value: ValueType::ValidatorList,
-        consumed_by: &["`comline build`'s validation pass"],
+        consumed_by: &["`comline package build`'s validation pass"],
     },
     AnnotationInfo {
         key: "max_depth",
@@ -582,7 +582,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        value nested deeper (core#98). Overrides `bounds.depth.max`.",
         default: "the `bounds.depth.max` setting, where one is set",
         value: ValueType::Integer,
-        consumed_by: &["`comline build`'s bounds pass"],
+        consumed_by: &["`comline package build`'s bounds pass"],
     },
     AnnotationInfo {
         key: "id",
@@ -591,11 +591,11 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         description: "This protocol's or function's wire number, written out (a `u16`, unique \
                        among the package's protocols or the protocol's functions). Optional: \
                        every protocol and function gets a number in the version's facts, bound \
-                       at `comline release`. An id that history shows belonged to another item \
+                       at `comline package release`. An id that history shows belonged to another item \
                        is refused. No effect on a struct.",
         default: "the number assigned in the version's facts",
         value: ValueType::Integer,
-        consumed_by: &["`comline build`'s numbering (`comline_core::compat`)"],
+        consumed_by: &["`comline package build`'s numbering (`comline_core::compat`)"],
     },
     AnnotationInfo {
         key: "timeout_ms",

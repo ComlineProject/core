@@ -115,12 +115,12 @@ pub enum Release {
     Plain,
     /// At least this much, with a reason.
     Raise(Level),
-    /// `comline release 1.0`.
+    /// `comline package release 1.0`.
     Stable,
 }
 
 impl Release {
-    /// The arguments `comline release --yes` takes for it.
+    /// The arguments `comline package release --yes` takes for it.
     pub fn args(self) -> Vec<&'static str> {
         match self {
             Release::Plain => vec![],
@@ -140,7 +140,7 @@ impl Release {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Edit(Edit),
-    /// `comline build`.
+    /// `comline package build`.
     Build,
     Release(Release),
 }

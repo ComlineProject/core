@@ -162,7 +162,7 @@ fn a_stand_in_import_is_not_judged_against_a_validator() {
                 struct S {\n    @validators = [Positive()]\n    n: Name\n}\n";
     assert_eq!(messages_with(code, &StandIn), Vec::<String>::new());
     // A real import the lookup knows nothing about is still judged: a `u32`
-    // validator on an imported struct is a mistake `comline build` reports.
+    // validator on an imported struct is a mistake `comline package build` reports.
     assert_eq!(
         messages_with(code, &comline_core::schema::ir::validation::NoImports),
         ["validator 'Positive' applies to `u32`, not `Name`"]

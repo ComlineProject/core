@@ -400,7 +400,7 @@ mod tests {
 
     const HEAD: &str = "congregation app\nspecification_version = 1\n";
 
-    /// What `source` declares, by name, as `comline check` reads it.
+    /// What `source` declares, by name, as `comline package check` reads it.
     fn declared(source: &str) -> BTreeMap<String, String> {
         let congregation = parse_config(source).unwrap();
         DependencyConfig::parse_dependencies(&congregation.assignments)

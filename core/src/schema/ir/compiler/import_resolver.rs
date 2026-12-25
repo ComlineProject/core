@@ -642,7 +642,7 @@ fn own_path_fix(
 /// errors: a path no schema of the project matches (its own, or a
 /// dependency's, merged under the dependency's name), or a named item the
 /// matched schema doesn't declare. Run by the real build (`interpret_context`)
-/// before a schema is compiled, so `comline build` / `check` reject the import
+/// before a schema is compiled, so `comline package build` / `check` reject the import
 /// instead of trusting it.
 ///
 /// A path that starts with neither `self`, `parent`, `package`, `std` nor a

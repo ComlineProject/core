@@ -1060,7 +1060,7 @@ mod duplicate_declaration_diagnostics {
             .expect("a settings preset shares no namespace with a struct");
     }
 
-    /// With a namespace in hand - what a real `comline build` always has -
+    /// With a namespace in hand - what a real `comline package build` always has -
     /// both sites are named the way the author would have to write them
     /// from another schema.
     #[test]

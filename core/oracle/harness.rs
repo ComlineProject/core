@@ -20,7 +20,7 @@ use comline_core_oracle::check::{
 use comline_core_oracle::model::Model;
 
 /// Write the graph's packages side by side in a temporary directory, build
-/// the root as `comline build` does (`compile_package`, dependencies from
+/// the root as `comline package build` does (`compile_package`, dependencies from
 /// the paths its config declares), and read what it gave: whether it built,
 /// and every protocol in the build with the set frozen as given up and the
 /// chains core computed for it (core#314). The chains come from

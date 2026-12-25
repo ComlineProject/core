@@ -1,7 +1,7 @@
 //! The package id: `id = "..."` in `config.idp`.
 //!
 //! A random 128-bit id, written as 32 lowercase hex digits. Tooling writes
-//! it: `comline new` for a new package, and `comline build` for one that
+//! it: `comline package new` for a new package, and `comline package build` for one that
 //! has none ([`ensure_in_config`]). It is the package's identity for the
 //! compatibility check (`comline.handshake@2`): a rename keeps it, a copy must change
 //! it, and changing it is a major change.
@@ -46,7 +46,7 @@ pub fn check(id: &str) -> std::result::Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "'id' should be {LENGTH} lowercase hex digits, like \"{}\"; `comline build` writes \
+            "'id' should be {LENGTH} lowercase hex digits, like \"{}\"; `comline package build` writes \
              one when it's missing",
             "0123456789abcdef".repeat(2)
         ))

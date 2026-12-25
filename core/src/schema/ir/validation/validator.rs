@@ -149,7 +149,7 @@ pub trait ImportLookup {
     /// Whether `name`'s import is only a stand-in: an editor that reports a
     /// missing `use` itself adds an import for the name, so core doesn't also
     /// call it an unknown type - but nothing is in scope behind it, and no
-    /// check should be judged against it. `comline build` has none.
+    /// check should be judged against it. `comline package build` has none.
     fn is_stand_in(&self, _name: &str) -> bool {
         false
     }

@@ -65,7 +65,7 @@ pub fn release(project_path: &Path, request: &ReleaseRequest) -> Result<ReleaseI
     }
     ensure_compatible_store(project_path)?;
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
-        bail!("nothing built yet: run `comline build` first");
+        bail!("nothing built yet: run `comline package build` first");
     }
 
     let store = ObjectStore::new(project_path);

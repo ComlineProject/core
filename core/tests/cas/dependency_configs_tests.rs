@@ -235,7 +235,7 @@ fn a_dependencys_changed_profile_changes_the_wire() {
     );
 }
 
-/// `changelog` (what `comline diff` and the documentation print) reads the
+/// `changelog` (what `comline store diff` and the documentation print) reads the
 /// wire entries it is given: the full view makes the added optional field a
 /// feature, as `compare` does; the package's own config alone would call it
 /// a break.

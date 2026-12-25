@@ -520,7 +520,7 @@ pub struct BuildResult {
     /// The bump this build's own changes call for, against the build before
     pub version_bump: VersionBump,
     /// The bump everything since the last release calls for: what
-    /// `comline release` would apply now
+    /// `comline package release` would apply now
     pub release_bump: VersionBump,
     /// The last release, if there is one
     pub last_release: Option<String>,
