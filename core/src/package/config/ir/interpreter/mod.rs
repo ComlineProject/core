@@ -3,54 +3,21 @@ pub mod interpret;
 pub mod freezing;
 
 // Standard Uses
-#[cfg(feature = "deps")]
-use std::collections::HashSet;
 use std::path::Path;
-#[cfg(feature = "deps")]
-use std::path::PathBuf;
-
-// Crate Uses
-
-// use crate::package::config::idl::parser_new;
 
 // Crate Uses
 use crate::package::config::ir::context::ProjectContext;
-// use crate::schema::idl::ast::unit::*;
-// use crate::schema::idl::grammar::Declaration;
 use crate::package::config::ir::compiler::Compile;
-use crate::package::config::idl::grammar::Congregation;
 
 // External Uses
 use eyre::Result;
 
 
-#[allow(unused)]
-pub struct ProjectInterpreter {
-    context: ProjectContext
-}
+pub struct ProjectInterpreter;
 
 // Trait Implementation
 impl Compile for ProjectInterpreter {
     type Output = Result<ProjectContext>;
-
-    fn from_congregation(congregation: Congregation) -> Self::Output {
-        // Use the existing logic (currently inside generic methods, we might need to expose a helper)
-        // Actually, ProjectInterpreter::from_config_source called grammar::parse then logic.
-        // We probably want to perform the logic here.
-        
-        // However, freezing/interpreting logic is tied to Context creation.
-        // Let's refactor: ProjectContext::with_config(congregation) does the work.
-        
-        let context = ProjectContext::with_config(congregation);
-        
-        // TODO: Is there more interpretation needed here? 
-        // interpret_context(&context)?; // This was in from_config_source
-        
-        crate::package::config::ir::interpreter::interpret::interpret_context(&context, None)
-            .map_err(|e| eyre::eyre!("{}", e))?;
-
-        Ok(context)
-    }
 
     fn from_source(source: &str) -> Self::Output {
         Self::from_config_source(source)
@@ -61,15 +28,10 @@ impl Compile for ProjectInterpreter {
     }
 }
 
-// Non-trait method
-// Non-trait method
 impl ProjectInterpreter {
     pub fn from_config_source(source: &str) -> Result<ProjectContext> {
         let congregation = crate::package::config::idl::parse::parse_config(source).map_err(|diagnostics| {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| crate::diagnostics::render(diagnostic, "config.idp", source))
-                .collect();
+            let rendered = crate::diagnostics::render_each(&diagnostics, "config.idp", source);
             eyre::eyre!("Failed to parse config.idp:\n\n{}", rendered.join("\n"))
         })?;
 
@@ -87,7 +49,7 @@ impl ProjectInterpreter {
     pub fn from_origin(origin: &Path) -> Result<ProjectContext> {
         #[cfg(feature = "deps")]
         {
-            Self::from_origin_with(origin, &mut HashSet::new())
+            Self::from_origin_with(origin, &mut Default::default())
         }
         #[cfg(not(feature = "deps"))]
         {
@@ -95,20 +57,19 @@ impl ProjectInterpreter {
         }
     }
 
-    /// [`from_origin`], threading the dependency-cycle-guard set a
-    /// cross-package `settings = <dep>::settings::<name>` reference's
-    /// resolution needs — see
+    /// [`from_origin`], within the dependency graph a cross-package
+    /// `settings = <dep>::settings::<name>` reference is resolved in — see
     /// `crate::package::config::ir::interpreter::interpret::resolve_cross_package_settings`.
     #[cfg(feature = "deps")]
     pub(crate) fn from_origin_with(
         origin: &Path,
-        in_progress: &mut HashSet<PathBuf>,
+        graph: &mut crate::package::deps::Graph,
     ) -> Result<ProjectContext> {
         let project_root = origin.parent().unwrap_or_else(|| Path::new("."));
         let mut context = Self::read_and_parse(origin)?;
 
         let cross_package_override =
-            interpret::resolve_cross_package_settings(&context, project_root, in_progress)
+            interpret::resolve_cross_package_settings(&context, project_root, graph)
                 .map_err(|e| eyre::eyre!("{}", e))?;
 
         context.config_frozen = Some(

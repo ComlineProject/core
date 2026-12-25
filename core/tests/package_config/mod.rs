@@ -16,26 +16,3 @@ use once_cell::sync::Lazy;
 static TEST_PACKAGE_DIR: Lazy<&Path> = Lazy::new(|| Path::new("tests/fixtures/packages/test/"));
 static TEST_PACKAGE_CONFIG_PATH: Lazy<PathBuf> =
     Lazy::new(|| TEST_PACKAGE_DIR.join(PACKAGE_CONFIG_FILENAME));
-
-/*
-#[test]
-fn parse_package_project() {
-    let config = config::idl::parser::from_path(&TEST_PACKAGE_CFG_PATH).unwrap();
-
-    pretty_assertions::assert_eq!(
-        config,
-        (
-            VIndex {
-                meta: UnitIndex::Index { path: "".to_string(), source: "".to_string() },
-                nodes: vec![]
-            },
-            vec![
-                ASTUnit::Congregation("".to_owned()),
-                ASTUnit::Dependencies(vec![
-
-                ])
-            ]
-        )
-    )
-}
-*/

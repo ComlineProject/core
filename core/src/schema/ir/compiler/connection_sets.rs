@@ -37,7 +37,7 @@ use crate::package::config::ir::interpreter::freezing::SetWire;
 use crate::schema::idl::annotations::{self, EnvelopeValue, HandshakeValue, CONNECTION};
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
 use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
 use crate::schema::ir::unverified::{envelope_fact, WireEntries};
@@ -268,65 +268,79 @@ pub fn with_gate_units(
     gated
 }
 
-/// A set's wire entries as the checks compare them: its envelope and handshake,
-/// and where each came from.
-struct Effective {
-    envelope: String,
-    envelope_from: Source,
-    handshake: HandshakeValue,
-    handshake_from: Source,
+/// One of the two wire entries a set has: its envelope, or its handshake.
+enum Entry {
+    Envelope(String),
+    Handshake(HandshakeValue),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Source {
-    /// Stated in `connections`.
-    Set,
-    /// The package's `wire` or `handshake`, or its default.
-    Package,
-}
-
-impl Source {
-    fn whose(self) -> &'static str {
+impl Entry {
+    /// What it is, as a message, `connections` and an annotation name it.
+    fn kind(&self) -> &'static str {
         match self {
-            Source::Set => "the set's own, in `connections`",
-            Source::Package => "the package's",
+            Entry::Envelope(_) => "envelope",
+            Entry::Handshake(_) => "handshake",
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Entry::Envelope(name) => name,
+            Entry::Handshake(handshake) => &handshake.name,
+        }
+    }
+
+    /// Why a set can't have it, or `None` if it can.
+    fn problem(&self, wire_entries: &WireEntries) -> Option<String> {
+        match self {
+            Entry::Envelope(name) => envelope_problem(name, wire_entries),
+            Entry::Handshake(handshake) => handshake_problem(&handshake.name, wire_entries),
+        }
+    }
+
+    /// Whether a protocol's and its set's are one. A handshake's name and wire
+    /// parameters have to be; policies are each end's own, and may differ.
+    fn agrees(&self, other: &Entry) -> bool {
+        match (self, other) {
+            (Entry::Envelope(a), Entry::Envelope(b)) => a == b,
+            (Entry::Handshake(a), Entry::Handshake(b)) => a.same_wire(b),
+            _ => false,
         }
     }
 }
 
-fn effective(set: &str, package: &Package) -> Effective {
-    let stated = package
-        .table
-        .iter()
-        .find(|(name, _)| name == set)
-        .map(|(_, wire_entries)| wire_entries);
-    let (envelope, envelope_from) = match stated.and_then(|s| s.envelope.clone()) {
-        Some(envelope) => (envelope, Source::Set),
-        None => (package.wire.envelope.clone(), Source::Package),
-    };
-    let (handshake, handshake_from) = match stated.and_then(|s| s.handshake.as_ref()) {
-        Some((name, params)) => (
-            HandshakeValue::with(name, params.iter().map(|(k, v)| (k.as_str(), v.as_str()))),
-            Source::Set,
-        ),
-        None => (
-            HandshakeValue::with(
-                &package.wire.handshake,
-                package
-                    .wire
-                    .handshake_params
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str())),
-            ),
-            Source::Package,
-        ),
-    };
-    Effective {
-        envelope,
-        envelope_from,
-        handshake,
-        handshake_from,
+/// How it reads in a message: its name, and a handshake's parameters that
+/// aren't their defaults.
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "`{}`", self.name())?;
+        match self {
+            Entry::Handshake(handshake) if !handshake.params.is_empty() => {
+                let params: Vec<String> = handshake.params.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                write!(f, " ({})", params.join(", "))
+            }
+            _ => Ok(()),
+        }
     }
+}
+
+/// The wire entries of `set`, each with whose it is: the set's own, or the
+/// package's `wire` or `handshake`, or its default.
+fn effective(set: &str, package: &Package) -> [(Entry, &'static str); 2] {
+    const OWN: &str = "the set's own, in `connections`";
+    const PACKAGE: &str = "the package's";
+
+    let stated = package.table.iter().find(|(name, _)| name == set).map(|(_, wire_entries)| wire_entries);
+    let envelope = match stated.and_then(|s| s.envelope.as_ref()) {
+        Some(envelope) => (envelope, OWN),
+        None => (&package.wire.envelope, PACKAGE),
+    };
+    let (name, params, whose) = match stated.and_then(|s| s.handshake.as_ref()) {
+        Some((name, params)) => (name, params, OWN),
+        None => (&package.wire.handshake, &package.wire.handshake_params, PACKAGE),
+    };
+    let handshake = HandshakeValue::with(name, params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    [(Entry::Envelope(envelope.0.clone()), envelope.1), (Entry::Handshake(handshake), whose)]
 }
 
 /// Why `name` can't be a set's envelope, from its facts, or `None` if it can.
@@ -469,25 +483,7 @@ fn own_envelope(protocol: &Protocol) -> Option<String> {
 }
 
 fn own_handshake(protocol: &Protocol) -> Option<HandshakeValue> {
-    protocol.parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "handshake" => HandshakeValue::of(value),
-        _ => None,
-    })
-}
-
-/// How a handshake reads in a message: its name, and the parameters that
-/// aren't their defaults.
-fn describe_handshake(handshake: &HandshakeValue) -> String {
-    if handshake.params.is_empty() {
-        format!("`{}`", handshake.name)
-    } else {
-        let params: Vec<String> = handshake
-            .params
-            .iter()
-            .map(|(k, v)| format!("{k} = {v}"))
-            .collect();
-        format!("`{}` ({})", handshake.name, params.join(", "))
-    }
+    property(&protocol.parameters, "handshake").and_then(HandshakeValue::of)
 }
 
 /// Every error of the package's connection sets, none stopping the rest:
@@ -632,36 +628,17 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
             }
             // The wire entries are the set's, so each set is judged once.
             if set_checked.insert(set.text.clone()) {
-                let set_wire = effective(&set.text, package);
-                if let Some(why) = envelope_problem(&set_wire.envelope, package.wire_entries) {
+                for (entry, whose) in effective(&set.text, package) {
+                    let Some(why) = entry.problem(package.wire_entries) else { continue };
                     push(
                         Some(protocol.schema),
                         Diagnostic::new(
                             UNSUPPORTED_WIRE,
                             format!(
-                                "set `{}` can't have the envelope `{}` ({}): {why}",
+                                "set `{}` can't have the {} `{}` ({whose}): {why}",
                                 set.text,
-                                set_wire.envelope,
-                                set_wire.envelope_from.whose()
-                            ),
-                        )
-                        .with_context(context.clone())
-                        .with_help(fix_with_supported(package.wire_entries))
-                        .with_span(set.span),
-                    );
-                }
-                if let Some(why) =
-                    handshake_problem(&set_wire.handshake.name, package.wire_entries)
-                {
-                    push(
-                        Some(protocol.schema),
-                        Diagnostic::new(
-                            UNSUPPORTED_WIRE,
-                            format!(
-                                "set `{}` can't have the handshake `{}` ({}): {why}",
-                                set.text,
-                                set_wire.handshake.name,
-                                set_wire.handshake_from.whose()
+                                entry.kind(),
+                                entry.name()
                             ),
                         )
                         .with_context(context.clone())
@@ -675,140 +652,67 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         // What the protocol pins of its own has to be a set's too: a
         // envelope or handshake no set can have is refused as that, and one a
         // set can have has to be the set's.
-        let effectives: Vec<(&SetName, Effective)> = sets
-            .iter()
-            .map(|s| (*s, effective(&s.text, package)))
-            .collect();
-
-        if let Some(envelope) = own_envelope(protocol) {
-            if let Some(why) = envelope_problem(&envelope, package.wire_entries) {
+        let effectives: Vec<(&SetName, _)> = sets.iter().map(|s| (*s, effective(&s.text, package))).collect();
+        let envelope = own_envelope(protocol).map(Entry::Envelope);
+        let handshake = own_handshake(protocol).map(Entry::Handshake);
+        for own in envelope.into_iter().chain(handshake) {
+            let kind = own.kind();
+            if let Some(why) = own.problem(package.wire_entries) {
+                let one = if kind == "envelope" { "an envelope" } else { "a handshake" };
                 push(
                     Some(protocol.schema),
                     Diagnostic::new(
                         UNSUPPORTED_WIRE,
                         format!(
-                            "protocol `{}` writes the envelope `{envelope}` in `@envelope`, which a set can't have: {why}",
+                            "protocol `{}` writes the {kind} {own} in `@{kind}`, which a set can't have: {why}",
                             protocol.name
                         ),
                     )
                     .with_context(context.clone())
                     .with_help(format!(
-                        "remove `@envelope` so the protocol takes its set's, or give it an envelope a set can have. {}",
+                        "remove `@{kind}` so the protocol takes its set's, or give it {one} a set can have. {}",
                         fix_with_supported(package.wire_entries)
                     ))
                     .with_span(protocol.span),
                 );
-            } else {
-                // Sets whose envelope is one a set can have, which it is held to.
-                let comparable: Vec<&(&SetName, Effective)> = effectives
-                    .iter()
-                    .filter(|(_, e)| envelope_problem(&e.envelope, package.wire_entries).is_none())
-                    .collect();
-                let differing: Vec<&str> = comparable
-                    .iter()
-                    .filter(|(_, e)| e.envelope != envelope)
-                    .map(|(s, _)| s.text.as_str())
-                    .collect();
-                if !differing.is_empty() {
-                    let own_sets_differ = comparable
-                        .windows(2)
-                        .any(|pair| pair[0].1.envelope != pair[1].1.envelope);
-                    push(
-                        Some(protocol.schema),
-                        mismatch(
-                            protocol,
-                            if own_sets_differ {
-                                format!(
-                                    "protocol `{}` is in sets whose envelopes differ, so it can't write its own \
-                                     `@envelope`",
-                                    protocol.name
-                                )
-                            } else {
-                                format!(
-                                    "protocol `{}` writes the envelope `{envelope}`, which isn't its set's: {}",
-                                    protocol.name,
-                                    comparable
-                                        .iter()
-                                        .filter(|(s, _)| differing.contains(&s.text.as_str()))
-                                        .map(|(s, e)| format!("set `{}` has `{}`", s.text, e.envelope))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                )
-                            },
-                            "envelope",
-                        ),
-                    );
-                }
+                continue;
             }
-        }
-
-        if let Some(handshake) = own_handshake(protocol) {
-            if let Some(why) = handshake_problem(&handshake.name, package.wire_entries) {
-                push(
-                    Some(protocol.schema),
-                    Diagnostic::new(
-                        UNSUPPORTED_WIRE,
-                        format!(
-                            "protocol `{}` writes the handshake {} in `@handshake`, which a set can't have: {why}",
-                            protocol.name,
-                            describe_handshake(&handshake)
-                        ),
-                    )
+            // The sets' that a set can have, which it is held to.
+            let comparable: Vec<(&str, &Entry)> = effectives
+                .iter()
+                .flat_map(|(set, entries)| entries.iter().map(|(entry, _)| (set.text.as_str(), entry)))
+                .filter(|(_, entry)| entry.kind() == kind && entry.problem(package.wire_entries).is_none())
+                .collect();
+            let differing: Vec<String> = comparable
+                .iter()
+                .filter(|(_, entry)| !entry.agrees(&own))
+                .map(|(set, entry)| format!("set `{set}` has {entry}"))
+                .collect();
+            if differing.is_empty() {
+                continue;
+            }
+            let message = if comparable.windows(2).any(|pair| !pair[0].1.agrees(pair[1].1)) {
+                format!(
+                    "protocol `{}` is in sets whose {kind}s differ, so it can't write its own `@{kind}`",
+                    protocol.name
+                )
+            } else {
+                format!(
+                    "protocol `{}` writes the {kind} {own}, which isn't its set's: {}",
+                    protocol.name,
+                    differing.join(", ")
+                )
+            };
+            push(
+                Some(protocol.schema),
+                Diagnostic::new(WIRE_MISMATCH, message)
                     .with_context(context.clone())
                     .with_help(format!(
-                        "remove `@handshake` so the protocol takes its set's, or give it a handshake a set can have. {}",
-                        fix_with_supported(package.wire_entries)
+                        "remove the protocol's own `@{kind}`, which its set's applies to it, or change the set's \
+                         `{kind}` in `connections`"
                     ))
                     .with_span(protocol.span),
-                );
-            } else {
-                // A handshake agrees when its name and wire parameters do;
-                // policies are each end's own, and may differ.
-                let comparable: Vec<&(&SetName, Effective)> = effectives
-                    .iter()
-                    .filter(|(_, e)| {
-                        handshake_problem(&e.handshake.name, package.wire_entries).is_none()
-                    })
-                    .collect();
-                let differing: Vec<&&(&SetName, Effective)> = comparable
-                    .iter()
-                    .filter(|(_, e)| !e.handshake.same_wire(&handshake))
-                    .collect();
-                if !differing.is_empty() {
-                    let own_sets_differ = comparable
-                        .windows(2)
-                        .any(|pair| !pair[0].1.handshake.same_wire(&pair[1].1.handshake));
-                    push(
-                        Some(protocol.schema),
-                        mismatch(
-                            protocol,
-                            if own_sets_differ {
-                                format!(
-                                    "protocol `{}` is in sets whose handshakes differ, so it can't write its own \
-                                     `@handshake`",
-                                    protocol.name
-                                )
-                            } else {
-                                format!(
-                                    "protocol `{}` writes the handshake {}, which isn't its set's: {}",
-                                    protocol.name,
-                                    describe_handshake(&handshake),
-                                    differing
-                                        .iter()
-                                        .map(|(s, e)| format!(
-                                            "set `{}` has {}",
-                                            s.text,
-                                            describe_handshake(&e.handshake)
-                                        ))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                )
-                            },
-                            "handshake",
-                        ),
-                    );
-                }
-            }
+            );
         }
     }
 
@@ -835,16 +739,6 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
     }
 
     findings
-}
-
-fn mismatch(protocol: &Protocol, message: String, part: &str) -> Diagnostic {
-    Diagnostic::new(WIRE_MISMATCH, message)
-        .with_context(format!("protocol '{}'", protocol.name))
-        .with_help(format!(
-            "remove the protocol's own `@{part}`, which its set's applies to it, or change the set's `{part}` in \
-             `connections`"
-        ))
-        .with_span(protocol.span)
 }
 
 #[cfg(test)]

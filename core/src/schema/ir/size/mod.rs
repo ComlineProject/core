@@ -66,7 +66,7 @@ mod tests;
 mod vectors;
 
 pub use comline_catalog::Sizes;
-pub use lookup::{Decl, FrozenLookup, Lookup, Member, Resolved};
+pub use lookup::{Decl, Lookup, Member, Resolved};
 pub use sizer::MAX_COUNT;
 
 use sizer::{Size, Sizer, NO_VALUE};

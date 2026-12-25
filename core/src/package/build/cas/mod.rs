@@ -32,47 +32,9 @@ pub mod migrate;       // Migrating a store between IR formats, and `comline sto
 #[cfg(feature = "compiler")]
 pub mod release;       // Releases on top of builds
 pub mod reconcile;     // Joining two heads after a Git merge
-#[cfg(feature = "compiler")]
-mod package;
-#[cfg(feature = "compiler")]
-mod schema;
 
 // Re-exports
 pub use storage::{Hash, compress, decompress};
 pub use object_store::ObjectStore;
 pub use refs::{update_ref, read_ref, ref_exists, REF_HEAD_MAIN_FILENAME};
 pub use version::VersionBump;
-
-// Standard Uses
-#[cfg(feature = "compiler")]
-use std::path::Path;
-
-// Crate Uses
-#[cfg(feature = "compiler")]
-use crate::package::config::ir::context::ProjectContext;
-
-// External Uses
-#[cfg(feature = "compiler")]
-use eyre::Result;
-
-/// Process changes using CAS - delegates to build module
-#[allow(unused)]
-#[cfg(feature = "compiler")]
-pub fn process_changes(
-    project_path: &Path,
-    latest_project: &ProjectContext
-) -> Result<()> {
-    build::process_changes(project_path, latest_project)?;
-    Ok(())
-}
-
-/// Process initial freezing using CAS - delegates to build module
-#[allow(unused)]
-#[cfg(feature = "compiler")]
-pub fn process_initial_freezing(
-    project_path: &Path,
-    latest_project: &ProjectContext
-) -> Result<()> {
-    build::process_initial_freezing(project_path, latest_project)?;
-    Ok(())
-}

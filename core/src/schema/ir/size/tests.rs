@@ -8,6 +8,7 @@ use super::*;
 use crate::schema::ir::frozen::types::{PrimitiveType as P, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::resolve::Resolver;
 
 fn packed() -> &'static Sizes {
     rules("comline.packed@1").unwrap()
@@ -93,10 +94,15 @@ fn schema(namespace: &str, mut units: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
     units
 }
 
+/// The names among `schemas`, all of one package.
+fn among<'a, const N: usize>(schemas: [&'a [FrozenUnit]; N]) -> Resolver<'a> {
+    Resolver::new(schemas, Vec::<String>::new())
+}
+
 /// `ty`'s range in the one schema `units`.
 fn in_schema(units: Vec<FrozenUnit>, ty: &TypeRef, rules: &Sizes) -> Option<Range> {
     let units = schema("test", units);
-    let lookup = FrozenLookup::new([units.as_slice()]);
+    let lookup = among([units.as_slice()]);
     range(ty, rules, &lookup, 0)
 }
 
@@ -244,7 +250,7 @@ fn an_enum_is_its_shortest_to_its_longest_variant() {
     assert_eq!(in_schema(color.clone(), &named("Color"), msgpack()), between(4, 6));
     assert_eq!(in_schema(color.clone(), &named("Color"), json()), between(5, 7));
     // The variant that is longest isn't the last: the witnesses say which.
-    let w = witnesses(&named("Color"), json(), &FrozenLookup::new([schema("t", color).as_slice()]), 0, 10).unwrap();
+    let w = witnesses(&named("Color"), json(), &among([schema("t", color).as_slice()]), 0, 10).unwrap();
     assert_eq!(w.min["unit_variant"]["variant"], "Red");
     assert_eq!(w.max.unwrap()["unit_variant"]["variant"], "Green");
     // 129 variants: an index past 127 is 2 bytes.
@@ -264,7 +270,7 @@ fn an_alias_is_what_it_names_across_schemas() {
             structure("Order", vec![field("label", named("Label"), false), field("card", named("Card"), false)], None),
         ],
     );
-    let lookup = FrozenLookup::new([types.as_slice(), api.as_slice()]);
+    let lookup = among([types.as_slice(), api.as_slice()]);
     let api_scope = lookup.scope_of("api").unwrap();
     // `Label` is `Name`, imported as another name: `char[max 4]`, twice.
     assert_eq!(range(&named("Label"), packed(), &lookup, api_scope), between(1, 17));
@@ -403,7 +409,7 @@ impl Lookup for NoNames {
 
 fn witness(ty: &TypeRef, rules: &Sizes, units: Vec<FrozenUnit>) -> Witnesses {
     let units = schema("test", units);
-    let lookup = FrozenLookup::new([units.as_slice()]);
+    let lookup = among([units.as_slice()]);
     witnesses(ty, rules, &lookup, 0, 1000).expect("witnesses")
 }
 

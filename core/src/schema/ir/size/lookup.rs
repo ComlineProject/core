@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+use crate::schema::ir::frozen::unit::{max_depth, FrozenUnit};
 use crate::schema::ir::resolve::Resolver;
 
 /// A declaration, as far as its size goes.
@@ -46,7 +46,7 @@ pub struct Resolved<'a, S> {
 
 /// Resolves a name written in a type to its declaration. How is the
 /// caller's: a build resolves through each schema's imports
-/// ([`FrozenLookup`]), an editor through whatever it has open.
+/// ([`Resolver`]), an editor through whatever it has open.
 pub trait Lookup {
     /// Where a name is written: what it resolves relative to (a schema, for
     /// one). The sizer carries a declaration's own along into it.
@@ -56,46 +56,16 @@ pub trait Lookup {
     fn resolve(&self, scope: Self::Scope, name: &str) -> Option<Resolved<'_, Self::Scope>>;
 }
 
-/// A [`Lookup`] over frozen schemas: the units of each, resolving a name as the
-/// validator accepted it, through [`Resolver`]: the schema's own declarations,
-/// its `use`s, aliases included, and a qualified path that is one of their
-/// paths, and nothing looser. Its scope is the index of the schema, from
-/// [`FrozenLookup::scope_of`].
-pub struct FrozenLookup<'a> {
-    resolver: Resolver<'a>,
-}
-
-impl<'a> FrozenLookup<'a> {
-    /// The schemas given (each starting with its `Namespace` unit, as the
-    /// frozen IR keeps them), all of the package being sized.
-    pub fn new(schemas: impl IntoIterator<Item = &'a [FrozenUnit]>) -> Self {
-        Self::with_packages(schemas, Vec::<String>::new())
-    }
-
-    /// The schemas given, among them those of other packages: a dependency's
-    /// or `std`'s, whose namespaces begin with its name, one of `packages`.
-    /// What a schema of those uses is read in its own package.
-    pub fn with_packages(
-        schemas: impl IntoIterator<Item = &'a [FrozenUnit]>,
-        packages: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        FrozenLookup { resolver: Resolver::new(schemas, packages) }
-    }
-
-    /// The scope of the schema whose namespace is `namespace` (`api`,
-    /// `billing::api`).
-    pub fn scope_of(&self, namespace: &str) -> Option<usize> {
-        self.resolver.scope_of(namespace)
-    }
-}
-
-impl Lookup for FrozenLookup<'_> {
+/// Over frozen schemas, a name is what the validator accepted it for: a
+/// declaration of the schema, what a `use` of it brings in, aliases included,
+/// or a path. A scope is a schema, by its number in [`Resolver::scope_of`].
+impl Lookup for Resolver<'_> {
     type Scope = usize;
 
     fn resolve(&self, scope: usize, name: &str) -> Option<Resolved<'_, usize>> {
         // A name that doesn't resolve can't be sized: a type written in an
         // editor, or in a dependency's own dependency, which isn't here.
-        let found = self.resolver.resolve(scope, name).ok()?;
+        let found = Resolver::resolve(self, scope, name).ok()?;
         Some(Resolved { key: found.unit as *const FrozenUnit as usize, scope: found.schema, decl: decl(found.unit) })
     }
 }
@@ -136,14 +106,4 @@ fn decl(unit: &FrozenUnit) -> Decl<'_> {
         }
         _ => Decl::Opaque,
     }
-}
-
-/// A declaration's `@max_depth`, as written or filled in from settings.
-fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value: ConfigValue::Integer(n) } if name == "max_depth" => {
-            u64::try_from(*n).ok()
-        }
-        _ => None,
-    })
 }

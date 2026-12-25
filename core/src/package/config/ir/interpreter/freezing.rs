@@ -6,22 +6,12 @@ use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::{
     Dependency, FrozenUnit, LanguageDetails, PublishRegistry, RegistryKind,
 };
-// use crate::utils::codemap::Span;
 
 // External Uses
 use comline_catalog::fact;
 
 use crate::schema::ir::frozen::unit::ConfigValue;
 use crate::schema::ir::compiler::settings::conformance::check_settings_conformance;
-
-#[allow(unused)]
-pub fn interpret_node_into_frozen(
-    context: &ProjectContext,
-    node: &Assignment,
-    cross_package_settings: Option<&crate::settings::SettingsDict>,
-) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
-    interpret_assignment(context, node, cross_package_settings)
-}
 
 pub fn interpret_assignment(
     context: &ProjectContext,
@@ -53,30 +43,6 @@ pub fn interpret_assignment(
                 })?;
             vec![FrozenUnit::SpecificationVersion(edition.number())]
         }
-        /*
-        "schema_paths" => {
-            let Value::List(paths) = &node.value else {
-                return Err("'schema_paths' should be a list of paths".into())
-            };
-
-            let mut solved = vec![];
-            for path_val in &paths.items {
-                let Value::String(path) = path_val else {
-                    return Err("'schema_paths' entries should be path strings".into())
-                };
-
-                let schema_file = context.find_schema_by_filename(&path.value);
-
-                if schema_file.is_none() {
-                    return Err(format!("no schema found with the path '{}'", path.value).into());
-                }
-
-                solved.push(FrozenUnit::SchemaPath(path.value.clone()));
-            }
-
-            solved
-        },
-        */
         "code_generation" => {
             let Value::Dictionary(items) = &node.value else {
                 return Err("'code_generation' should be a dictionary".into())

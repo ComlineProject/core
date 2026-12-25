@@ -4,7 +4,7 @@ use crate::schema::ir::frozen::identity::clear_spans;
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{
-    schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
+    property, schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
 use crate::schema::ir::resolve::{declared_name, is_type, Found, Import, Resolver, Unresolved};
 use crate::schema::ir::unverified;
@@ -499,17 +499,7 @@ fn protocol_key(namespace: &str, protocol: &str) -> String {
 
 /// A protocol's `@envelope` name as frozen, either form, unresolved.
 fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
-    parameters.iter().find_map(|p| match p {
-        FrozenUnit::Property { name, value } if name == "envelope" => match value {
-            ConfigValue::Str(v) => Some(v.as_str()),
-            ConfigValue::Dict(_) => match value.entry("name") {
-                Some(ConfigValue::Str(v)) => Some(v.as_str()),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    })
+    property(parameters, "envelope")?.wire_name()
 }
 
 /// What the names written in two versions of a package stand for, for comparing
@@ -2271,24 +2261,6 @@ fn deprecation(parameters: &[FrozenUnit]) -> Option<String> {
         FrozenUnit::Deprecated(other) => Some(format!("{other:?}")),
         _ => None,
     })
-}
-
-// ===== Backward Compatibility =====
-// The Differ trait is used by the (incomplete) autodoc system
-// We keep it here for compatibility, though it's not used by the new diff system
-
-/// Legacy trait for diffing operations (used by autodoc)
-#[allow(unused)]
-pub trait Differ {
-    fn on_namespace_changed(&mut self, old: &str, new: &str);
-    fn on_const_name_changed(&mut self, old: &str, new: &str);
-    fn on_const_kind_changed(&mut self, old: u8, new: u8);
-    fn on_const_default_value_changed(
-        &mut self,
-        name: &str,
-        left_value: Option<&Literal>,
-        right_value: Option<&Literal>,
-    );
 }
 
 /// The names (last segments) of everything protocol `protocol` reaches in

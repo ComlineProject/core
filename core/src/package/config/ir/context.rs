@@ -27,7 +27,6 @@ pub struct ProjectContext {
     pub config: Congregation,
     pub config_frozen: Option<Vec<FrozenUnit>>,
     pub schema_contexts: Vec<Rc<RefCell<SchemaContext>>>,
-    pub relative_projects: Vec<ProjectContext>,
     /// Every dependency's frozen config, under its declared name: the
     /// direct ones, then theirs. Its schemas arrive in `schema_contexts`,
     /// but what it declares about itself (`code_generation.languages`, say)
@@ -38,6 +37,10 @@ pub struct ProjectContext {
     /// name stands for one package in a graph (core#296). Empty without the
     /// `deps` feature.
     pub dependency_packages: Vec<DependencyPackage>,
+    /// The direct dependencies, each as it was compiled with the package,
+    /// which is what a build stores of it.
+    #[cfg(feature = "deps")]
+    pub dependencies: Vec<crate::package::deps::ResolvedDependency>,
 }
 
 /// A package somewhere in a package's dependency graph.
@@ -65,38 +68,21 @@ impl DependencyPackage {
 }
 
 
-#[allow(unused)]
 impl ProjectContext {
     pub fn with_config_from_origin(origin: Origin, config: Congregation) -> Self {
         Self {
             origin,
             config, config_frozen: None,
-            relative_projects: vec![],
             dependency_configs: vec![],
             dependency_packages: vec![],
+            #[cfg(feature = "deps")]
+            dependencies: vec![],
             schema_contexts: vec![],
         }
     }
 
     pub fn with_config(config: Congregation) -> Self {
-        Self {
-            origin: Origin::Virtual,
-            config, config_frozen: None,
-            relative_projects: vec![],
-            dependency_configs: vec![],
-            dependency_packages: vec![],
-            schema_contexts: vec![],
-        }
-    }
-
-    pub(crate) fn add_relative_project(&mut self, sourced: Congregation) {
-        self.relative_projects.push(
-            Self::with_config(sourced)
-        )
-    }
-
-    pub(crate) fn add_relative_project_context(&mut self, context: ProjectContext) {
-        self.relative_projects.push(context)
+        Self::with_config_from_origin(Origin::Virtual, config)
     }
 
     pub(crate) fn add_schema_context(&mut self, context: Rc<RefCell<SchemaContext>>) {
@@ -134,56 +120,6 @@ impl ProjectContext {
                 return Some((Rc::clone(schema), parts[split_at..].to_vec()));
             }
         }
-
-        None
-    }
-
-    /*
-    pub(crate) fn find_schema_by_import(&self, import: &str)
-        -> Option<&Rc<RefCell<SchemaContext<'a>>>>
-    {
-        for schema_context in self.schema_contexts.iter() {
-            let schema_ctx = schema_context.borrow();
-            let state = schema_ctx.compile_state.borrow();
-
-            if let Some(state) = &state.namespace {
-                return Some(schema_context)
-            }
-        }
-
-        None
-    }
-    */
-
-    /*
-    pub(crate) fn find_whole_unit_by_import(&self, import: &str) -> Option<&WholeUnit> {
-        if self.include_stdlib {
-            if let Some(stdlib_unit) = lang_lib::find_unit(import) {
-                return Some(stdlib_unit)
-            }
-        }
-
-        None
-    }
-    */
-
-    pub(crate) fn find_relative_project_context(
-        &self, import: &str
-    ) -> Option<&ProjectContext> {
-        let first_segment = import.split("::").next().unwrap_or(import);
-
-        self.relative_projects.iter()
-            .find(|project| project.config.name.value == first_segment)
-    }
-
-    pub(crate) fn find_schema_by_filename(&self, filename: &String) -> Option<PathBuf> {
-        let Origin::Disk(origin) = &self.origin else {
-            panic!("Only disk lookups are supported at the moment")
-        };
-
-        let schema_location = origin.with_file_name(filename);
-
-        if schema_location.exists() { return Some(schema_location) }
 
         None
     }

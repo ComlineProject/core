@@ -64,7 +64,7 @@ enum Status {
 
     #[test]
     fn test_settings_ir() {
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code = r#"
 /// Project-wide switches.
@@ -228,7 +228,7 @@ protocol P {
 
     #[test]
     fn test_validator_declaration_ir() {
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code = r#"
 /// Bounds a string's length.
@@ -613,7 +613,7 @@ struct Company {
         ir_units: &'a [comline_core::schema::ir::frozen::unit::FrozenUnit],
         name: &str,
     ) -> &'a comline_core::schema::ir::frozen::types::TypeRef {
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
         ir_units
             .iter()
             .find_map(|u| match u {
@@ -626,7 +626,7 @@ struct Company {
     fn field_kind_value(
         ir_units: &[comline_core::schema::ir::frozen::unit::FrozenUnit],
     ) -> &comline_core::schema::ir::frozen::types::TypeRef {
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
         ir_units
             .iter()
             .find_map(|u| match u {
@@ -706,7 +706,7 @@ struct Company {
 
     #[test]
     fn test_type_alias_used_as_const_type_keeps_the_literal_default() {
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code = "type UserId = u64\nconst ROOT_ID: UserId = 0\n";
         let ir_units = IncrementalInterpreter::from_source(code);
@@ -730,7 +730,7 @@ struct Company {
     #[test]
     fn test_type_alias_used_as_fn_arg_and_return_keeps_the_name() {
         use comline_core::schema::ir::frozen::types::TypeRef;
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code =
             "type UserId = u64\nprotocol Store {\n    function get(UserId) -> UserId;\n}\n";
@@ -756,7 +756,7 @@ struct Company {
     #[test]
     fn test_type_alias_used_as_validator_property_keeps_the_name() {
         use comline_core::schema::ir::frozen::types::TypeRef;
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code = "type Count = u32\nvalidator Bounded for string {\n    max: Count\n}\n";
         let ir_units = IncrementalInterpreter::from_source(code);
@@ -780,7 +780,7 @@ struct Company {
     #[test]
     fn test_type_alias_used_as_error_field_keeps_the_name() {
         use comline_core::schema::ir::frozen::types::TypeRef;
-        use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
+        use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code =
             "type UserId = u64\nerror NotFound {\n    message = \"gone\"\n    id: UserId\n}\n";

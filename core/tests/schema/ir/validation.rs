@@ -2,8 +2,6 @@
 
 use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
-use comline_core::schema::ir::compiler::Compile;
 
 #[cfg(test)]
 mod ir_validation_tests {
@@ -450,7 +448,7 @@ struct Widths {
     /// literal away. Silent, and it travelled into the IR hash.
     #[test]
     fn a_boolean_default_keeps_the_value_that_was_written() {
-        use comline_core::schema::ir::frozen::types::{Literal, PrimitiveType as P, TypeRef};
+        use comline_core::schema::ir::frozen::types::Literal;
         use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
         let code = r#"

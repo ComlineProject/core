@@ -247,30 +247,10 @@ pub(super) fn parse_stamp(text: &str) -> Option<u32> {
         .and_then(|t| t.parse::<u32>().ok())
 }
 
-/// The two formats in a stamp that Git left in conflict (`<<<<<<<`, ours,
-/// `=======`, theirs, `>>>>>>>`; a `|||||||` base section is skipped).
+/// The two formats in a stamp that Git left in conflict.
 fn conflicted_stamp(text: &str) -> Option<(u32, u32)> {
-    if !text.lines().any(|line| line.starts_with("<<<<<<<")) {
-        return None;
-    }
-    let (mut ours, mut theirs, mut side) = (None, None, 0u8);
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with("<<<<<<<") {
-            side = 1;
-        } else if line.starts_with("|||||||") {
-            side = 3;
-        } else if line.starts_with("=======") {
-            side = 2;
-        } else if line.starts_with(">>>>>>>") {
-            side = 0;
-        } else if side == 1 {
-            ours = parse_stamp(line);
-        } else if side == 2 {
-            theirs = parse_stamp(line);
-        }
-    }
-    Some((ours?, theirs?))
+    let conflict = super::reconcile::Conflict::of(text)?;
+    Some((parse_stamp(conflict.ours.last()?)?, parse_stamp(conflict.theirs.last()?)?))
 }
 
 /// What `.comline/FORMAT_VERSION` says, without judging it.

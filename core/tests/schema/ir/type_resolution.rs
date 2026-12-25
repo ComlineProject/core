@@ -9,7 +9,8 @@ use comline_core::package::build::PackageSources;
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::schema::ir::frozen::types::TypeRef;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
-use comline_core::schema::ir::size::{self, FrozenLookup};
+use comline_core::schema::ir::resolve::Resolver;
+use comline_core::schema::ir::size;
 
 /// The two `User`s a case tells apart: a different size and a different shape.
 const BIG: &str = "struct User {\n    id: u64\n}\n";
@@ -53,8 +54,7 @@ fn size_of(
         .iter()
         .filter_map(|s| s.borrow().frozen_schema.borrow().clone())
         .collect();
-    let lookup =
-        FrozenLookup::with_packages(frozen.iter().map(Vec::as_slice), packages.iter().copied());
+    let lookup = Resolver::new(frozen.iter().map(Vec::as_slice), packages.iter().copied());
     let scope = lookup.scope_of(namespace).expect("the schema");
     size::range(
         &TypeRef::Named(reference.to_string()),

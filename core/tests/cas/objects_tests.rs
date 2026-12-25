@@ -1,4 +1,4 @@
-use comline_core::package::build::cas::objects::{Blob, Tree, TreeEntry, EntryMode, Commit};
+use comline_core::package::build::cas::objects::{Blob, Tree, EntryMode, Commit};
 use comline_core::package::build::cas::Hash;
 
 #[test]

@@ -58,51 +58,56 @@ pub fn is_conflicted(text: &str) -> bool {
     text.lines().any(|line| line.starts_with("<<<<<<<"))
 }
 
-/// Parse a ref file: one hash, or a conflicted ref with a hash on each
-/// side. Both Git conflict styles are read: `merge` (ours / theirs) and
-/// `diff3` / `zdiff3`, whose base section (`|||||||`) is skipped.
-pub fn parse_heads(text: &str) -> Result<Heads> {
-    if !is_conflicted(text) {
-        return Ok(Heads::One(Hash::from_hex(text.trim())?));
-    }
+/// A file Git left in conflict: the lines on our side, those on theirs, and
+/// those outside both, trimmed.
+pub(super) struct Conflict<'a> {
+    pub ours: Vec<&'a str>,
+    pub theirs: Vec<&'a str>,
+    pub outside: Vec<&'a str>,
+}
 
-    #[derive(PartialEq)]
-    enum Section { Outside, Ours, Base, Theirs }
-    let mut section = Section::Outside;
-    let (mut ours, mut theirs) = (vec![], vec![]);
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with("<<<<<<<") {
-            section = Section::Ours;
-        } else if line.starts_with("|||||||") {
-            section = Section::Base;
-        } else if line.starts_with("=======") {
-            section = Section::Theirs;
-        } else if line.starts_with(">>>>>>>") {
-            section = Section::Outside;
-        } else if !line.is_empty() {
-            match section {
-                Section::Ours => ours.push(line),
-                Section::Theirs => theirs.push(line),
-                Section::Base => {}
-                Section::Outside => bail!(
-                    "`.comline/{}` has conflict markers and other content: {line:?}",
-                    REF_HEAD_MAIN_FILENAME
-                ),
+impl<'a> Conflict<'a> {
+    /// `None` for a `text` without conflict markers. Both Git conflict styles
+    /// are read: `merge` (ours / theirs) and `diff3` / `zdiff3`, whose base
+    /// section (`|||||||`) is left out.
+    pub fn of(text: &'a str) -> Option<Self> {
+        if !is_conflicted(text) {
+            return None;
+        }
+        let (mut ours, mut base, mut theirs, mut outside) = (vec![], vec![], vec![], vec![]);
+        let mut section = &mut outside;
+        for line in text.lines().map(str::trim) {
+            match line.get(..7) {
+                Some("<<<<<<<") => section = &mut ours,
+                Some("|||||||") => section = &mut base,
+                Some("=======") => section = &mut theirs,
+                Some(">>>>>>>") => section = &mut outside,
+                _ => section.push(line),
             }
         }
+        Some(Conflict { ours, theirs, outside })
     }
-    let one = |side: Vec<&str>, which: &str| -> Result<Hash> {
-        match side.as_slice() {
-            [hex] => Hash::from_hex(hex),
+}
+
+/// Parse a ref file: one hash, or a conflicted ref with a hash on each side.
+pub fn parse_heads(text: &str) -> Result<Heads> {
+    let Some(conflict) = Conflict::of(text) else {
+        return Ok(Heads::One(Hash::from_hex(text.trim())?));
+    };
+    if let Some(line) = conflict.outside.iter().find(|line| !line.is_empty()) {
+        bail!("`.comline/{REF_HEAD_MAIN_FILENAME}` has conflict markers and other content: {line:?}");
+    }
+    let one = |side: Vec<&str>, which: &str| {
+        let mut lines = side.into_iter().filter(|line| !line.is_empty());
+        match (lines.next(), lines.next()) {
+            (Some(hex), None) => Hash::from_hex(hex),
             _ => Err(eyre!(
-                "`.comline/{}` is conflicted, but {which} side doesn't hold exactly one commit \
-                 hash",
-                REF_HEAD_MAIN_FILENAME
+                "`.comline/{REF_HEAD_MAIN_FILENAME}` is conflicted, but {which} side doesn't hold exactly one \
+                 commit hash"
             )),
         }
     };
-    let (ours, theirs) = (one(ours, "our")?, one(theirs, "their")?);
+    let (ours, theirs) = (one(conflict.ours, "our")?, one(conflict.theirs, "their")?);
     Ok(if ours == theirs { Heads::One(ours) } else { Heads::Two(ours, theirs) })
 }
 

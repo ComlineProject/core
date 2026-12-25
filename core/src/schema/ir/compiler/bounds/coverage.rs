@@ -35,9 +35,7 @@ use std::collections::{HashMap, HashSet};
 
 use comline_catalog::Scope;
 
-use super::{
-    first_unbounded, has_max_depth, imported_errors, local_names, named, self_containing_structs,
-};
+use super::{first_unbounded, has_max_depth, imported_errors, local_names, self_containing_structs};
 use super::{UNBOUNDED, UNBOUNDED_DEPTH};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::compiler::strict::{Strict, STRICT_SCOPE};
@@ -271,10 +269,10 @@ impl Model {
             TypeRef::Named(name) => Cause::Foreign(name.clone()),
             other => Cause::Value(other.to_string()),
         });
-        let mut names = HashSet::new();
-        named(ty, &HashMap::new(), &mut names, 0);
-        let mut names: Vec<String> = names.into_iter().map(str::to_string).collect();
+        let mut names = vec![];
+        ty.for_each_name(&mut |name| names.push(name.to_string()));
         names.sort();
+        names.dedup();
         self.elems.push(Elem {
             at,
             segment,
