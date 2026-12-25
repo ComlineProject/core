@@ -37,6 +37,10 @@ pub struct ProjectContext {
     /// name stands for one package in a graph (core#296). Empty without the
     /// `deps` feature.
     pub dependency_packages: Vec<DependencyPackage>,
+    /// The direct dependencies, each as it was compiled with the package,
+    /// which is what a build stores of it.
+    #[cfg(feature = "deps")]
+    pub dependencies: Vec<crate::package::deps::ResolvedDependency>,
 }
 
 /// A package somewhere in a package's dependency graph.
@@ -71,6 +75,8 @@ impl ProjectContext {
             config, config_frozen: None,
             dependency_configs: vec![],
             dependency_packages: vec![],
+            #[cfg(feature = "deps")]
+            dependencies: vec![],
             schema_contexts: vec![],
         }
     }

@@ -77,6 +77,38 @@ fn a_dependency_is_vendored_as_its_own_subtree() {
     assert_eq!(dep_entry.mode, EntryMode::Tree);
 }
 
+/// What a version stores of a dependency is what the package was compiled
+/// with, also where the dependency's files change while it is being built.
+#[test]
+fn a_dependency_is_stored_as_the_package_was_compiled_with_it() {
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_consumer(&consumer_dir, CONSUMER_SCHEMA);
+    let mut stored = vec![];
+    for then in ["struct Thing {\n    id: u64\n}\n", "struct Thing {\n    id: u64\n    more: u8\n}\n"] {
+        write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n");
+        comline_core::package::build::build_with(&consumer_dir, |_| Ok(write_dependency(&dep_dir, then))).unwrap();
+        let (_, tree) = root_tree(&consumer_dir);
+        stored.push(tree.entries.into_iter().find(|e| e.name == "dep_shared_types").unwrap().hash);
+        fs::remove_dir_all(consumer_dir.join(".comline")).unwrap();
+    }
+    assert_eq!(stored[0], stored[1]);
+}
+
+/// A package compiled from sources in memory has none of the dependencies it
+/// declares: a version that says so by leaving them out isn't stored.
+#[test]
+fn dependencies_that_werent_compiled_arent_left_out() {
+    let config = "congregation app\nspecification_version = 1\n\
+        dependencies = {\n    shared_types = { path = \"../shared-types\" }\n}\n";
+    let package = comline_core::package::build::PackageSources::new().config(config);
+    let context = package.schema(["api"], "struct A {\n    id: u64\n}\n").compile().unwrap();
+    let store = ObjectStore::scratch(Path::new("/nonexistent"));
+    let refused = comline_core::package::build::cas::build::working_tree(&context, &store).unwrap_err();
+    assert!(refused.to_string().contains("dependencies (shared_types) weren't compiled with it"), "{refused}");
+}
+
 #[test]
 fn a_breaking_change_in_the_dependency_bumps_the_consumer_major() {
     let workspace = TempDir::new().unwrap();

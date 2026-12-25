@@ -3,11 +3,7 @@ pub mod interpret;
 pub mod freezing;
 
 // Standard Uses
-#[cfg(feature = "deps")]
-use std::collections::HashSet;
 use std::path::Path;
-#[cfg(feature = "deps")]
-use std::path::PathBuf;
 
 // Crate Uses
 use crate::package::config::ir::context::ProjectContext;
@@ -56,7 +52,7 @@ impl ProjectInterpreter {
     pub fn from_origin(origin: &Path) -> Result<ProjectContext> {
         #[cfg(feature = "deps")]
         {
-            Self::from_origin_with(origin, &mut HashSet::new())
+            Self::from_origin_with(origin, &mut Default::default())
         }
         #[cfg(not(feature = "deps"))]
         {
@@ -64,20 +60,19 @@ impl ProjectInterpreter {
         }
     }
 
-    /// [`from_origin`], threading the dependency-cycle-guard set a
-    /// cross-package `settings = <dep>::settings::<name>` reference's
-    /// resolution needs — see
+    /// [`from_origin`], within the dependency graph a cross-package
+    /// `settings = <dep>::settings::<name>` reference is resolved in — see
     /// `crate::package::config::ir::interpreter::interpret::resolve_cross_package_settings`.
     #[cfg(feature = "deps")]
     pub(crate) fn from_origin_with(
         origin: &Path,
-        in_progress: &mut HashSet<PathBuf>,
+        graph: &mut crate::package::deps::Graph,
     ) -> Result<ProjectContext> {
         let project_root = origin.parent().unwrap_or_else(|| Path::new("."));
         let mut context = Self::read_and_parse(origin)?;
 
         let cross_package_override =
-            interpret::resolve_cross_package_settings(&context, project_root, in_progress)
+            interpret::resolve_cross_package_settings(&context, project_root, graph)
                 .map_err(|e| eyre::eyre!("{}", e))?;
 
         context.config_frozen = Some(

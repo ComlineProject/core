@@ -834,7 +834,7 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
 
     ensure_compatible_store(project_path)?;
     let store = ObjectStore::scratch(project_path);
-    let tree = working_tree(project_path, context, &store)?;
+    let tree = working_tree(context, &store)?;
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
         let version = first_version().to_string();
         let history = history(&store, None, &tree, &release_of(&version))?;

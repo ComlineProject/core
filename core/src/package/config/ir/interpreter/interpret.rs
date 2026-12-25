@@ -1,8 +1,6 @@
 // Standard Uses
 #[cfg(feature = "deps")]
-use std::collections::HashSet;
-#[cfg(feature = "deps")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 // Crate Uses
 use crate::package::config::ir::context::ProjectContext;
@@ -73,15 +71,14 @@ pub fn interpret_context(
 /// path has no dependencies at all, so a reference there is a plain error
 /// from [`interpret_context`]'s own fallback, not routed through here.
 ///
-/// `in_progress` is the same cycle-guard set threaded through
-/// [`crate::package::deps::resolve_with`] — resolving this reference
-/// recursively compiles the referenced dependency exactly like a normal
-/// schema-level dependency would, so it shares the same guard.
+/// Resolving this reference compiles the dependency exactly like a normal
+/// schema-level dependency would, so it goes through the same `graph`: the
+/// same guard against cycles, and one compile for both.
 #[cfg(feature = "deps")]
 pub(crate) fn resolve_cross_package_settings(
     context: &ProjectContext,
     project_root: &Path,
-    in_progress: &mut HashSet<PathBuf>,
+    graph: &mut crate::package::deps::Graph,
 ) -> Result<Option<SettingsDict>, String> {
     let Some(assignment) = context.config.assignments.iter().find_map(|a| {
         let a = &a.value;
@@ -111,7 +108,7 @@ pub(crate) fn resolve_cross_package_settings(
         format!("settings = {}: no dependency named `{dep_name}` is declared", ns.value)
     })?;
 
-    let resolved = crate::package::deps::resolve_with(dep, project_root, in_progress)
+    let resolved = crate::package::deps::resolve_with(dep, project_root, graph)
         .map_err(|e| format!("settings = {}: {e}", ns.value))?;
 
     match find_named_settings_block(&resolved.context, block_name)? {

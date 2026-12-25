@@ -4,12 +4,8 @@ pub mod cas; // CAS module (public for tests)
 // Standard Uses
 #[cfg(feature = "compiler")]
 use std::cell::RefCell;
-#[cfg(feature = "deps")]
-use std::collections::HashSet;
 #[cfg(feature = "compiler")]
 use std::path::Path;
-#[cfg(feature = "deps")]
-use std::path::PathBuf;
 #[cfg(feature = "compiler")]
 use std::rc::Rc;
 
@@ -20,6 +16,8 @@ use crate::package::config::idl::PACKAGE_CONFIG_FILENAME;
 use crate::package::config::ir::interpreter::ProjectInterpreter;
 #[cfg(feature = "compiler")]
 use crate::package::config::ir::{compiler, context::ProjectContext};
+#[cfg(feature = "deps")]
+use crate::package::deps::Graph;
 #[cfg(feature = "compiler")]
 use crate::schema::idl::constants::SCHEMA_EXTENSION;
 #[cfg(feature = "compiler")]
@@ -47,9 +45,7 @@ use eyre::{bail, eyre, Result};
 pub fn compile_package(package_path: &Path) -> Result<ProjectContext> {
     #[cfg(feature = "deps")]
     {
-        let mut in_progress = HashSet::new();
-        in_progress.insert(canonical(package_path));
-        compile_package_with(package_path, &mut in_progress)
+        compile_package_with(package_path, &mut Graph::of(package_path))
     }
     #[cfg(not(feature = "deps"))]
     {
@@ -74,23 +70,19 @@ pub fn compile_package_without_fetching(package_path: &Path) -> Result<ProjectCo
     }
 }
 
-/// [`compile_package`], threading the dependency-cycle-guard set — shared
-/// across every recursive dependency compile in one traversal (a cross-
-/// package `settings` reference's resolution, and ordinary schema-level
-/// dependency merging, both go through this same set). Callers are
-/// responsible for having already inserted their own canonical path before
-/// calling this (see [`crate::package::deps::resolve_with`], which does so
-/// for every dependency it recurses into) — [`compile_package`] itself does
-/// that for the top-level package being built.
+/// [`compile_package`], for a package of `graph`, the dependency graph of the
+/// package being built: a cross-package `settings` reference and ordinary
+/// schema-level merging both resolve their dependencies in it. The package is
+/// among those in progress already (see [`crate::package::deps::resolve_with`]).
 #[cfg(feature = "deps")]
 pub(crate) fn compile_package_with(
     package_path: &Path,
-    in_progress: &mut HashSet<PathBuf>,
+    graph: &mut Graph,
 ) -> Result<ProjectContext> {
     let config_path = require_config_path(package_path)?;
     let mut latest_project =
-        ProjectInterpreter::from_origin_with(&config_path, in_progress)?;
-    interpret_schemas(&mut latest_project, package_path, in_progress)?;
+        ProjectInterpreter::from_origin_with(&config_path, graph)?;
+    interpret_schemas(&mut latest_project, package_path, graph)?;
     Ok(latest_project)
 }
 
@@ -117,11 +109,6 @@ fn require_config_path(package_path: &Path) -> Result<std::path::PathBuf> {
     }
 
     Ok(config_path)
-}
-
-#[cfg(feature = "deps")]
-fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(feature = "compiler")]
@@ -262,10 +249,8 @@ pub fn build_with(
 #[cfg(feature = "compiler")]
 /// Glob `<package>/src/**/*.<ext>` and read each schema into a
 /// `(namespace segments, source)` pair. The namespace is the file's path
-/// under `src/`, extension dropped — shared by local-package loading and (via
-/// `package::deps::resolve`, prefixed by the dependency's declared name)
-/// dependency loading.
-pub(crate) fn glob_schema_sources(package_path: &Path) -> Result<Vec<(Vec<String>, String)>> {
+/// under `src/`, extension dropped.
+fn glob_schema_sources(package_path: &Path) -> Result<Vec<(Vec<String>, String)>> {
     // TODO: Decide if package configurations should be able to change the source
     //       of schemas and/or how to look for them.
     let schemas_path = package_path.join("src");
@@ -311,24 +296,24 @@ pub(crate) fn glob_schema_sources(package_path: &Path) -> Result<Vec<(Vec<String
 fn interpret_schemas(
     context: &mut ProjectContext,
     package_path: &Path,
-    in_progress: &mut HashSet<PathBuf>,
+    graph: &mut Graph,
 ) -> Result<()> {
     let local = glob_schema_sources(package_path)?;
     reject_shadowing_namespaces(context, &local, false)?;
     let dependencies =
-        crate::package::deps::resolve_dependency_schemas(context, package_path, in_progress)?;
+        crate::package::deps::resolve_dependency_schemas(context, package_path, graph)?;
 
     let mut all = local.clone();
-    all.extend(dependencies.sources);
+    all.extend(dependencies.iter().filter_map(|schema| {
+        Some((schema.namespace.clone(), schema.codemap.files().first()?.contents().to_string()))
+    }));
     let std = crate::package::stdlib::used_by(&all);
 
-    reject_shadowing_transitive(context, &local, &dependencies.schemas)?;
-    context.dependency_configs = dependencies.configs;
-    context.dependency_packages = dependencies.packages;
+    reject_shadowing_transitive(context, &local, &dependencies)?;
 
     // Same order as before: local, dependencies, std.
     add_schema_sources(context, &local)?;
-    for schema in dependencies.schemas {
+    for schema in dependencies {
         context.add_schema_context(Rc::new(RefCell::new(schema)));
     }
     add_schema_sources(context, &std)?;
