@@ -40,44 +40,19 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     let own_config = project_context.config_frozen.as_deref().unwrap_or(&[]);
     let (own_format, _) = crate::package::config::ir::frozen::wire(own_config);
     let own_format = own_format.map(str::to_string);
-    // The package's envelope, and its handshake: with none stated, one for
-    // all the package's protocols, as they share a connection: `comline.handshake@2`
-    // where they all can run it.
-    let own_protocols: Vec<Vec<FrozenUnit>> = project_context
-        .schema_contexts
-        .iter()
-        .filter(|s| !s.borrow().compile_state.borrow().complete)
-        .flat_map(|s| {
-            s.borrow()
-                .declarations
-                .iter()
-                .filter_map(|d| match &d.value {
-                    Declaration::Protocol(p) => Some(
-                        crate::schema::ir::compiler::interpreter::incremental::annotation_units(&p.annotations()),
-                    ),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let wire = PackageWire::of(own_config, own_protocols.iter().map(Vec::as_slice));
-    check_package_wire(project_context, own_format.as_deref(), &wire.envelope, &wire.handshake)?;
-    // Named connection sets (core#301): what the protocols write, what
-    // `connections` says and each set's wire entries, every error collected. Not
-    // in the frozen IR (core#302).
     let own_schemas: Vec<Rc<RefCell<SchemaContext>>> = project_context
         .schema_contexts
         .iter()
         .filter(|s| !s.borrow().compile_state.borrow().complete)
         .cloned()
         .collect();
-    let connection_table = package_connections(project_context)?;
-    let mut connection_protocols = vec![];
+    // What every protocol of the package writes of its own.
+    let mut own_protocols = vec![];
     for (index, schema) in own_schemas.iter().enumerate() {
         for declaration in schema.borrow().declarations.iter() {
             if let Declaration::Protocol(protocol) = &declaration.value {
                 let annotations = protocol.annotations();
-                connection_protocols.push(connection_sets::Protocol::read(
+                own_protocols.push(connection_sets::Protocol::read(
                     index,
                     &protocol.name(),
                     declaration.span,
@@ -87,9 +62,18 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             }
         }
     }
+    // The package's envelope, and its handshake: with none stated, one for
+    // all the package's protocols, as they share a connection: `comline.handshake@2`
+    // where they all can run it.
+    let wire = PackageWire::of(own_config, own_protocols.iter().map(|p| p.parameters.as_slice()));
+    check_package_wire(project_context, own_format.as_deref(), &wire.envelope, &wire.handshake)?;
+    // Named connection sets (core#301): what the protocols write, what
+    // `connections` says and each set's wire entries, every error collected. Not
+    // in the frozen IR (core#302).
+    let connection_table = package_connections(project_context)?;
     check_connection_wire_declared(project_context, &connection_table)?;
     let connection_findings = connection_sets::check(
-        &connection_protocols,
+        &own_protocols,
         &connection_sets::Package {
             wire: &wire,
             table: &connection_table,
@@ -123,12 +107,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     let mut package_covered = vec![];
     // The schemas this package compiles: only a marker in one of them covers
     // a type another of them uses.
-    let own_namespaces: HashSet<Vec<String>> = project_context
-        .schema_contexts
-        .iter()
-        .filter(|s| !s.borrow().compile_state.borrow().complete)
-        .map(|s| s.borrow().namespace.clone())
-        .collect();
+    let own_namespaces: HashSet<Vec<String>> = own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect();
     let mut first_own: Option<Rc<RefCell<SchemaContext>>> = None;
     // Package-level (`.idp`) settings origins aren't span-tracked yet
     // (only schema-level `settings { ... }` blocks are) - a malformed
@@ -343,7 +322,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         // frozen units: `annotations.connection.allowed` governs it like any
         // annotation.
         let gated_units = match own_schemas.iter().position(|s| Rc::ptr_eq(s, schema_context)) {
-            Some(index) => connection_sets::with_gate_units(&written_units, &connection_protocols, index),
+            Some(index) => connection_sets::with_gate_units(&written_units, &own_protocols, index),
             None => written_units.clone(),
         };
         if let Err(errors) =

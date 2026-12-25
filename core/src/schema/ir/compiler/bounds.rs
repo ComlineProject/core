@@ -28,6 +28,7 @@ use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 pub use crate::schema::ir::unverified::chain::Tails;
+use crate::schema::ir::validation::validator::{alias_targets, leads_back};
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings, settings_annotation_of,
 };
@@ -403,21 +404,15 @@ fn has_max_depth(parameters: &[FrozenUnit]) -> bool {
 /// through its fields, however they nest (arrays, unions, optionals,
 /// aliases, other structs).
 fn self_containing_structs(units: &[FrozenUnit]) -> HashSet<String> {
-    let aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
-    let edges: HashMap<&str, HashSet<&str>> = units
+    let aliases = alias_targets(units);
+    let edges: HashMap<&str, Vec<&str>> = units
         .iter()
         .filter_map(|u| match u {
             FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => {
-                let mut reached = HashSet::new();
+                let mut reached = vec![];
                 for field in fields {
                     if let FrozenUnit::Field(unit_items::Field { ty, .. }) = field {
-                        named(ty, &aliases, &mut reached, 0);
+                        reached.extend(ty.names_through(&aliases));
                     }
                 }
                 Some((name.as_str(), reached))
@@ -425,39 +420,7 @@ fn self_containing_structs(units: &[FrozenUnit]) -> HashSet<String> {
             _ => None,
         })
         .collect();
-    let mut recursive = HashSet::new();
-    for &start in edges.keys() {
-        let mut seen = HashSet::new();
-        let mut work: Vec<&str> = edges[start].iter().copied().collect();
-        while let Some(next) = work.pop() {
-            if next == start {
-                recursive.insert(start.to_string());
-                break;
-            }
-            if seen.insert(next) {
-                work.extend(edges.get(next).into_iter().flatten().copied());
-            }
-        }
-    }
-    recursive
-}
-
-/// Every name `ty` refers to, through local aliases.
-fn named<'a>(ty: &'a TypeRef, aliases: &HashMap<&str, &'a TypeRef>, out: &mut HashSet<&'a str>, depth: usize) {
-    if depth > 32 {
-        return;
-    }
-    match ty {
-        TypeRef::Named(name) => match aliases.get(name.as_str()) {
-            Some(target) => named(target, aliases, out, depth + 1),
-            None => {
-                out.insert(name.as_str());
-            }
-        },
-        TypeRef::Array { element, .. } => named(element, aliases, out, depth + 1),
-        TypeRef::Union(members) => members.iter().for_each(|m| named(m, aliases, out, depth + 1)),
-        _ => {}
-    }
+    edges.keys().filter(|name| leads_back(name, &edges)).map(|name| name.to_string()).collect()
 }
 
 const UNBOUNDED: DiagnosticCode = DiagnosticCode::error("bounds::unbounded");
@@ -671,11 +634,11 @@ pub fn unbounded_declarations(units: &[FrozenUnit], imported: &dyn Fn(&str) -> b
             if unbounded.contains(name) {
                 continue;
             }
-            let mut names = HashSet::new();
+            let mut reaches = false;
             for ty in tys {
-                named(ty, &HashMap::new(), &mut names, 0);
+                ty.for_each_name(&mut |n| reaches |= unbounded.contains(n));
             }
-            if names.iter().any(|n| unbounded.contains(n)) {
+            if reaches {
                 unbounded.insert(name);
             }
         }

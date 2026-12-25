@@ -14,6 +14,7 @@
 use crate::schema::ir::diff::{BreakingChange, Modification, NewFeature};
 use crate::schema::ir::frozen::unit::{self, ConfigValue, DeprecatedValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
+use crate::schema::ir::resolve::declared_name;
 
 /// An entry's old and new lines; either is `None` where that side has none
 /// (an addition has no old line, a removal no new one).
@@ -119,19 +120,6 @@ fn find<'a>(schemas: Schemas<'a>, name: &str) -> Option<(&'a [FrozenUnit], &'a F
     schemas.iter().find_map(|schema| {
         schema.iter().find(|unit| declared_name(unit) == Some(name)).map(|unit| (schema.as_slice(), unit))
     })
-}
-
-fn declared_name(unit: &FrozenUnit) -> Option<&str> {
-    match unit {
-        FrozenUnit::Struct(unit_items::Struct { name, .. })
-        | FrozenUnit::Enum(unit_items::Enum { name, .. })
-        | FrozenUnit::Protocol(unit_items::Protocol { name, .. })
-        | FrozenUnit::Constant(unit_items::Constant { name, .. })
-        | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. })
-        | FrozenUnit::Validator(unit_items::Validator { name, .. }) => Some(name),
-        FrozenUnit::Error(unit_items::Error { name, imported_from: None, .. }) => Some(name),
-        _ => None,
-    }
 }
 
 /// `S.f` is a member's line, `S` the declaration's.

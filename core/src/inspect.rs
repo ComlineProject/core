@@ -43,6 +43,7 @@ use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::unverified::chain::{text, Chain, Chains};
 use crate::schema::ir::unverified::{self, WireEntries};
+use crate::schema::ir::provenance::Provenance;
 
 // External Uses
 use schemars::JsonSchema;
@@ -283,17 +284,14 @@ pub fn protocols(context: &ProjectContext) -> Vec<ProtocolSummary> {
     let mut theirs = vec![];
     for schema in &context.schema_contexts {
         let schema = schema.borrow();
-        if schema.namespace.first().map(String::as_str) == Some("std") {
-            continue;
-        }
-        // A dependency's schemas are prefixed with its name.
-        let dependency = match schema.namespace.as_slice() {
-            [first, _, ..] => context
+        let dependency = match &schema.provenance {
+            Provenance::Std => continue,
+            Provenance::Own => None,
+            Provenance::Dependency(package) => context
                 .dependency_configs
                 .iter()
-                .find(|(name, _)| name == first)
+                .find(|(name, _)| name == package)
                 .map(|(name, units)| (name.as_str(), units.as_slice())),
-            _ => None,
         };
         let config = dependency.map(|(_, units)| units).unwrap_or(own_config);
         let (format, envelope) = crate::package::config::ir::frozen::wire(config);

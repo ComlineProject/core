@@ -341,13 +341,7 @@ pub fn validate_with(
     // and an integer type's bounds. And its aliases, for the primitive a
     // default is written for.
     let constants = Constants::new(units, namespace, &symbols, imports);
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     // A default has to be its type's kind of value and, for a string with a
     // bound, fit it (core#98).
     let check_default = |ty: &TypeRef, default: &Literal, context: &str, span, errors: &mut Vec<Diagnostic>| {
@@ -854,13 +848,7 @@ fn check_validator_targets(
     imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     let resolve = |written: &TypeRef| resolve_type(written, &local_aliases, symbols, imports);
 
     // `(as written, resolved)` per target, for each local validator that has
@@ -1141,6 +1129,17 @@ pub(super) fn could_be_elsewhere(
     could_be_imported(symbols, name) || imports.reaches(name)
 }
 
+/// What each type alias of a schema stands for, as written.
+pub(crate) fn alias_targets(units: &[FrozenUnit]) -> HashMap<&str, &TypeRef> {
+    units
+        .iter()
+        .filter_map(|unit| match unit {
+            FrozenUnit::TypeAlias(alias) => Some((alias.name.as_str(), &alias.target)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `ty` with every alias replaced by what it stands for, all the way down:
 /// `type Name = string` makes `Name[]` resolve to `string[]`. Local aliases
 /// first; a name this schema doesn't declare goes to `imports`. Bounded, so
@@ -1220,13 +1219,7 @@ fn check_validator_sizes(
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) {
-    let local_aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let local_aliases = alias_targets(units);
     let declared_here = |name: &str| {
         units.iter().any(|u| matches!(u, FrozenUnit::Validator(unit_items::Validator { name: n, .. }) if n == name))
     };
@@ -2035,13 +2028,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             _ => None,
         })
         .collect();
-    let aliases: HashMap<&str, &TypeRef> = units
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some((name.as_str(), target)),
-            _ => None,
-        })
-        .collect();
+    let aliases = alias_targets(units);
     let is_struct: HashSet<&str> = structs.iter().map(|(n, _, _)| *n).collect();
 
     // `seen` guards against an alias cycle, which alias resolution reports.
@@ -2096,20 +2083,6 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 
     // The structs each infinite struct's never-ending fields reach.
-    fn named_in<'a>(ty: &'a TypeRef, aliases: &HashMap<&str, &'a TypeRef>, out: &mut Vec<&'a str>, depth: usize) {
-        if depth > 64 {
-            return;
-        }
-        match ty {
-            TypeRef::Named(name) => match aliases.get(name.as_str()) {
-                Some(target) => named_in(target, aliases, out, depth + 1),
-                None => out.push(name.as_str()),
-            },
-            TypeRef::Array { element, .. } => named_in(element, aliases, out, depth + 1),
-            TypeRef::Union(members) => members.iter().for_each(|m| named_in(m, aliases, out, depth + 1)),
-            _ => {}
-        }
-    }
     let reaches: HashMap<&str, Vec<&str>> = structs
         .iter()
         .filter(|(name, _, _)| !finite.contains(name))
@@ -2117,7 +2090,7 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             let mut out = vec![];
             for field in fields.iter().filter(|f| !field_ends(f, &finite)) {
                 if let FrozenUnit::Field(unit_items::Field { ty, .. }) = field {
-                    named_in(ty, &aliases, &mut out, 0);
+                    out.extend(ty.names_through(&aliases));
                 }
             }
             out.retain(|n| is_struct.contains(n) && !finite.contains(n));
@@ -2126,23 +2099,8 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
         .collect();
 
     for (name, _, span) in &structs {
-        if finite.contains(name) {
-            continue;
-        }
         // Does `name` reach itself through never-ending fields?
-        let mut stack: Vec<&str> = reaches.get(name).cloned().unwrap_or_default();
-        let mut visited: HashSet<&str> = HashSet::new();
-        let mut on_cycle = false;
-        while let Some(next) = stack.pop() {
-            if next == *name {
-                on_cycle = true;
-                break;
-            }
-            if visited.insert(next) {
-                stack.extend(reaches.get(next).into_iter().flatten().copied());
-            }
-        }
-        if on_cycle {
+        if leads_back(name, &reaches) {
             errors.push(
                 Diagnostic::new(STRUCT_CYCLE, format!("Cycle detected involving struct '{name}'"))
                     .with_context(format!(
@@ -2156,6 +2114,22 @@ fn check_struct_cycles(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
             );
         }
     }
+}
+
+/// Whether `start` leads back to itself, each name leading to the ones `leads`
+/// has for it.
+pub(crate) fn leads_back(start: &str, leads: &HashMap<&str, Vec<&str>>) -> bool {
+    let mut seen = HashSet::new();
+    let mut left = leads.get(start).cloned().unwrap_or_default();
+    while let Some(name) = left.pop() {
+        if name == start {
+            return true;
+        }
+        if seen.insert(name) {
+            left.extend(leads.get(name).into_iter().flatten());
+        }
+    }
+    false
 }
 
 /// A literal written for a value of type `primitive` - a field or property
