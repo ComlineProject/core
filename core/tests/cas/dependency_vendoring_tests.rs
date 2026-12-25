@@ -164,6 +164,62 @@ fn an_additive_change_in_the_dependency_bumps_the_consumer_minor_not_major() {
     assert!(res.schema_changes.as_ref().is_none_or(|c| c.is_empty()), "{:?}", res.schema_changes);
 }
 
+/// A package whose `shared/models.ids` moves into a dependency called
+/// `shared`, or back: `own` says where it is.
+fn write_shared(workspace: &Path, own: bool) -> std::path::PathBuf {
+    let (package, dependency) = (workspace.join("package"), workspace.join("shared"));
+    let thing = "struct Thing {\n    id: u64\n}\n";
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::write(package.join("src/api.ids"), "struct Ping {\n    n: u8\n}\n").unwrap();
+    let mut config = "congregation package\nspecification_version = 1\n".to_string();
+    if own {
+        fs::create_dir_all(package.join("src/shared")).unwrap();
+        fs::write(package.join("src/shared/models.ids"), thing).unwrap();
+    } else {
+        let _ = fs::remove_dir_all(package.join("src/shared"));
+        fs::create_dir_all(dependency.join("src")).unwrap();
+        fs::write(
+            dependency.join("config.idp"),
+            "congregation shared\nspecification_version = 1\n",
+        )
+        .unwrap();
+        fs::write(dependency.join("src/models.ids"), thing).unwrap();
+        config += "dependencies = {\n    shared = {\n        path = \"../shared\"\n    }\n}\n";
+    }
+    fs::write(package.join("config.idp"), config).unwrap();
+    package
+}
+
+#[test]
+fn a_schema_that_moves_into_a_dependency_of_its_name_is_removed() {
+    // `use package::shared::models::Thing` has nothing to find any more,
+    // though the dependency's schema is compiled as `shared::models` too.
+    let workspace = TempDir::new().unwrap();
+    build(&write_shared(workspace.path(), true)).unwrap();
+    let res = build(&write_shared(workspace.path(), false)).unwrap();
+
+    assert_eq!(res.version_bump, VersionBump::Major);
+    assert_eq!(
+        res.schema_changes.unwrap().breaking_changes,
+        [BreakingChange::RemovedStruct {
+            name: "Thing".into()
+        }]
+    );
+}
+
+#[test]
+fn a_schema_that_moves_out_of_a_dependency_of_its_name_is_added() {
+    let workspace = TempDir::new().unwrap();
+    build(&write_shared(workspace.path(), false)).unwrap();
+    let res = build(&write_shared(workspace.path(), true)).unwrap();
+
+    let changes = res.schema_changes.unwrap();
+    assert!(
+        matches!(&changes.new_features[..], [NewFeature::AddedStruct { name, .. }] if name == "Thing"),
+        "{changes:?}"
+    );
+}
+
 #[test]
 fn a_change_outside_the_consumers_reach_does_not_move_the_version() {
     let workspace = TempDir::new().unwrap();

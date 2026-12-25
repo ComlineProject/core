@@ -171,11 +171,13 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
 
     // A package's compiled schemas include every dependency's, each under
     // the dependency's name (`shared_types::models`): those are split off
-    // by where they came from, and compared by reach below, `std`'s too.
+    // by where they came from, and compared by reach below, `std`'s too. By
+    // each version's own dependencies: the package's `shared::users` isn't a
+    // dependency's because the other version has one called `shared`.
     use crate::compat::StoredProvenance;
-    let provenance = StoredProvenance::of([old, new]);
     type Schemas = Vec<Vec<crate::schema::ir::frozen::unit::FrozenUnit>>;
-    let split = |schemas: Schemas| -> (Schemas, BTreeMap<String, Schemas>) {
+    let split = |version: &Tree, schemas: Schemas| -> (Schemas, BTreeMap<String, Schemas>) {
+        let provenance = StoredProvenance::of([version]);
         let mut own = vec![];
         let mut dependencies: BTreeMap<String, Schemas> = BTreeMap::new();
         for units in schemas {
@@ -186,8 +188,8 @@ pub fn compare(store: &ObjectStore, old: &Tree, new: &Tree) -> Result<Comparison
         }
         (own, dependencies)
     };
-    let (old_own, old_dependencies) = split(local(old)?);
-    let (new_own, new_dependencies) = split(local(new)?);
+    let (old_own, old_dependencies) = split(old, local(old)?);
+    let (new_own, new_dependencies) = split(new, local(new)?);
     // What a name stands for is read among all of a version's schemas: a
     // package's own can name a dependency's, and a dependency's another's.
     let names = Names::of((&old_own, &old_dependencies), (&new_own, &new_dependencies));
