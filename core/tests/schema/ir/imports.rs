@@ -9,6 +9,7 @@ use comline_core::schema::idl::grammar;
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
+use comline_core::schema::ir::provenance::Provenance;
 use comline_core::utils::codemap::CodeMap;
 
 use std::cell::RefCell;
@@ -971,4 +972,134 @@ fn test_a_path_that_matches_nothing_is_unresolved_not_a_bare_own_path() {
     // schema it was close to, with `package::`.
     let fix = errors[0].fix.as_ref().expect("the typo's fix");
     assert_eq!(fix.title, "Write `package::types::User`");
+}
+
+// ---- `package::`, `parent::` and `self::` reach the package's own schemas only.
+
+/// A schema of the dependency its namespace starts with, as a build brings it in.
+fn add_dependency_schema(project: &mut ProjectContext, namespace: &[&str], source: &str) {
+    add_schema(project, namespace, source);
+    let schema = project.schema_contexts.last().expect("just added");
+    schema.borrow_mut().provenance = Provenance::Dependency(namespace[0].to_string());
+}
+
+const MODELS: &str = "struct Thing {\n    id: u64\n}\n\nstruct Other {\n    id: u64\n}\n";
+
+/// `api`, which `use`s `path`.
+fn using(path: &str) -> String {
+    format!("use {path}\n\nstruct R {{\n    id: u64\n}}\n")
+}
+
+/// `api` in a package that depends on `shared`, which depends on `base`.
+fn beside_a_dependency(api: &str) -> ProjectContext {
+    let mut project = build_project_with_dependency();
+    add_schema(&mut project, &["api"], api);
+    add_dependency_schema(&mut project, &["shared", "models"], MODELS);
+    add_dependency_schema(&mut project, &["base", "units"], "type Id = u64\n");
+    project
+}
+
+#[test]
+fn test_a_path_from_the_packages_own_root_does_not_reach_a_dependency() {
+    // It took the dependency's schema for one of the package's own, as both are
+    // `shared::models` from the root of the project.
+    let cases = [
+        ("package::shared::models::Thing", "shared::models::Thing"),
+        (
+            "package::shared::models::{Thing, Other}",
+            "shared::models::{Thing, Other}",
+        ),
+        ("package::shared::models::*", "shared::models::*"),
+        ("package::shared::models", "shared::models"),
+        ("package::shared::models as them", "shared::models as them"),
+        ("package::shared", "shared"),
+        ("parent::shared::models::Thing", "shared::models::Thing"),
+    ];
+    for (path, dependencys) in cases {
+        let api = using(path);
+        let errors = bare_path_errors(&beside_a_dependency(&api), &["api"]);
+        assert_eq!(errors.len(), 1, "{path}: {errors:?}");
+        assert_eq!(errors[0].code.id, "import::unresolved");
+        let context = &errors[0].context;
+        assert!(
+            context.starts_with("no schema in this package matches 'package::shared"),
+            "{path}: {context}"
+        );
+
+        // The fix writes the dependency's path, and that builds.
+        let fixed = errors[0]
+            .fix
+            .as_ref()
+            .unwrap_or_else(|| panic!("{path}: no fix"))
+            .apply(&api);
+        assert_eq!(fixed, using(dependencys));
+        interpret_context(&beside_a_dependency(&fixed)).unwrap_or_else(|e| panic!("{fixed}: {e}"));
+    }
+}
+
+#[test]
+fn test_a_path_out_of_the_package_to_nothing_it_can_name_has_no_fix() {
+    // The dependency has no such schema; only the dependency depends on `base`.
+    for path in [
+        "package::shared::nothing::Thing",
+        "package::base::units::Id",
+    ] {
+        let errors = bare_path_errors(&beside_a_dependency(&using(path)), &["api"]);
+        assert_eq!(errors.len(), 1, "{path}: {errors:?}");
+        assert_eq!(
+            errors[0].context,
+            format!("no schema in this package matches '{path}'")
+        );
+        assert!(
+            errors[0].help.is_none() && errors[0].fix.is_none(),
+            "{:?}",
+            errors[0]
+        );
+    }
+}
+
+#[test]
+fn test_an_own_schema_beside_a_dependency_of_its_name_is_reached_from_the_own_root() {
+    // A build refuses the folder; an editor reads it all the same.
+    let project = |path: &str| {
+        let mut project = beside_a_dependency(&using(path));
+        add_schema(
+            &mut project,
+            &["shared", "mine"],
+            "struct Mine {\n    id: u64\n}\n",
+        );
+        project
+    };
+    for path in [
+        "package::shared::mine::Mine",
+        "package::shared::mine",
+        "package::shared",
+    ] {
+        let errors = bare_path_errors(&project(path), &["api"]);
+        assert!(errors.is_empty(), "{path}: {errors:?}");
+    }
+    assert_eq!(
+        bare_path_errors(&project("package::shared::models::Thing"), &["api"]).len(),
+        1
+    );
+}
+
+#[test]
+fn test_std_is_not_reached_from_the_packages_own_root() {
+    use comline_core::package::build::PackageSources;
+
+    let build = |path: &str| PackageSources::new().schema(["api"], using(path)).compile();
+    for path in ["std::http::Request", "std::http", "std"] {
+        build(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let error = build(&format!("package::{path}"))
+            .expect_err("not the package's")
+            .to_string();
+        assert!(
+            error.contains(&format!(
+                "no schema in this package matches 'package::{path}'"
+            )),
+            "{error}"
+        );
+        assert!(error.contains(&format!("write `{path}`")), "{error}");
+    }
 }

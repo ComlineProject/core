@@ -840,4 +840,44 @@ mod across {
         let error = app("use rules::text\n\nstruct Doc {\n    size: u32 = MOST\n}\n").err().unwrap();
         assert!(error.contains("add `use rules::text::MOST`, or write `text::MOST`"), "{error}");
     }
+
+    /// `package::` and `parent::` in `app` start at `app`'s own schemas, which
+    /// `rules` isn't one of, wherever a name is written.
+    #[test]
+    fn a_path_from_the_packages_own_root_does_not_name_a_dependencys() {
+        let cases = [
+            ("struct Doc {\n    name: PATH\n}\n", "text::Name"),
+            // `app` has a `limits` with a `LIMIT` too, which isn't meant.
+            (
+                "struct Doc {\n    name: char[max PATH]\n}\n",
+                "limits::LIMIT",
+            ),
+            ("const MOST: u32 = PATH\n", "limits::LIMIT"),
+            (
+                "protocol P {\n    function f(id: u64) -> u64 ! PATH;\n}\n",
+                "text::Failed",
+            ),
+            (
+                "struct Doc {\n    @validators = [PATH()]\n    name: char[max 9]\n}\n",
+                "text::Short",
+            ),
+        ];
+        for (api, name) in cases {
+            let api = |root: &str| api.replace("PATH", &format!("{root}rules::{name}"));
+            app(&api("")).unwrap_or_else(|error| panic!("{name}: {error}"));
+            for root in ["package::", "parent::"] {
+                let error = app(&api(root))
+                    .err()
+                    .unwrap_or_else(|| panic!("{root}rules::{name} builds"));
+                assert!(
+                    error.contains(&format!("nothing declares `{root}rules::{name}`")),
+                    "{error}"
+                );
+                assert!(
+                    error.contains(&format!("fix: Write `rules::{name}`")),
+                    "{error}"
+                );
+            }
+        }
+    }
 }

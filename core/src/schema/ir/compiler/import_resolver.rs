@@ -34,7 +34,9 @@ pub const BARE_OWN_SCHEMA_PATH: DiagnosticCode =
 #[derive(Debug, Clone)]
 pub struct ResolvedImport {
     /// Its path from the root: a schema's namespace, and what it names there
-    /// after it, if anything.
+    /// after it, if anything. In a project, one from `package`, `parent` or
+    /// `self` that leads out of the package still starts with `package`, and
+    /// names nothing.
     pub absolute_namespace: Vec<String>,
 
     /// The names it lists there, `*` for all of them. Empty for a path on its
@@ -56,6 +58,9 @@ pub fn resolve_path(
         symbols: owned(names.unwrap_or_default()),
     }
 }
+
+/// The root of the package a schema is in.
+pub(crate) const PACKAGE: &str = "package";
 
 /// Whether `segment` starts a path that is relative to the schema that writes
 /// it. The first of any other is `std` or a dependency.
@@ -79,6 +84,41 @@ pub(crate) fn from_root(
         _ => return written.to_vec(),
     };
     [start, &written[1..]].concat()
+}
+
+/// `path` from the root, which the package's own schema `namespace` wrote from
+/// `package`, `parent` or `self`. Those reach the package's own schemas only,
+/// but the project holds its dependencies' beside them, by the same kind of
+/// path: with no `shared` of the package's own, `package::shared::users` comes
+/// out as the `users` of the dependency `shared`. A path that leads to another
+/// package's keeps `package` in front, which makes it the path of nothing: no
+/// schema can be called that ([`reserved_segment`](crate::package::layout::reserved_segment)).
+pub(crate) fn own_path(
+    project_context: &ProjectContext,
+    namespace: &[String],
+    path: Vec<String>,
+) -> Vec<String> {
+    let in_std = |path: &[String]| path.first().is_some_and(|first| first == stdlib::NAMESPACE);
+    let leads_to = |schema: &[String]| path.starts_with(schema) || schema.starts_with(&path);
+    let leads_to_one = |another: bool| {
+        project_context.schema_contexts.iter().any(|schema| {
+            let schema = schema.borrow();
+            schema.provenance.is_other_package() == another && leads_to(&schema.namespace)
+        })
+    };
+    // `std`'s schemas are written against `std`.
+    if path.is_empty() || in_std(namespace) || leads_to(namespace) || leads_to_one(false) {
+        return path;
+    }
+    // A dependency the project holds no schemas of is one by its name.
+    let named = || {
+        DependencyConfig::parse_dependencies(&project_context.config.assignments)
+            .is_ok_and(|dependencies| dependencies.contains_key(&path[0]))
+    };
+    if in_std(&path) || leads_to_one(true) || named() {
+        return [vec![PACKAGE.to_string()], path].concat();
+    }
+    path
 }
 
 /// Result of resolving a `use` declaration against a [`ProjectContext`].
@@ -105,7 +145,14 @@ pub fn resolve_use_to_schema(
     use_path: &UsePath,
 ) -> ResolvedUseTarget {
     let dependency = dependency_of(project_context, current_namespace);
-    let resolved = resolve_path(use_path, current_namespace, dependency.as_deref());
+    let mut resolved = resolve_path(use_path, current_namespace, dependency.as_deref());
+    if dependency.is_none() && absolute_first_segment(use_path).is_none() {
+        resolved.absolute_namespace = own_path(
+            project_context,
+            current_namespace,
+            resolved.absolute_namespace,
+        );
+    }
 
     // Longest-prefix match against known schema namespaces: this naturally
     // handles both whole-schema imports (`use pkg::types;`) and single-symbol
@@ -525,10 +572,55 @@ fn bare_own_schema_path(
     }
 }
 
-/// Replacing the `replaced` bytes where the `use` declaration at `span` names
-/// `first`, the first segment of its path, with `text` (inserting, for 0, as
-/// `package::` is put in front of a bare path); `None` when `source` isn't
-/// there, or the declaration isn't `use`, whitespace, and then `first`.
+/// The error for a `use` path from `package`, `parent` or `self` that leads out
+/// of the package ([`own_path`]), to what is `there` from the root. Where that
+/// is something of `std`'s or a dependency's, it says to write the path without
+/// its first word, with the fix that does. `span` and `source` are as in
+/// [`bare_own_schema_path`].
+fn path_out_of_the_package(
+    project_context: &ProjectContext,
+    dependencies: &HashSet<String>,
+    use_path: &UsePath,
+    there: &[String],
+    span: (usize, usize),
+    source: Option<&str>,
+) -> Diagnostic {
+    let path = there.join("::");
+    let diagnostic = Diagnostic::new(UNRESOLVED, "Unresolved import")
+        .with_context(format!(
+            "no schema in this package matches '{PACKAGE}::{path}'"
+        ))
+        .with_span(span);
+    let named = there[0] == stdlib::NAMESPACE || dependencies.contains(&there[0]);
+    let found = is_namespace(project_context, dependencies, there)
+        || project_context
+            .find_schema_by_import_namespace_parts(there)
+            .is_some();
+    let written = written_path(use_path);
+    let Some((root, write)) = written.split_once("::").filter(|_| named && found) else {
+        return diagnostic;
+    };
+    let diagnostic = diagnostic.with_help(format!(
+        "write `{write}`: `package::...`, `parent::...` and `self::...` reach only this package's own schemas"
+    ));
+    let root = format!("{root}::");
+    match own_path_fix(
+        source,
+        span,
+        &root,
+        &format!("Write `{write}`"),
+        "",
+        root.len(),
+    ) {
+        Some(fix) => diagnostic.with_fix(fix),
+        None => diagnostic,
+    }
+}
+
+/// Replacing the `replaced` bytes where the path of the `use` declaration at
+/// `span` starts with `first` with `text` (inserting, for 0, as `package::` is
+/// put in front of a bare path); `None` when `source` isn't there, or the
+/// declaration isn't `use`, whitespace, and then `first`.
 fn own_path_fix(
     source: Option<&str>,
     span: (usize, usize),
@@ -556,7 +648,9 @@ fn own_path_fix(
 /// A path that starts with neither `self`, `parent`, `package`, `std` nor a
 /// dependency's name, and reaches one of the package's own schemas, is the
 /// error [`BARE_OWN_SCHEMA_PATH`], with a fix that writes `package::` in front
-/// of it. A path that reaches nothing is `import::unresolved`, as it was.
+/// of it. A path that reaches nothing is `import::unresolved`, as it was, and
+/// so is one from `package`, `parent` or `self` that would reach a schema of
+/// another package: those reach the package's own.
 ///
 /// A `std::` path is checked like any other: the build merges the std
 /// schemas a package imports (see `package::stdlib`), and one that no std
@@ -624,6 +718,19 @@ pub fn check_imports(
         let first = target.resolved.absolute_namespace.first().map(String::as_str).unwrap_or_default();
 
         let Some(schema) = &target.schema else {
+            // From `package`, `parent` or `self`, and out of the package.
+            if first == PACKAGE {
+                errors.push(path_out_of_the_package(
+                    project_context,
+                    &dependencies,
+                    &use_stmt.path,
+                    &target.resolved.absolute_namespace[1..],
+                    decl.span,
+                    source.as_deref(),
+                ));
+                continue;
+            }
+
             // Only a build that can't merge dependencies at all has nothing
             // to check this against; with `deps`, a dependency with no
             // schemas here is an unresolved import like any other.
