@@ -35,7 +35,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::wire::{official, WireKind};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::package::config::ir::interpreter::freezing::SetWire;
-use crate::schema::idl::annotations::{self, EnvelopeValue, HandshakeValue, CONNECTION};
+use crate::schema::idl::annotations::{self, HandshakeValue, CONNECTION};
 use crate::schema::idl::grammar::{Annotation, AnnotationValue, Expression};
 use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
@@ -469,12 +469,16 @@ fn taken_by(set: &str, protocols: &[Protocol], package: &Package) -> Option<Stri
 /// package's, says whether a frame is a request or a reply, so it can share
 /// a transport. Lockstep `comline.call@1` doesn't (`directions = one`).
 fn runs_on_a_connection(protocol: &Protocol, package: &Package) -> bool {
-    let envelope = own_envelope(protocol).unwrap_or_else(|| package.wire.envelope.clone());
+    let envelope = own_envelope(protocol, package).unwrap_or_else(|| package.wire.envelope.clone());
     envelope_fact(&envelope, fact::DIRECTIONS, package.wire_entries).as_deref() != Some("one")
 }
 
-fn own_envelope(protocol: &Protocol) -> Option<String> {
-    EnvelopeValue::of_protocol(&protocol.parameters).map(|envelope| envelope.name.to_string())
+/// The envelope `protocol` writes itself, official or declared. A name that is
+/// neither is validation's to report, and counts as none here.
+fn own_envelope(protocol: &Protocol, package: &Package) -> Option<String> {
+    let written = property(&protocol.parameters, "envelope")?.wire_name()?;
+    let name = annotations::canonical_value("envelope", written).unwrap_or(written);
+    package.wire_entries.find(WireKind::Envelope, name).map(|_| name.to_string())
 }
 
 fn own_handshake(protocol: &Protocol) -> Option<HandshakeValue> {
@@ -541,7 +545,7 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         // is said of it.
         if !runs_on_a_connection(protocol, package) {
             used.extend(names.iter().map(|n| n.text.clone()));
-            let envelope = own_envelope(protocol).unwrap_or_else(|| package.wire.envelope.clone());
+            let envelope = own_envelope(protocol, package).unwrap_or_else(|| package.wire.envelope.clone());
             let title = official::title(WireKind::Envelope, &envelope)
                 .unwrap_or(&envelope)
                 .to_string();
@@ -648,7 +652,7 @@ pub fn check(protocols: &[Protocol], package: &Package) -> Vec<Finding> {
         // envelope or handshake no set can have is refused as that, and one a
         // set can have has to be the set's.
         let effectives: Vec<(&SetName, _)> = sets.iter().map(|s| (*s, effective(&s.text, package))).collect();
-        let envelope = own_envelope(protocol).map(Entry::Envelope);
+        let envelope = own_envelope(protocol, package).map(Entry::Envelope);
         let handshake = own_handshake(protocol).map(Entry::Handshake);
         for own in envelope.into_iter().chain(handshake) {
             let kind = own.kind();
