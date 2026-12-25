@@ -21,16 +21,8 @@ impl Hash {
 
     /// Create hash from hex string
     pub fn from_hex(hex: &str) -> Result<Self> {
-        if hex.len() != 64 {
-            return Err(eyre!("Invalid hex length: expected 64, got {}", hex.len()));
-        }
-
-        let mut bytes = [0u8; 32];
-        for i in 0..32 {
-            bytes[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-                .map_err(|e| eyre!("Invalid hex: {}", e))?;
-        }
-        Ok(Hash(bytes))
+        let hash = blake3::Hash::from_hex(hex).map_err(|e| eyre!("Invalid hash: {e}"))?;
+        Ok(Hash(*hash.as_bytes()))
     }
 
     /// Convert to hex string (64 characters)

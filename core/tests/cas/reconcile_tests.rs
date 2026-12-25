@@ -226,6 +226,25 @@ fn a_ref_resolved_to_one_side_can_be_marked_diverged_again() {
 }
 
 #[test]
+fn a_damaged_ref_is_an_error() {
+    let dir = package();
+    build(dir.path()).unwrap();
+    let ref_file = dir.path().join(".comline").join(REF_HEAD_MAIN_FILENAME);
+    let hash = "ab".repeat(32);
+
+    // As long as a hash, with a character of two bytes: alone, and as one side
+    // of a conflict.
+    let damaged = hash.replacen("abab", "a\u{e9}b", 1);
+    for text in [damaged.clone(), format!("<<<<<<< HEAD\n{hash}\n=======\n{damaged}\n>>>>>>> theirs\n")] {
+        fs::write(&ref_file, &text).unwrap();
+        assert!(read_ref(dir.path(), REF_HEAD_MAIN_FILENAME).is_err(), "{text}");
+        assert!(read_heads(dir.path()).is_err(), "{text}");
+        assert!(build(dir.path()).is_err(), "{text}");
+        assert_eq!(fs::read_to_string(&ref_file).unwrap(), text, "a refused build leaves the ref as it is");
+    }
+}
+
+#[test]
 fn a_head_that_contains_the_other_fast_forwards() {
     let ours = package();
     build(ours.path()).unwrap();
