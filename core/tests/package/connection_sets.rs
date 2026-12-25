@@ -207,6 +207,8 @@ fn a_protocols_own_wire_has_to_be_its_sets() {
         ("public", "@envelope = { name = \"com.acme.frames@1\" }", "", "writes the envelope `com.acme.frames@1`, which isn't its set's: set `public` has `comline.call@3`"),
         ("[admin, public]", "@envelope = \"com.acme.frames@1\"", frames, "is in sets whose envelopes differ, so it can't write its own `@envelope`"),
         ("public", "@envelope = \"com.acme.frames@1\"", frames, ""),
+        // An alias is the envelope it stands for.
+        ("public", "@envelope = \"json-rpc\"", "", "writes the envelope `jsonrpc@1` in `@envelope`, which a set can't have: its `protocol` is"),
         // A policy is each end's own.
         ("public", "@handshake = { name = \"comline.handshake@2\", newer_consumer = refuse }", "", ""),
     ] {
