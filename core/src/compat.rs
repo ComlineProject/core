@@ -65,7 +65,7 @@ use crate::package::config::ir::frozen::cas::blob::StoredConfigs;
 use crate::schema::ir::frozen::unit_items;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::ir::diff::{
-    analyze_package_changes_with, concerns_protocol, protocol_reach, BreakingChange, WireFacts,
+    concerns_protocol, protocol_reach, BreakingChange, Names, WireFacts,
 };
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{max_depth, property, schema_namespace, ConfigValue, FrozenUnit};
@@ -320,6 +320,7 @@ pub fn history(
     });
 
     let every: Vec<&[Vec<FrozenUnit>]> = old.all().chain(new.all()).collect();
+    let names = Names::of((&old.own, &old.dependencies), (&new.own, &new.dependencies));
     // Renames keep a protocol's history: a namespace or a protocol renamed
     // is the same protocol under another path.
     let namespace_renames: Vec<(&str, &str)> = comparison
@@ -370,7 +371,7 @@ pub fn history(
         // a change to one of the same name elsewhere isn't its; then what
         // it reaches, here and in dependencies.
         let (old_ns, old_name) = was.unwrap_or((namespace, name));
-        let own = analyze_package_changes_with(
+        let own = names.compare(
             &only_protocol(&old.own, old_ns, old_name),
             &only_protocol(&new.own, namespace, name),
             &facts,

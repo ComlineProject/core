@@ -1,5 +1,6 @@
-//! What a name written in a type names: one rule for the validator, `compat`
-//! and the sizer, so they can't disagree about it (core#289).
+//! What a name written in a schema names: one rule for the validator, `compat`,
+//! the sizer and the comparison of two versions, so they can't disagree about
+//! it (core#289, core#392).
 //!
 //! A name is resolved in the schema it is written in, by what the schema
 //! holds and nothing else:
@@ -38,7 +39,8 @@
 //!
 //! The validator sees one schema at a time, so it asks only what a `use` of
 //! the schema brings in ([`Import::brings`]); [`Resolver`] goes on to the
-//! declaration, among the schemas it is given.
+//! declaration, among the schemas it is given: a type's ([`Resolver::resolve`])
+//! or any other ([`Resolver::find`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -149,7 +151,7 @@ pub fn declared_name(unit: &FrozenUnit) -> Option<&str> {
 }
 
 /// Whether a declaration can stand where a type is written.
-fn is_type(unit: &FrozenUnit) -> bool {
+pub fn is_type(unit: &FrozenUnit) -> bool {
     matches!(
         unit,
         FrozenUnit::Struct(_)
@@ -178,9 +180,9 @@ pub enum Unresolved {
     /// that wasn't given: a dependency's own dependency, which what a
     /// dependency publishes doesn't hold.
     NotLoaded(String),
-    /// It is declared (or brought in), but not a type: a protocol, a
-    /// constant, a validator, a namespace.
-    NotAType,
+    /// It is declared (or brought in), but isn't of the kind looked for: for a
+    /// type, a protocol, a constant, a validator, a namespace.
+    WrongKind,
     /// The path is into a schema that declares nothing of the name.
     NotDeclared(String),
 }
@@ -201,6 +203,8 @@ struct Schema<'a> {
     package: Option<&'a str>,
     /// Its `use`s, by precedence ([`Import::in_order`]).
     imports: Vec<Import<'a>>,
+    /// The same, by each name one [brings in](Import::brings).
+    brought: HashMap<&'a str, Vec<Import<'a>>>,
     declared: HashMap<&'a str, &'a FrozenUnit>,
 }
 
@@ -213,8 +217,7 @@ impl<'a> Schema<'a> {
         if let Some(unit) = self.declared.get(name) {
             return Some(Reach::Declared(unit));
         }
-        let imports: Vec<&Import<'a>> = self.imports.iter().filter(|i| i.brings(name)).collect();
-        if !imports.is_empty() {
+        if let Some(imports) = self.brought.get(name) {
             return Some(Reach::Imported(imports));
         }
         name.contains("::").then_some(Reach::Path)
@@ -225,7 +228,7 @@ impl<'a> Schema<'a> {
 enum Reach<'a, 's> {
     Declared(&'a FrozenUnit),
     /// Each `use` that brings it in, by precedence.
-    Imported(Vec<&'s Import<'a>>),
+    Imported(&'s [Import<'a>]),
     /// A qualified name, which is the path of its declaration from the
     /// package's root.
     Path,
@@ -256,10 +259,19 @@ impl<'a> Resolver<'a> {
                         declared.entry(name).or_insert(unit);
                     }
                 }
+                let imports = Import::in_order(units);
+                let mut brought: HashMap<&str, Vec<Import>> = HashMap::new();
+                for import in &imports {
+                    let bare = import.bare().filter(|bare| *bare != import.path);
+                    for name in bare.into_iter().chain([import.path]) {
+                        brought.entry(name).or_default().push(*import);
+                    }
+                }
                 Schema {
                     namespace,
                     package,
-                    imports: Import::in_order(units),
+                    imports,
+                    brought,
                     declared,
                 }
             })
@@ -291,29 +303,48 @@ impl<'a> Resolver<'a> {
         self.schemas[at].package.is_some()
     }
 
-    /// The declaration `name` names, written in the schema `from`: the one
-    /// the validator accepted it for.
+    /// Every declaration of every schema.
+    pub fn declarations(&self) -> impl Iterator<Item = Found<'a>> + '_ {
+        self.schemas.iter().enumerate().flat_map(|(schema, units)| {
+            units.declared.values().map(move |unit| Found { schema, unit: *unit })
+        })
+    }
+
+    /// The type `name` names, written in the schema `from`: the one the
+    /// validator accepted it for.
     pub fn resolve(&self, from: usize, name: &str) -> Result<Found<'a>, Unresolved> {
+        self.look_up(&self.schemas[from], from, name, is_type)
+    }
+
+    /// The declaration `name` names, written in the schema `from`, of a kind
+    /// `wanted` takes: [`Self::resolve`] for any kind, and in any form a
+    /// compiler has frozen a name in. A version is read long after the
+    /// compiler that froze it, and before core#391 one froze a constant's and
+    /// a validator's qualified name as written: `nested::DEEP` after `use
+    /// package::far::nested`.
+    pub fn find(
+        &self,
+        from: usize,
+        name: &str,
+        wanted: fn(&FrozenUnit) -> bool,
+    ) -> Result<Found<'a>, Unresolved> {
         let schema = &self.schemas[from];
-        match schema.reach(name).ok_or(Unresolved::NotInScope)? {
-            Reach::Declared(unit) if is_type(unit) => Ok(Found { schema: from, unit }),
-            Reach::Declared(_) => Err(Unresolved::NotAType),
-            Reach::Path => self.locate(schema, name),
-            // The first of the `use`s that brings the name in and leads to a
-            // declaration; where none does, why the first didn't.
-            Reach::Imported(imports) => {
-                let mut first = None;
-                for import in imports {
-                    match self.locate(schema, import.path) {
-                        Ok(found) => return Ok(found),
-                        Err(why) => {
-                            first.get_or_insert(why);
-                        }
-                    }
-                }
-                Err(first.unwrap_or(Unresolved::NotInScope))
-            }
-        }
+        self.look_up(schema, from, name, wanted).or_else(|why| {
+            let located = |path: String| self.locate(schema, &path, wanted).ok();
+            let imports = || schema.imports.iter();
+            let found = match name.split_once("::") {
+                Some((first, rest)) => imports()
+                    .filter(|import| import.bare() == Some(first))
+                    .find_map(|import| located(format!("{}::{rest}", import.path))),
+                // The names a `*` and a whole-schema `use` are frozen with
+                // leave out errors and validators.
+                None => imports()
+                    .filter_map(|import| import.path.strip_suffix("::*"))
+                    .chain(imports().map(|import| import.path))
+                    .find_map(|namespace| located(format!("{namespace}::{name}"))),
+            };
+            found.ok_or(why)
+        })
     }
 
     /// The error `error`, which the schema `from` holds, as it is declared, and
@@ -339,18 +370,51 @@ impl<'a> Resolver<'a> {
         declared.unwrap_or((from, error))
     }
 
+    fn look_up(
+        &self,
+        schema: &Schema<'a>,
+        from: usize,
+        name: &str,
+        wanted: fn(&FrozenUnit) -> bool,
+    ) -> Result<Found<'a>, Unresolved> {
+        match schema.reach(name).ok_or(Unresolved::NotInScope)? {
+            Reach::Declared(unit) if wanted(unit) => Ok(Found { schema: from, unit }),
+            Reach::Declared(_) => Err(Unresolved::WrongKind),
+            Reach::Path => self.locate(schema, name, wanted),
+            // The first of the `use`s that brings the name in and leads to a
+            // declaration; where none does, why the first didn't.
+            Reach::Imported(imports) => {
+                let mut first = None;
+                for import in imports {
+                    match self.locate(schema, import.path, wanted) {
+                        Ok(found) => return Ok(found),
+                        Err(why) => {
+                            first.get_or_insert(why);
+                        }
+                    }
+                }
+                Err(first.unwrap_or(Unresolved::NotInScope))
+            }
+        }
+    }
+
     /// The declaration the path `namespace::Name` of a `use` in `schema`
-    /// names.
-    fn locate(&self, schema: &Schema<'a>, path: &str) -> Result<Found<'a>, Unresolved> {
+    /// names, of a kind `wanted` takes.
+    fn locate(
+        &self,
+        schema: &Schema<'a>,
+        path: &str,
+        wanted: fn(&FrozenUnit) -> bool,
+    ) -> Result<Found<'a>, Unresolved> {
         let Some((namespace, name)) = path.rsplit_once("::") else {
-            return Err(Unresolved::NotAType);
+            return Err(Unresolved::WrongKind);
         };
         let at = self
             .schema_at(schema, namespace)
             .ok_or_else(|| Unresolved::NotLoaded(path.to_string()))?;
         match self.schemas[at].declared.get(name) {
-            Some(unit) if is_type(unit) => Ok(Found { schema: at, unit }),
-            Some(_) => Err(Unresolved::NotAType),
+            Some(unit) if wanted(unit) => Ok(Found { schema: at, unit }),
+            Some(_) => Err(Unresolved::WrongKind),
             None => Err(Unresolved::NotDeclared(path.to_string())),
         }
     }
@@ -383,6 +447,16 @@ mod tests {
         })
     }
 
+    fn constant(name: &str) -> FrozenUnit {
+        FrozenUnit::Constant(unit_items::Constant {
+            docstring: None,
+            name: name.to_string(),
+            ty: crate::schema::ir::frozen::types::TypeRef::Unit,
+            value: None,
+            span: (0, 0),
+        })
+    }
+
     /// An error of the schema, or the copy of the one the schema `from` declares.
     fn error(name: &str, from: Option<&str>) -> FrozenUnit {
         FrozenUnit::Error(unit_items::Error {
@@ -407,7 +481,6 @@ mod tests {
     fn import_at(at: usize, path: &str, alias: Option<&str>) -> FrozenUnit {
         FrozenUnit::Import(unit_items::Import { path: path.to_string(), alias: alias.map(str::to_string), span: (at, at + 1) })
     }
-
 
     fn schema(namespace: &str, mut units: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
         units.insert(0, FrozenUnit::Namespace(namespace.to_string()));
@@ -524,15 +597,8 @@ mod tests {
 
     #[test]
     fn what_is_no_type_is_said_so() {
-        let constant = FrozenUnit::Constant(unit_items::Constant {
-            docstring: None,
-            name: "LIMIT".to_string(),
-            ty: crate::schema::ir::frozen::types::TypeRef::Unit,
-            value: None,
-            span: (0, 0),
-        });
         let schemas = vec![
-            schema("limits", vec![constant]),
+            schema("limits", vec![constant("LIMIT")]),
             schema(
                 "app",
                 vec![
@@ -544,12 +610,12 @@ mod tests {
         ];
         let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), Vec::<String>::new());
         let at = |name| namespace_of(&resolver, &schemas, "app", name);
-        assert_eq!(at("LIMIT"), Err(Unresolved::NotAType));
+        assert_eq!(at("LIMIT"), Err(Unresolved::WrongKind));
         assert_eq!(
             at("Gone"),
             Err(Unresolved::NotDeclared("limits::Gone".into()))
         );
-        assert_eq!(at("limits"), Err(Unresolved::NotAType));
+        assert_eq!(at("limits"), Err(Unresolved::WrongKind));
     }
 
     #[test]
@@ -573,6 +639,14 @@ mod tests {
         assert_eq!(declared("api", 2), ("api", true), "a schema that isn't given");
         assert_eq!(declared("api", 3), ("api", false), "its own");
         assert_eq!(declared("p0::api", 1), ("p0::common", false));
+
+        // A copy is no declaration of the schema.
+        let mut declared: Vec<(&str, &str)> = resolver
+            .declarations()
+            .map(|found| (resolver.namespace(found.schema), declared_name(found.unit).unwrap()))
+            .collect();
+        declared.sort();
+        assert_eq!(declared, [("api", "Own"), ("common", "Failed"), ("p0::common", "Failed")]);
     }
 
     #[test]
@@ -644,6 +718,39 @@ mod tests {
         assert_eq!(at("User"), Ok("three"));
         assert_eq!(at("Item"), Ok("four"));
         assert_eq!(at("Person"), Ok("one"));
+    }
+
+    #[test]
+    fn a_name_of_any_kind_is_found_in_any_form_a_compiler_froze() {
+        let schemas = vec![
+            schema("far::nested", vec![constant("DEEP"), error("Failed", None)]),
+            schema("whole", vec![import("far::nested", None), import("far::nested::DEEP", None)]),
+            schema("directory", vec![import("far", None)]),
+            schema("star", vec![import("far::nested::*", None), import("far::nested::DEEP", None)]),
+            schema("other", vec![constant("OWN")]),
+        ];
+        let resolver = Resolver::new(schemas.iter().map(Vec::as_slice), Vec::<String>::new());
+        let find = |from: &str, name: &str| {
+            let found = resolver.find(resolver.scope_of(from).unwrap(), name, |_| true)?;
+            Ok(resolver.namespace(found.schema))
+        };
+        // As it is frozen now: a path from the package's root, whatever the
+        // `use`s are.
+        for from in ["whole", "directory", "star", "other"] {
+            assert_eq!(find(from, "far::nested::DEEP"), Ok("far::nested"), "{from}");
+        }
+        // As it was written, by a compiler before core#391.
+        assert_eq!(find("whole", "nested::DEEP"), Ok("far::nested"));
+        assert_eq!(find("directory", "far::nested::DEEP"), Ok("far::nested"));
+        // What a `*` and a whole-schema `use` bring in and don't list.
+        assert_eq!(find("star", "Failed"), Ok("far::nested"));
+        assert_eq!(find("whole", "Failed"), Ok("far::nested"));
+
+        assert_eq!(find("other", "DEEP"), Err(Unresolved::NotInScope));
+        assert_eq!(find("other", "nested::DEEP"), Err(Unresolved::NotLoaded("nested::DEEP".into())));
+        // Of the wanted kind only.
+        let deep = resolver.find(resolver.scope_of("star").unwrap(), "DEEP", is_type);
+        assert_eq!(deep.err(), Some(Unresolved::WrongKind));
     }
 
     #[test]

@@ -14,3 +14,4 @@ pub mod bounds;
 pub mod type_resolution;
 pub mod references;
 pub mod names;
+pub mod compare_names;

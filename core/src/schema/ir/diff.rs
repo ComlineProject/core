@@ -1,16 +1,18 @@
 // Schema diffing and change analysis
 
-use crate::schema::ir::frozen::types::{Literal, TypeRef};
+use crate::schema::ir::frozen::identity::clear_spans;
+use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{
     property, schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
-use crate::schema::ir::resolve::Import;
+use crate::schema::ir::resolve::{declared_name, is_type, Found, Import, Resolver, Unresolved};
 use crate::schema::ir::unverified;
 use crate::wire::{official, WireKind, Profile};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
 use crate::schema::ir::unverified::{default_format_known, WireEntries};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use comline_catalog::fact;
@@ -500,186 +502,468 @@ fn written_envelope(parameters: &[FrozenUnit]) -> Option<&str> {
     property(parameters, "envelope")?.wire_name()
 }
 
-/// What one version of the package is, for comparing types and constants
-/// by what they mean rather than how they're spelled.
-#[derive(Default)]
+/// What the names written in two versions of a package stand for, for comparing
+/// any of their schemas. Names are compared by the declaration they lead to,
+/// never by how they are written: `Data` and `common::Data` can be one struct,
+/// and `User` in two versions two of them.
+pub struct Names<'a> {
+    old: Resolver<'a>,
+    new: Resolver<'a>,
+    /// The names of the other packages' declarations this one reaches.
+    reach: BTreeSet<String>,
+    /// The namespaces the new version has under another name, and that name:
+    /// of the package's own schemas, and of each dependency's.
+    renamed: Vec<(String, String)>,
+}
+
+/// The schemas a version of a package was compiled with, for [`Names::of`]: its
+/// own, and those of the packages it depends on, by the name each has in it.
+pub type Schemas<'a> = (&'a [Vec<FrozenUnit>], &'a BTreeMap<String, Vec<Vec<FrozenUnit>>>);
+
+impl<'a> Names<'a> {
+    pub fn of(old: Schemas<'a>, new: Schemas<'a>) -> Self {
+        let names = |(own, dependencies): Schemas<'a>| {
+            let schemas = own.iter().chain(dependencies.values().flatten());
+            Resolver::new(schemas.map(Vec::as_slice), dependencies.keys().cloned())
+        };
+        let others: Vec<_> = old.1.values().chain(new.1.values()).map(Vec::as_slice).collect();
+        let reach = reached_by(&[old.0, new.0], &others);
+        let mut renamed = vec![];
+        renamed.extend(renamed_namespace(old.0, new.0, |_| true));
+        for (package, before) in old.1 {
+            let after = new.1.get(package).map_or(&[][..], Vec::as_slice);
+            renamed.extend(renamed_namespace(before, after, |name| reach.contains(name)));
+        }
+        Names { old: names(old), new: names(new), reach, renamed }
+    }
+
+    /// The names of the other packages' declarations this one reaches in
+    /// either version ([`reached_by`]).
+    pub fn reach(&self) -> &BTreeSet<String> {
+        &self.reach
+    }
+
+    /// The changes between `old_schemas` and `new_schemas`, some of the two
+    /// versions' schemas: [`analyze_package_changes_with`], for a package with
+    /// dependencies.
+    ///
+    /// A file whose namespace exists only in `old` is compared against nothing,
+    /// so each of its declarations is a removal; one only in `new`, an addition.
+    /// Pairing by namespace rather than by position means adding, renaming or
+    /// reordering files doesn't pair the wrong schemas. One namespace gone and
+    /// one new holding the same declarations is a rename: reported as one, and
+    /// their contents compared.
+    pub fn compare(
+        &self,
+        old_schemas: &[Vec<FrozenUnit>],
+        new_schemas: &[Vec<FrozenUnit>],
+        facts: &WireFacts,
+    ) -> SchemaChanges {
+        let old = by_namespace(old_schemas);
+        let new = by_namespace(new_schemas);
+        let (old_side, new_side) = (Side::old(self), Side::new(self));
+        let compared = |old_units: &[FrozenUnit], new_units: &[FrozenUnit], namespace: &str| {
+            let context = Context {
+                old: old_side.place(old_units),
+                new: new_side.place(new_units),
+                facts,
+                namespace,
+                respelled: true,
+            };
+            analyze(old_units, new_units, &context)
+        };
+
+        // A rename has both here: with one of the two left out, what the other
+        // has is removed or added.
+        let renamed: Vec<&(String, String)> =
+            self.renamed.iter().filter(|(from, to)| old.contains_key(from) && new.contains_key(to)).collect();
+
+        let mut changes = SchemaChanges::default();
+        for (namespace, old_units) in &old {
+            if let Some((from, to)) = renamed.iter().find(|(from, _)| from == namespace) {
+                changes.breaking_changes.push(BreakingChange::RenamedNamespace {
+                    old_name: from.clone(),
+                    new_name: to.clone(),
+                });
+                changes.extend(compared(old_units, new[to], to));
+                continue;
+            }
+            let new_units = new.get(namespace).copied().unwrap_or(&[]);
+            changes.extend(compared(old_units, new_units, namespace));
+        }
+        for (namespace, new_units) in &new {
+            let is_rename_target = renamed.iter().any(|(_, to)| to == namespace);
+            if !old.contains_key(namespace) && !is_rename_target {
+                changes.extend(compared(&[], new_units, namespace));
+            }
+        }
+        changes
+    }
+}
+
+/// The namespace `new` has under another name, and that name: the one gone and
+/// the one new, where they declare the same names of those that `count`.
+fn renamed_namespace<'a>(
+    old: &'a [Vec<FrozenUnit>],
+    new: &'a [Vec<FrozenUnit>],
+    count: impl Fn(&str) -> bool,
+) -> Option<(String, String)> {
+    let (old, new) = (by_namespace(old), by_namespace(new));
+    let mut gone = old.iter().filter(|(namespace, _)| !new.contains_key(*namespace));
+    let mut added = new.iter().filter(|(namespace, _)| !old.contains_key(*namespace));
+    let (Some((from, before)), None) = (gone.next(), gone.next()) else { return None };
+    let (Some((to, after)), None) = (added.next(), added.next()) else { return None };
+    let names = |units: &'a [FrozenUnit]| -> BTreeSet<&'a str> {
+        units.iter().filter_map(declared_name).filter(|name| count(name)).collect()
+    };
+    let (before, after) = (names(before), names(after));
+    (!before.is_empty() && before == after).then(|| (from.clone(), to.clone()))
+}
+
+/// One version in a comparison.
 struct Side<'a> {
-    /// Every `type` alias, by its bare and its qualified names.
-    aliases: HashMap<String, &'a FrozenUnit>,
-    /// Constants (by their last path segment) a validator argument or a
-    /// validator's parameter default uses.
-    in_validators: HashSet<String>,
-    /// Constants a field default uses.
-    in_defaults: HashSet<String>,
-    /// Every `validator`, by its name.
-    validators: HashMap<String, &'a FrozenUnit>,
+    names: &'a Resolver<'a>,
+    /// The names of the other packages' declarations this one reaches.
+    reach: &'a BTreeSet<String>,
+    /// The namespaces the new version has under another name, and that name
+    /// (the old version's side only): what is declared there is the same.
+    renamed: &'a [(String, String)],
+    /// Worked out when a constant turns out to have changed: [`Self::uses`].
+    uses: OnceCell<Uses>,
+}
+
+/// What a version uses its constants for: the paths of those it does.
+#[derive(Default)]
+struct Uses {
+    /// As an argument of a validator, or the default of one's parameter.
+    validators: HashSet<String>,
+    /// As the default of a field.
+    defaults: HashSet<String>,
 }
 
 impl<'a> Side<'a> {
-    fn of(schemas: &[&'a [FrozenUnit]]) -> Self {
-        let mut side = Side::default();
-        for units in schemas {
-            let namespace = schema_namespace(units);
-            for unit in units.iter() {
-                if let FrozenUnit::Validator(unit_items::Validator { name, .. }) = unit {
-                    side.validators.insert(name.clone(), unit);
+    fn old(names: &'a Names<'a>) -> Self {
+        Side { names: &names.old, reach: &names.reach, renamed: &names.renamed, uses: OnceCell::new() }
+    }
+
+    fn new(names: &'a Names<'a>) -> Self {
+        Side { names: &names.new, reach: &names.reach, renamed: &[], uses: OnceCell::new() }
+    }
+
+    /// What the version's constants are used for, by the package's own schemas
+    /// and by all it reaches of the others: a dependency's constant can be what
+    /// the package's own validator checks, and what a validator the package
+    /// has nothing to do with checks is no use of it.
+    fn uses(&self) -> &Uses {
+        self.uses.get_or_init(|| {
+            let mut uses = Uses::default();
+            // A constant another constant names (`const B: u32 = A`, core#168)
+            // is used wherever that one is: changing `A` changes `B`.
+            let mut named: Vec<(String, String)> = vec![];
+            for Found { schema, unit } in self.names.declarations() {
+                let reached = || declared_name(unit).is_some_and(|name| self.reach.contains(name));
+                if self.names.is_other_package(schema) && !reached() {
+                    continue;
                 }
-                if let FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) = unit {
-                    side.aliases.insert(name.clone(), unit);
-                    if let Some(ns) = namespace {
-                        side.aliases.insert(format!("{ns}::{name}"), unit);
-                        if let Some((_, last)) = ns.rsplit_once("::") {
-                            side.aliases.insert(format!("{last}::{name}"), unit);
-                        }
+                let place = Place { side: self, schema: Some(schema) };
+                place.constants_used(unit, &mut uses);
+                if let FrozenUnit::Constant(unit_items::Constant { name, ty, value, .. }) = unit {
+                    named.extend(place.constant_in(ty, value).map(|target| (place.path_here(name), target)));
+                }
+            }
+            for used in [&mut uses.validators, &mut uses.defaults] {
+                loop {
+                    let more: Vec<String> = named
+                        .iter()
+                        .filter(|(name, target)| used.contains(name) && !used.contains(target))
+                        .map(|(_, target)| target.clone())
+                        .collect();
+                    if more.is_empty() {
+                        break;
                     }
+                    used.extend(more);
                 }
-                side.collect_references(unit, false);
             }
-        }
-        side.through_constants(schemas);
-        side
+            uses
+        })
     }
 
-    /// A constant another constant names (`const B: u32 = A`, core#168) is
-    /// used wherever that one is: changing `A` changes `B`.
-    fn through_constants(&mut self, schemas: &[&'a [FrozenUnit]]) {
-        let named: Vec<(&str, &str)> = schemas
-            .iter()
-            .flat_map(|units| units.iter())
-            .filter_map(|unit| match unit {
-                FrozenUnit::Constant(unit_items::Constant { name, value: Some(Literal::Reference(r)), .. }) => {
-                    Some((name.as_str(), last_segment(r)))
-                }
-                _ => None,
-            })
-            .collect();
-        for used in [&mut self.in_validators, &mut self.in_defaults] {
-            loop {
-                let more: Vec<String> = named
-                    .iter()
-                    .filter(|(name, target)| used.contains(*name) && !used.contains(*target))
-                    .map(|(_, target)| target.to_string())
-                    .collect();
-                if more.is_empty() {
-                    break;
-                }
-                used.extend(more);
-            }
-        }
+    /// Where the names in the schema `units` are written.
+    fn place(&self, units: &[FrozenUnit]) -> Place<'_> {
+        Place { side: self, schema: self.names.scope_of(schema_namespace(units).unwrap_or("")) }
     }
 
-    fn collect_references(&mut self, unit: &FrozenUnit, in_validator: bool) {
-        let all = |side: &mut Self, units: &[FrozenUnit], v: bool| {
-            units.iter().for_each(|u| side.collect_references(u, v))
-        };
-        match unit {
-            FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. }) | FrozenUnit::Error(unit_items::Error { parameters, fields, .. }) => {
-                all(self, parameters, false);
-                all(self, fields, false);
-            }
-            FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. }) | FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => {
-                all(self, parameters, false)
-            }
-            FrozenUnit::Field(unit_items::Field { parameters, default, .. }) => {
-                if let Some(Literal::Reference(r)) = default {
-                    let last = last_segment(r).to_string();
-                    if in_validator {
-                        self.in_validators.insert(last);
-                    } else {
-                        self.in_defaults.insert(last);
-                    }
-                }
-                all(self, parameters, in_validator);
-            }
-            FrozenUnit::Validator(unit_items::Validator { properties, .. }) => all(self, properties, true),
-            FrozenUnit::ValidatorRef(unit_items::ValidatorRef { args, .. }) => all(self, args, true),
-            FrozenUnit::Property { value, .. } if in_validator => self.collect_value(value),
-            _ => {}
-        }
+    /// The path of what the schema `namespace` declares as `name`, as the new
+    /// version has it.
+    fn path(&self, namespace: &str, name: &str) -> String {
+        let renamed = self.renamed.iter().find(|(from, _)| from == namespace);
+        protocol_key(renamed.map_or(namespace, |(_, to)| to), name)
+    }
+}
+
+/// A schema of one version: where a name is written, which decides what it
+/// stands for. `schema` is `None` for one the version doesn't have.
+#[derive(Clone, Copy)]
+struct Place<'c> {
+    side: &'c Side<'c>,
+    schema: Option<usize>,
+}
+
+/// A validator applied to something, by what it checks: the path of its
+/// declaration, and each of its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Applied {
+    validator: String,
+    arguments: BTreeMap<String, Argument>,
+}
+
+/// What a parameter of a validator is: a constant, by its path, or a value, as
+/// text.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Argument {
+    Constant(String),
+    Value(String),
+}
+
+/// An error a function throws: which one it is, by the path of its
+/// declaration, and the name it goes by.
+#[derive(Debug, Clone)]
+struct Thrown {
+    path: String,
+    name: String,
+}
+
+impl<'c> Place<'c> {
+    fn at(&self, schema: usize) -> Self {
+        Place { side: self.side, schema: Some(schema) }
     }
 
-    fn collect_value(&mut self, value: &ConfigValue) {
-        match value {
-            ConfigValue::Name(n) | ConfigValue::Path(n) => {
-                self.in_validators.insert(last_segment(n).to_string());
-            }
-            ConfigValue::Dict(entries) => entries.iter().for_each(|(_, v)| self.collect_value(v)),
-            _ => {}
-        }
+    /// The error `error`, which this schema holds, as it is declared, and where:
+    /// for another schema's, which this one throws, in that one.
+    fn declared<'e>(&self, error: &'e unit_items::Error) -> (Self, &'e unit_items::Error)
+    where
+        'c: 'e,
+    {
+        let Some(schema) = self.schema else { return (*self, error) };
+        let (schema, error) = self.side.names.declared_error(schema, error);
+        (self.at(schema), error)
     }
 
-    fn alias(&self, name: &str) -> Option<&'a FrozenUnit> {
-        self.aliases.get(name).copied()
+    /// The declaration `name` leads to, of a kind `wanted` takes; or, where
+    /// it isn't among the schemas given, the path it would have.
+    fn find(&self, name: &str, wanted: fn(&FrozenUnit) -> bool) -> Result<Found<'c>, String> {
+        let Some(schema) = self.schema else { return Err(name.to_string()) };
+        self.side.names.find(schema, name, wanted).map_err(|why| match why {
+            Unresolved::NotLoaded(path) | Unresolved::NotDeclared(path) => path,
+            Unresolved::NotInScope | Unresolved::WrongKind => name.to_string(),
+        })
     }
 
-    /// `ty` with every alias replaced by what it stands for.
-    fn resolve(&self, ty: &TypeRef) -> TypeRef {
-        self.resolve_depth(ty, 0)
+    fn path_of(&self, found: &Found) -> String {
+        let name = declared_name(found.unit).unwrap_or_default();
+        self.side.path(self.side.names.namespace(found.schema), name)
     }
 
-    fn resolve_depth(&self, ty: &TypeRef, depth: usize) -> TypeRef {
-        if depth > 32 {
+    /// The path of what this schema declares as `name`.
+    fn path_here(&self, name: &str) -> String {
+        self.side.path(self.schema.map_or("", |schema| self.side.names.namespace(schema)), name)
+    }
+
+    /// The path of the constant `name` leads to, if it leads to one.
+    fn constant(&self, name: &str) -> Option<String> {
+        let found = self.find(name, |unit| matches!(unit, FrozenUnit::Constant(_))).ok()?;
+        Some(self.path_of(&found))
+    }
+
+    /// `ty` by what it means: every alias replaced by what it stands for, read
+    /// in the schema that declares it, and every other name by its path.
+    fn meaning(&self, ty: &TypeRef) -> TypeRef {
+        self.meaning_through(ty, 0)
+    }
+
+    fn meaning_through(&self, ty: &TypeRef, aliases: usize) -> TypeRef {
+        // Bounded: a cycle of aliases was refused before it could be frozen.
+        if aliases > 32 {
             return ty.clone();
         }
-        match ty {
-            TypeRef::Named(name) => match self.alias(name) {
-                Some(FrozenUnit::TypeAlias(unit_items::TypeAlias { target, .. })) => self.resolve_depth(target, depth + 1),
-                _ => ty.clone(),
-            },
-            TypeRef::Array { element, length, max } => TypeRef::Array {
-                element: Box::new(self.resolve_depth(element, depth + 1)),
-                length: *length,
-                max: *max,
-            },
-            TypeRef::Union(types) => {
-                TypeRef::Union(types.iter().map(|t| self.resolve_depth(t, depth + 1)).collect())
-            }
-            other => other.clone(),
+        ty.map_named(&mut |name| {
+            Some(match self.find(name, is_type) {
+                Ok(Found { schema, unit: FrozenUnit::TypeAlias(alias) }) => {
+                    self.at(schema).meaning_through(&alias.target, aliases + 1)
+                }
+                Ok(found) => TypeRef::Named(self.path_of(&found)),
+                Err(path) => TypeRef::Named(path),
+            })
+        })
+    }
+
+    /// `ty` for a message: as written, and what it stands for if that is
+    /// through an alias (`Id (u64)`).
+    fn shown(&self, ty: &TypeRef) -> String {
+        let mut aliased = false;
+        ty.map_named(&mut |name| {
+            aliased |= matches!(self.find(name, is_type), Ok(Found { unit: FrozenUnit::TypeAlias(_), .. }));
+            None
+        });
+        if aliased { self.shown_by_path(ty) } else { ty.to_string() }
+    }
+
+    fn shown_by_path(&self, ty: &TypeRef) -> String {
+        format!("{ty} ({})", self.meaning(ty))
+    }
+
+    /// Whether a name written as a value of type `ty` is a constant's: for a
+    /// number, a boolean or text. An enum's is one of its variants.
+    fn takes_constant(&self, ty: &TypeRef) -> bool {
+        match self.meaning(ty) {
+            TypeRef::Primitive(_) => true,
+            TypeRef::Array { element, .. } => *element == TypeRef::Primitive(PrimitiveType::Char),
+            _ => false,
         }
     }
 
-    /// `refs` with every argument a call leaves out filled in from its
-    /// validator's parameter default (core#156), and every argument as
-    /// text, sorted: a changed default changes each call that relies on it,
-    /// and writing a default out is no change.
-    fn with_defaults(&self, refs: Vec<FrozenUnit>) -> Vec<FrozenUnit> {
-        refs.into_iter()
-            .map(|r| {
-                let FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, span, arg_spans }) = r else { return r };
-                let mut resolved: BTreeMap<String, String> = args
-                    .iter()
-                    .filter_map(|a| match a {
-                        FrozenUnit::Property { name, value } => Some((name.clone(), render_value(value))),
-                        _ => None,
-                    })
-                    .collect();
-                if let Some(FrozenUnit::Validator(unit_items::Validator { properties, .. })) = self.validators.get(last_segment(&name)) {
-                    for property in properties {
-                        if let FrozenUnit::Field(unit_items::Field { name, default: Some(default), .. }) = property {
-                            resolved.entry(name.clone()).or_insert_with(|| default.to_string());
-                        }
-                    }
-                }
-                let args = resolved
-                    .into_iter()
-                    .map(|(name, text)| FrozenUnit::Property { name, value: ConfigValue::Str(text) })
-                    .collect();
-                FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, span, arg_spans })
+    /// The path of the constant that is the value `value` of something of type
+    /// `ty`, if it is one.
+    fn constant_in(&self, ty: &TypeRef, value: &Option<Literal>) -> Option<String> {
+        match value {
+            Some(Literal::Reference(name)) if self.takes_constant(ty) => self.constant(name),
+            _ => None,
+        }
+    }
+
+    /// `value`, of type `ty`, with a constant by its path.
+    fn value(&self, ty: &TypeRef, value: &Option<Literal>) -> Option<Literal> {
+        self.constant_in(ty, value).map(Literal::Reference).or_else(|| value.clone())
+    }
+
+    /// The error `unit` is, if it is one, and its ordinal in this schema.
+    fn error(&self, unit: &FrozenUnit) -> Option<(u16, Thrown)> {
+        let FrozenUnit::Error(error) = unit else { return None };
+        let unit_items::Error { ordinal, name, imported_from, .. } = error;
+        let (declaring, _) = self.declared(error);
+        let path = match imported_from {
+            // Its schema isn't among those given: a package this one doesn't hold.
+            Some(namespace) if declaring.schema == self.schema => self.side.path(namespace, name),
+            _ => declaring.path_here(name),
+        };
+        Some((*ordinal, Thrown { path, name: name.clone() }))
+    }
+
+    /// The validators among `parameters`, by what they check. An argument a
+    /// call leaves out is the validator's own default (core#156), so a changed
+    /// default changes each call that relies on it, and writing one out is no
+    /// change.
+    fn validators(&self, parameters: &[FrozenUnit]) -> BTreeSet<Applied> {
+        parameters
+            .iter()
+            .filter_map(|parameter| match parameter {
+                FrozenUnit::ValidatorRef(call) => Some(self.applied(call)),
+                _ => None,
             })
             .collect()
     }
 
+    fn applied(&self, call: &unit_items::ValidatorRef) -> Applied {
+        let found = self.find(&call.name, |unit| matches!(unit, FrozenUnit::Validator(_)));
+        let mut arguments = BTreeMap::new();
+        // Parameters whose value is no constant: an enum's is a variant.
+        let mut no_constant: Vec<&str> = vec![];
+        if let Ok(Found { schema, unit: FrozenUnit::Validator(validator) }) = &found {
+            let there = self.at(*schema);
+            for property in &validator.properties {
+                let FrozenUnit::Field(unit_items::Field { name, ty, default, .. }) = property else { continue };
+                if !there.takes_constant(ty) {
+                    no_constant.push(name);
+                }
+                let argument = match (there.constant_in(ty, default), default) {
+                    (Some(constant), _) => Argument::Constant(constant),
+                    (None, Some(Literal::String(text))) => Argument::Value(text.clone()),
+                    (None, Some(other)) => Argument::Value(other.to_string()),
+                    (None, None) => continue,
+                };
+                arguments.insert(name.clone(), argument);
+            }
+        }
+        for argument in &call.args {
+            let FrozenUnit::Property { name, value } = argument else { continue };
+            let constant = match value {
+                ConfigValue::Name(constant) | ConfigValue::Path(constant)
+                    if !no_constant.contains(&name.as_str()) => self.constant(constant),
+                _ => None,
+            };
+            let argument = constant.map_or_else(|| Argument::Value(render_value(value)), Argument::Constant);
+            arguments.insert(name.clone(), argument);
+        }
+        let validator = match found {
+            Ok(found) => self.path_of(&found),
+            Err(path) => path,
+        };
+        Applied { validator, arguments }
+    }
+
     /// The validators the aliases `ty` goes through apply.
-    fn alias_validators(&self, ty: &TypeRef) -> Vec<FrozenUnit> {
-        let mut found = vec![];
-        let mut ty = ty;
+    fn alias_validators(&self, ty: &TypeRef) -> BTreeSet<Applied> {
+        let mut applied = BTreeSet::new();
+        let (mut place, mut ty) = (*self, ty);
         for _ in 0..32 {
             let TypeRef::Named(name) = ty else { break };
-            let Some(FrozenUnit::TypeAlias(unit_items::TypeAlias { target, parameters, .. })) = self.alias(name) else { break };
-            found.extend(validator_refs(parameters));
-            ty = target;
+            let Ok(Found { schema, unit: FrozenUnit::TypeAlias(alias) }) = place.find(name, is_type) else { break };
+            place = place.at(schema);
+            applied.extend(place.validators(&alias.parameters));
+            ty = &alias.target;
         }
-        found
+        applied
+    }
+
+    /// What a validator's declaration checks: its parameters, what it is for
+    /// and its asserts, without its docstring or where it is written.
+    fn validator_shape(&self, unit: &FrozenUnit) -> Option<FrozenUnit> {
+        let FrozenUnit::Validator(validator) = unit else { return None };
+        let mut shape = validator.clone();
+        shape.docstring = None;
+        shape.targets.iter_mut().for_each(|target| *target = self.meaning(target));
+        for property in &mut shape.properties {
+            if let FrozenUnit::Field(field) = property {
+                field.default = self.value(&field.ty, &field.default);
+                field.ty = self.meaning(&field.ty);
+            }
+        }
+        let mut shape = FrozenUnit::Validator(shape);
+        clear_spans(&mut shape);
+        Some(shape)
+    }
+
+    /// Adds what the declaration `unit` of this schema uses constants for.
+    fn constants_used(&self, unit: &FrozenUnit, uses: &mut Uses) {
+        let mut all = |units: &[FrozenUnit]| units.iter().for_each(|unit| self.constants_used(unit, uses));
+        match unit {
+            FrozenUnit::Struct(unit_items::Struct { parameters, fields, .. })
+            | FrozenUnit::Error(unit_items::Error { parameters, fields, .. }) => {
+                all(parameters);
+                all(fields);
+            }
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { parameters, .. })
+            | FrozenUnit::Protocol(unit_items::Protocol { parameters, .. }) => all(parameters),
+            FrozenUnit::Field(unit_items::Field { ty, parameters, default, .. }) => {
+                all(parameters);
+                uses.defaults.extend(self.constant_in(ty, default));
+            }
+            FrozenUnit::Validator(unit_items::Validator { properties, .. }) => {
+                for property in properties {
+                    if let FrozenUnit::Field(unit_items::Field { ty, default, .. }) = property {
+                        uses.validators.extend(self.constant_in(ty, default));
+                    }
+                }
+            }
+            FrozenUnit::ValidatorRef(call) => {
+                let arguments = self.applied(call).arguments.into_values();
+                uses.validators.extend(arguments.filter_map(|argument| match argument {
+                    Argument::Constant(constant) => Some(constant),
+                    Argument::Value(_) => None,
+                }));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -688,11 +972,14 @@ fn last_segment(path: &str) -> &str {
 }
 
 /// Everything a comparison of one schema needs beyond its two versions.
-struct Context<'a> {
-    old: Side<'a>,
-    new: Side<'a>,
-    facts: &'a WireFacts,
-    namespace: String,
+struct Context<'c> {
+    old: Place<'c>,
+    new: Place<'c>,
+    facts: &'c WireFacts,
+    namespace: &'c str,
+    /// Whether a type written another way is worth reporting: not in a copy
+    /// of another schema's error, where the compiler chose how to write it.
+    respelled: bool,
 }
 
 /// The declarations of several schemas, by name, and what each uses. All by
@@ -873,61 +1160,16 @@ pub fn analyze_package_changes(
 }
 
 /// Analyze changes between two versions of a package, with the wire entries'
-/// facts given ([`WireFacts::of`]).
-///
-/// A file whose namespace exists only in `old` is compared against nothing,
-/// so each of its declarations is a removal; one only in `new`, an addition.
-/// Pairing by namespace rather than by position means adding, renaming or
-/// reordering files doesn't pair the wrong schemas. One namespace gone and
-/// one new holding the same declarations is a rename: reported as one, and
-/// their contents compared.
+/// facts given ([`WireFacts::of`]), and what a name stands for read among the
+/// schemas compared. A package with dependencies has names that lead out of
+/// them: [`Names`].
 pub fn analyze_package_changes_with(
     old_schemas: &[Vec<FrozenUnit>],
     new_schemas: &[Vec<FrozenUnit>],
     facts: &WireFacts,
 ) -> SchemaChanges {
-    let old = by_namespace(old_schemas);
-    let new = by_namespace(new_schemas);
-    let old_all: Vec<&[FrozenUnit]> = old.values().copied().collect();
-    let new_all: Vec<&[FrozenUnit]> = new.values().copied().collect();
-    let context = |namespace: &str| Context {
-        old: Side::of(&old_all),
-        new: Side::of(&new_all),
-        facts,
-        namespace: namespace.to_string(),
-    };
-
-    let gone: Vec<&String> = old.keys().filter(|ns| !new.contains_key(*ns)).collect();
-    let added: Vec<&String> = new.keys().filter(|ns| !old.contains_key(*ns)).collect();
-    let renamed = match (gone.as_slice(), added.as_slice()) {
-        ([from], [to]) => {
-            let names = |units: &[FrozenUnit]| build_index(units).into_keys().collect::<BTreeSet<_>>();
-            let (before, after) = (names(old[*from]), names(new[*to]));
-            (!before.is_empty() && before == after).then(|| ((*from).clone(), (*to).clone()))
-        }
-        _ => None,
-    };
-
-    let mut changes = SchemaChanges::default();
-    for (namespace, old_units) in &old {
-        if let Some((from, to)) = renamed.as_ref().filter(|(from, _)| from == namespace) {
-            changes.breaking_changes.push(BreakingChange::RenamedNamespace {
-                old_name: from.clone(),
-                new_name: to.clone(),
-            });
-            changes.extend(analyze(old_units, new[to], &context(to)));
-            continue;
-        }
-        let new_units = new.get(namespace).copied().unwrap_or(&[]);
-        changes.extend(analyze(old_units, new_units, &context(namespace)));
-    }
-    for (namespace, new_units) in &new {
-        let is_rename_target = renamed.as_ref().is_some_and(|(_, to)| to == namespace);
-        if !old.contains_key(namespace) && !is_rename_target {
-            changes.extend(analyze(&[], new_units, &context(namespace)));
-        }
-    }
-    changes
+    let none = BTreeMap::new();
+    Names::of((old_schemas, &none), (new_schemas, &none)).compare(old_schemas, new_schemas, facts)
 }
 
 /// Each schema keyed by its namespace. One without a namespace keeps its
@@ -956,11 +1198,22 @@ pub fn analyze_schema_changes(
         (std::slice::from_ref(&old_schema.to_vec()), &[], &unseen),
         (std::slice::from_ref(&new_schema.to_vec()), &[], &unseen),
     );
+    let names = |schema| Resolver::new([schema], std::iter::empty::<String>());
+    // Two versions of one schema, whatever each calls its namespace.
+    let renamed = schema_namespace(old_schema).zip(schema_namespace(new_schema));
+    let names = Names {
+        old: names(old_schema),
+        new: names(new_schema),
+        reach: BTreeSet::new(),
+        renamed: renamed.map(|(from, to)| (from.to_string(), to.to_string())).into_iter().collect(),
+    };
+    let (old_side, new_side) = (Side::old(&names), Side::new(&names));
     let context = Context {
-        old: Side::of(&[old_schema]),
-        new: Side::of(&[new_schema]),
+        old: old_side.place(old_schema),
+        new: new_side.place(new_schema),
         facts: &facts,
-        namespace: schema_namespace(new_schema).or(schema_namespace(old_schema)).unwrap_or("").to_string(),
+        namespace: schema_namespace(new_schema).or(schema_namespace(old_schema)).unwrap_or(""),
+        respelled: true,
     };
     analyze(old_schema, new_schema, &context)
 }
@@ -1010,9 +1263,17 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
     let renamed_from = |name: &str| renamed_protocol.as_ref().filter(|(_, to)| to == name).map(|(from, _)| from.as_str());
     let renamed_to = |name: &str| renamed_protocol.as_ref().is_some_and(|(from, _)| from == name);
 
+    // An error the schema declares and another schema's of that name, which
+    // it throws, are two: one of them is gone, the other is new.
+    let own = |unit: &FrozenUnit| !matches!(unit, FrozenUnit::Error(unit_items::Error { imported_from: Some(_), .. }));
+    let replaced = |name: &str| match (old_index.get(name), new_index.get(name)) {
+        (Some(old), Some(new)) => own(old) != own(new),
+        _ => false,
+    };
+
     // Check for removed declarations (breaking)
     for (name, old_unit) in &old_index {
-        if !new_index.contains_key(name) && !renamed_to(name) {
+        if (!new_index.contains_key(name) && !renamed_to(name)) || (replaced(name) && own(old_unit)) {
             let name = name.clone();
             let removed = match old_unit {
                 FrozenUnit::Struct(_) => Some(BreakingChange::RemovedStruct { name }),
@@ -1030,7 +1291,7 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
 
     // Check for added declarations (features)
     for (name, new_unit) in &new_index {
-        if !old_index.contains_key(name) && renamed_from(name).is_none() {
+        if (!old_index.contains_key(name) && renamed_from(name).is_none()) || (replaced(name) && own(new_unit)) {
             let name = name.clone();
             let added = match new_unit {
                 FrozenUnit::Struct(unit_items::Struct { fields, .. }) => Some(NewFeature::AddedStruct {
@@ -1064,10 +1325,10 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
         }
     }
 
-    // Error ordinal -> name, per side, so a function's `! Name` list (which
-    // holds ordinals) is compared by name, not by numbers that shift.
-    let old_errors = error_names(old_schema);
-    let new_errors = error_names(new_schema);
+    // Which error each ordinal is, per side, so a function's `! Name` list
+    // (which holds ordinals) is compared by them, not by numbers that shift.
+    let old_errors: HashMap<u16, Thrown> = old_schema.iter().filter_map(|u| cx.old.error(u)).collect();
+    let new_errors: HashMap<u16, Thrown> = new_schema.iter().filter_map(|u| cx.new.error(u)).collect();
 
     // Check for modifications to existing declarations
     for (name, new_unit) in &new_index {
@@ -1090,7 +1351,7 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 }),
             ) => {
                 compare_struct_fields(name, old_fields, new_fields, cx, &mut changes);
-                compare_parameters(name, old_params, new_params, &mut changes);
+                compare_parameters(name, old_params, new_params, cx, &mut changes);
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
@@ -1130,7 +1391,7 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                     &mut changes,
                 );
                 compare_id(name, None, old_params, new_params, cx, &mut changes);
-                compare_parameters(name, old_params, new_params, &mut changes);
+                compare_parameters(name, old_params, new_params, cx, &mut changes);
                 // Protocol.docstring is a plain String (not Option<String>
                 // like the others) - wrap for a uniform comparison helper.
                 push_docstring_change(
@@ -1155,14 +1416,11 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 }),
             ) => {
                 if !compare_types(name, old_ty, new_ty, cx, &mut changes) {
+                    let (old_type, new_type) = told_apart(old_ty, new_ty, cx);
                     changes
                         .breaking_changes
-                        .push(BreakingChange::ChangedConstantType {
-                            name: name.clone(),
-                            old_type: old_ty.to_string(),
-                            new_type: new_ty.to_string(),
-                        });
-                } else if old_value != new_value {
+                        .push(BreakingChange::ChangedConstantType { name: name.clone(), old_type, new_type });
+                } else if cx.old.value(old_ty, old_value) != cx.new.value(new_ty, new_value) {
                     // Counted by what it reaches: a validator argument is the
                     // validator rules (a changed argument narrows), a field
                     // default a patch, nothing on the wire a minor.
@@ -1170,11 +1428,12 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                         old_value.as_ref().map(Literal::to_string),
                         new_value.as_ref().map(Literal::to_string),
                     );
-                    if cx.old.in_validators.contains(name) || cx.new.in_validators.contains(name) {
+                    let sides = [&cx.old, &cx.new];
+                    if sides.iter().any(|place| place.side.uses().validators.contains(&place.path_here(name))) {
                         changes
                             .breaking_changes
                             .push(BreakingChange::ValidationTightened { target: name.clone() });
-                    } else if cx.old.in_defaults.contains(name) || cx.new.in_defaults.contains(name) {
+                    } else if sides.iter().any(|place| place.side.uses().defaults.contains(&place.path_here(name))) {
                         changes.modifications.push(Modification::ChangedConstantValue {
                             name: name.clone(),
                             old_value,
@@ -1190,44 +1449,36 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 }
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
-            (
-                FrozenUnit::Error(unit_items::Error {
-                    docstring: old_docstring,
-                    parameters: old_params,
-                    ordinal: old_ordinal,
-                    message: old_message,
-                    fields: old_fields,
-                    ..
-                }),
-                FrozenUnit::Error(unit_items::Error {
-                    docstring: new_docstring,
-                    parameters: new_params,
-                    ordinal: new_ordinal,
-                    message: new_message,
-                    fields: new_fields,
-                    ..
-                }),
-            ) => {
+            (FrozenUnit::Error(old_error), FrozenUnit::Error(new_error)) => {
+                // Another error of the same name: what the functions that
+                // throw it say below.
+                let which = |place: &Place, unit| place.error(unit).map(|(_, error)| error.path);
+                if which(&cx.old, old_unit) != which(&cx.new, new_unit) {
+                    continue;
+                }
                 // The ordinal travels where an envelope sends errors by it.
-                if old_ordinal != new_ordinal && !cx.facts.errors_by_name {
+                if old_error.ordinal != new_error.ordinal && !cx.facts.errors_by_name {
                     changes
                         .breaking_changes
                         .push(BreakingChange::ChangedErrorOrdinal {
                             name: name.clone(),
-                            old_ordinal: *old_ordinal,
-                            new_ordinal: *new_ordinal,
+                            old_ordinal: old_error.ordinal,
+                            new_ordinal: new_error.ordinal,
                         });
                 }
+                // The rest is what it holds where it is declared.
+                let ((old, old_error), (new, new_error)) = (cx.old.declared(old_error), cx.new.declared(new_error));
+                let cx = &Context { old, new, respelled: cx.respelled && own(new_unit), ..*cx };
                 // An error's fields travel like a struct's, so the same
                 // rules apply.
-                compare_struct_fields(name, old_fields, new_fields, cx, &mut changes);
-                if old_message != new_message {
+                compare_struct_fields(name, &old_error.fields, &new_error.fields, cx, &mut changes);
+                if old_error.message != new_error.message {
                     changes
                         .modifications
                         .push(Modification::ChangedErrorMessage { name: name.clone() });
                 }
-                compare_parameters(name, old_params, new_params, &mut changes);
-                push_docstring_change(name, old_docstring, new_docstring, &mut changes);
+                compare_parameters(name, &old_error.parameters, &new_error.parameters, cx, &mut changes);
+                push_docstring_change(name, &old_error.docstring, &new_error.docstring, &mut changes);
             }
             (
                 FrozenUnit::TypeAlias(unit_items::TypeAlias {
@@ -1246,15 +1497,12 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                 // What it resolves to changing is major (and shows again at
                 // every use); a respelled target is a patch.
                 if !compare_types(name, old_target, new_target, cx, &mut changes) {
+                    let (old_target, new_target) = told_apart(old_target, new_target, cx);
                     changes
                         .breaking_changes
-                        .push(BreakingChange::ChangedTypeAliasTarget {
-                            name: name.clone(),
-                            old_target: old_target.to_string(),
-                            new_target: new_target.to_string(),
-                        });
+                        .push(BreakingChange::ChangedTypeAliasTarget { name: name.clone(), old_target, new_target });
                 }
-                compare_parameters(name, old_params, new_params, &mut changes);
+                compare_parameters(name, old_params, new_params, cx, &mut changes);
                 push_docstring_change(name, old_docstring, new_docstring, &mut changes);
             }
             (
@@ -1267,7 +1515,7 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
                     ..
                 }),
             ) => {
-                if validator_shape(old_unit) != validator_shape(new_unit) {
+                if cx.old.validator_shape(old_unit) != cx.new.validator_shape(new_unit) {
                     changes
                         .breaking_changes
                         .push(BreakingChange::ChangedValidator { name: name.clone() });
@@ -1281,9 +1529,9 @@ fn analyze(old_schema: &[FrozenUnit], new_schema: &[FrozenUnit], cx: &Context) -
     changes
 }
 
-/// Compare two spellings of a type after resolving aliases on each side
-/// (core#110). `true` when they're the same type: a respelling is recorded
-/// as [`Modification::TypeRespelled`] for `target`. `false` when they
+/// Compare two spellings of a type by what each means (core#110). `true`
+/// when they're the same type: a respelling is recorded as
+/// [`Modification::TypeRespelled`] for `target`. `false` when they
 /// differ, for the caller to report as it sees fit.
 fn compare_types(
     target: &str,
@@ -1292,10 +1540,10 @@ fn compare_types(
     cx: &Context,
     changes: &mut SchemaChanges,
 ) -> bool {
-    if cx.old.resolve(old) != cx.new.resolve(new) {
+    if cx.old.meaning(old) != cx.new.meaning(new) {
         return false;
     }
-    if old != new {
+    if old != new && cx.respelled {
         changes.modifications.push(Modification::TypeRespelled {
             target: target.to_string(),
             old_type: old.to_string(),
@@ -1303,6 +1551,16 @@ fn compare_types(
         });
     }
     true
+}
+
+/// Two types for a message that says one became the other. Two of the same
+/// name (`User`, after the `use` of another one) are told apart by path.
+fn told_apart(old: &TypeRef, new: &TypeRef, cx: &Context) -> (String, String) {
+    let (was, is) = (cx.old.shown(old), cx.new.shown(new));
+    if was == is {
+        return (cx.old.shown_by_path(old), cx.new.shown_by_path(new));
+    }
+    (was, is)
 }
 
 /// Record a `Modification::DocstringChanged` when a docstring differs
@@ -1340,16 +1598,6 @@ fn build_index(schema: &[FrozenUnit]) -> BTreeMap<String, &FrozenUnit> {
         }
     }
     index
-}
-
-fn error_names(schema: &[FrozenUnit]) -> HashMap<u16, String> {
-    schema
-        .iter()
-        .filter_map(|u| match u {
-            FrozenUnit::Error(unit_items::Error { name, ordinal, .. }) => Some((*ordinal, name.clone())),
-            _ => None,
-        })
-        .collect()
 }
 
 struct FieldInfo<'a> {
@@ -1450,24 +1698,17 @@ fn compare_struct_fields(
         };
         let target = format!("{struct_name}.{field_name}");
 
-        // Exact match after resolving aliases, so `f32` -> `f64` and
-        // `u8[4]` -> `u8[8]` count, and an alias swap doesn't.
+        // Exact match by what they mean, so `f32` -> `f64` and `u8[4]` ->
+        // `u8[8]` count, and an alias swap doesn't.
         if !compare_types(&target, old.ty, new.ty, cx, changes) {
-            let (old_resolved, new_resolved) = (cx.old.resolve(old.ty), cx.new.resolve(new.ty));
-            let render = |written: &TypeRef, resolved: &TypeRef| {
-                if written == resolved {
-                    written.to_string()
-                } else {
-                    format!("{written} ({resolved})")
-                }
-            };
+            let (old_type, new_type) = told_apart(old.ty, new.ty, cx);
             changes
                 .breaking_changes
                 .push(BreakingChange::ChangedFieldType {
                     type_name: struct_name.to_string(),
                     field_name: field_name.clone(),
-                    old_type: render(old.ty, &old_resolved),
-                    new_type: render(new.ty, &new_resolved),
+                    old_type,
+                    new_type,
                 });
         }
         if old.optional != new.optional {
@@ -1479,29 +1720,21 @@ fn compare_struct_fields(
                     now_optional: new.optional,
                 });
         }
-        if old.default != new.default {
+        if cx.old.value(old.ty, old.default) != cx.new.value(new.ty, new.default) {
             changes.modifications.push(Modification::ChangedFieldDefault {
                 type_name: struct_name.to_string(),
                 field_name: field_name.clone(),
             });
         }
-        // The effective validators, each call's arguments resolved against
-        // its validator's defaults; the rest of the annotations as they are.
-        let effective = |side: &Side, parameters: &[FrozenUnit], ty: &TypeRef| {
-            let mut refs = side.alias_validators(ty);
-            refs.extend(validator_refs(parameters));
-            side.with_defaults(refs)
+        compare_annotations(&target, old.parameters, new.parameters, changes);
+        // The effective validators: those of the aliases its type goes
+        // through, and its own.
+        let effective = |place: &Place, field: &FieldInfo| {
+            let mut applied = place.alias_validators(field.ty);
+            applied.extend(place.validators(field.parameters));
+            applied
         };
-        let others = |parameters: &[FrozenUnit]| -> Vec<FrozenUnit> {
-            parameters.iter().filter(|p| !matches!(p, FrozenUnit::ValidatorRef(_))).cloned().collect()
-        };
-        let (old_others, new_others) = (others(old.parameters), others(new.parameters));
-        compare_parameters_with(
-            &target,
-            (&old_others, effective(&cx.old, old.parameters, old.ty)),
-            (&new_others, effective(&cx.new, new.parameters, new.ty)),
-            changes,
-        );
+        compare_validators(&target, effective(&cx.old, old), effective(&cx.new, new), changes);
         push_docstring_change(&target, old.docstring, new.docstring, changes);
     }
 }
@@ -1614,15 +1847,15 @@ struct FunctionInfo<'a> {
     signature: String,
     arguments: &'a [FrozenArgument],
     ret: &'a Option<TypeRef>,
-    throws: Vec<String>,
+    throws: Vec<Thrown>,
     docstring: &'a str,
     parameters: &'a [FrozenUnit],
 }
 
 fn compare_protocol_functions(
     protocol_name: &str,
-    (old_funcs, old_errors): (&[FrozenUnit], &HashMap<u16, String>),
-    (new_funcs, new_errors): (&[FrozenUnit], &HashMap<u16, String>),
+    (old_funcs, old_errors): (&[FrozenUnit], &HashMap<u16, Thrown>),
+    (new_funcs, new_errors): (&[FrozenUnit], &HashMap<u16, Thrown>),
     cx: &Context,
     changes: &mut SchemaChanges,
 ) {
@@ -1657,7 +1890,7 @@ fn compare_protocol_functions(
     // inserted before an old one, breaks every peer.
     // (A removal shifts the rest too, but is already reported.)
     let removed_any = old_order.iter().any(|f| !new_func_map.contains_key(*f));
-    if !cx.facts.calls_stable(&cx.namespace, protocol_name)
+    if !cx.facts.calls_stable(cx.namespace, protocol_name)
         && !removed_any
         && !positions_kept(&old_order, &new_order)
     {
@@ -1680,15 +1913,15 @@ fn compare_protocol_functions(
         };
         let target = format!("{protocol_name}.{func_name}");
 
-        // Changed function signatures (breaking), compared after resolving
-        // aliases: a respelled argument or return type is a patch.
-        let resolved = |side: &Side, f: &FunctionInfo| {
+        // Changed function signatures (breaking), compared by what their types
+        // mean: a respelled argument or return type is a patch.
+        let resolved = |place: &Place, f: &FunctionInfo| {
             let arguments: Vec<FrozenArgument> = f
                 .arguments
                 .iter()
-                .map(|a| FrozenArgument { name: a.name.clone(), ty: side.resolve(&a.ty), span: (0, 0), parameters: vec![] })
+                .map(|a| FrozenArgument { name: a.name.clone(), ty: place.meaning(&a.ty), span: (0, 0), parameters: vec![] })
                 .collect();
-            format_function_signature(&arguments, &f.ret.as_ref().map(|t| side.resolve(t)))
+            format_function_signature(&arguments, &f.ret.as_ref().map(|t| place.meaning(t)))
         };
         let (old_resolved, new_resolved) = (resolved(&cx.old, old), resolved(&cx.new, new));
         if old_resolved != new_resolved {
@@ -1712,25 +1945,31 @@ fn compare_protocol_functions(
             });
         }
 
-        for error in old.throws.iter().filter(|e| !new.throws.contains(e)) {
+        // Two errors of one name are told apart by path.
+        let name_of = |error: &Thrown, others: &[Thrown]| {
+            let shared = others.iter().any(|other| other.name == error.name && other.path != error.path);
+            if shared { error.path.clone() } else { error.name.clone() }
+        };
+        let missing = |from: &[Thrown], error: &Thrown| !from.iter().any(|other| other.path == error.path);
+        for error in old.throws.iter().filter(|error| missing(&new.throws, error)) {
             changes
                 .breaking_changes
                 .push(BreakingChange::RemovedThrownError {
                     protocol_name: protocol_name.to_string(),
                     function_name: func_name.clone(),
-                    error: error.clone(),
+                    error: name_of(error, &new.throws),
                 });
         }
-        for error in new.throws.iter().filter(|e| !old.throws.contains(e)) {
+        for error in new.throws.iter().filter(|error| missing(&old.throws, error)) {
             changes.new_features.push(NewFeature::AddedThrownError {
                 protocol_name: protocol_name.to_string(),
                 function_name: func_name.clone(),
-                error: error.clone(),
+                error: name_of(error, &old.throws),
             });
         }
 
         compare_id(protocol_name, Some(&func_name), old.parameters, new.parameters, cx, changes);
-        compare_parameters(&target, old.parameters, new.parameters, changes);
+        compare_parameters(&target, old.parameters, new.parameters, cx, changes);
         if old.docstring != new.docstring {
             changes.modifications.push(Modification::DocstringChanged { name: target });
         }
@@ -1739,7 +1978,7 @@ fn compare_protocol_functions(
 
 fn build_function_map<'a>(
     functions: &'a [FrozenUnit],
-    errors: &HashMap<u16, String>,
+    errors: &HashMap<u16, Thrown>,
 ) -> HashMap<String, FunctionInfo<'a>> {
     functions
         .iter()
@@ -1760,7 +1999,10 @@ fn build_function_map<'a>(
                     ret: _return,
                     throws: throws
                         .iter()
-                        .map(|o| errors.get(o).cloned().unwrap_or_else(|| format!("#{o}")))
+                        .map(|o| {
+                            let unknown = || Thrown { path: format!("#{o}"), name: format!("#{o}") };
+                            errors.get(o).cloned().unwrap_or_else(unknown)
+                        })
                         .collect(),
                     docstring,
                     parameters,
@@ -1810,8 +2052,8 @@ fn compare_id(
         return;
     }
     let key = match function {
-        Some(f) => format!("{}.{f}", protocol_key(&cx.namespace, protocol)),
-        None => protocol_key(&cx.namespace, protocol),
+        Some(f) => format!("{}.{f}", protocol_key(cx.namespace, protocol)),
+        None => protocol_key(cx.namespace, protocol),
     };
     let target = match function {
         Some(f) => format!("{protocol}.{f}"),
@@ -1819,7 +2061,7 @@ fn compare_id(
     };
     let was = old_value.clone().or_else(|| cx.facts.numbers.get(&key).map(u16::to_string));
     let moved = new_value.as_ref().is_some_and(|new| was.as_ref() != Some(new));
-    if moved && cx.facts.calls_by_id(&cx.namespace, protocol) {
+    if moved && cx.facts.calls_by_id(cx.namespace, protocol) {
         changes.breaking_changes.push(BreakingChange::ChangedWireAnnotation {
             target,
             key: "id".to_string(),
@@ -1842,19 +2084,29 @@ fn compare_parameters(
     target: &str,
     old: &[FrozenUnit],
     new: &[FrozenUnit],
+    cx: &Context,
     changes: &mut SchemaChanges,
 ) {
-    compare_parameters_with(target, (old, vec![]), (new, vec![]), changes)
+    compare_annotations(target, old, new, changes);
+    compare_validators(target, cx.old.validators(old), cx.new.validators(new), changes);
 }
 
-/// [`compare_parameters`], with the validators each side inherits from
-/// the aliases its type goes through: the effective set is both.
-fn compare_parameters_with(
-    target: &str,
-    (old, old_inherited): (&[FrozenUnit], Vec<FrozenUnit>),
-    (new, new_inherited): (&[FrozenUnit], Vec<FrozenUnit>),
-    changes: &mut SchemaChanges,
-) {
+/// Compare the validators applied to a declaration, as a set: moving one
+/// around isn't a change.
+fn compare_validators(target: &str, old: BTreeSet<Applied>, new: BTreeSet<Applied>, changes: &mut SchemaChanges) {
+    if old == new {
+        return;
+    }
+    let target = target.to_string();
+    if new.is_subset(&old) {
+        changes.new_features.push(NewFeature::ValidationLoosened { target });
+    } else {
+        changes.breaking_changes.push(BreakingChange::ValidationTightened { target });
+    }
+}
+
+/// [`compare_parameters`], the validators aside.
+fn compare_annotations(target: &str, old: &[FrozenUnit], new: &[FrozenUnit], changes: &mut SchemaChanges) {
     let old_props = property_map(old);
     let new_props = property_map(new);
     let keys: std::collections::BTreeSet<&str> =
@@ -1981,32 +2233,6 @@ fn compare_parameters_with(
         }
     }
 
-    // The effective set: inherited from aliases, then the declaration's
-    // own. Compared as a set, so moving one around isn't a change.
-    let effective = |inherited: Vec<FrozenUnit>, own: &[FrozenUnit]| {
-        let mut set: Vec<FrozenUnit> = inherited.iter().map(without_spans).collect();
-        set.extend(validator_refs(own));
-        set.sort_by_key(|v| format!("{v:?}"));
-        set.dedup();
-        set
-    };
-    let old_validators = effective(old_inherited, old);
-    let new_validators = effective(new_inherited, new);
-    if old_validators != new_validators {
-        let only_removed = new_validators.len() < old_validators.len()
-            && new_validators.iter().all(|v| old_validators.contains(v));
-        if only_removed {
-            changes.new_features.push(NewFeature::ValidationLoosened {
-                target: target.to_string(),
-            });
-        } else {
-            changes
-                .breaking_changes
-                .push(BreakingChange::ValidationTightened {
-                    target: target.to_string(),
-                });
-        }
-    }
 }
 
 fn property_map(parameters: &[FrozenUnit]) -> BTreeMap<&str, &ConfigValue> {
@@ -2035,106 +2261,6 @@ fn deprecation(parameters: &[FrozenUnit]) -> Option<String> {
         FrozenUnit::Deprecated(other) => Some(format!("{other:?}")),
         _ => None,
     })
-}
-
-/// The validators applied to a declaration, without source positions, so
-/// moving them around in the file isn't a change.
-fn validator_refs(parameters: &[FrozenUnit]) -> Vec<FrozenUnit> {
-    parameters
-        .iter()
-        .filter(|p| matches!(p, FrozenUnit::ValidatorRef(_)))
-        .map(without_spans)
-        .collect()
-}
-
-/// A validator declaration without its docstring or source positions: what
-/// decides whether it accepts something differently.
-fn validator_shape(unit: &FrozenUnit) -> Option<FrozenUnit> {
-    match without_spans(unit) {
-        FrozenUnit::Validator(unit_items::Validator {
-            properties,
-            name,
-            targets,
-            expression_block,
-            ..
-        }) => Some(FrozenUnit::Validator(unit_items::Validator {
-            docstring: None,
-            properties,
-            name,
-            targets,
-            expression_block,
-            span: (0, 0),
-            validate_span: None,
-        })),
-        _ => None,
-    }
-}
-
-/// A copy of `unit` with every source position cleared, for comparing
-/// content regardless of formatting. Covers the units validators and their
-/// references are built from.
-fn without_spans(unit: &FrozenUnit) -> FrozenUnit {
-    let all = |units: &[FrozenUnit]| units.iter().map(without_spans).collect::<Vec<_>>();
-    match unit {
-        FrozenUnit::Validator(unit_items::Validator {
-            docstring,
-            properties,
-            name,
-            targets,
-            expression_block,
-            ..
-        }) => FrozenUnit::Validator(unit_items::Validator {
-            docstring: docstring.clone(),
-            properties: all(properties),
-            name: name.clone(),
-            targets: targets.clone(),
-            expression_block: Box::new(without_spans(expression_block)),
-            span: (0, 0),
-            validate_span: None,
-        }),
-        FrozenUnit::ValidatorRef(unit_items::ValidatorRef { name, args, .. }) => FrozenUnit::ValidatorRef(unit_items::ValidatorRef {
-            name: name.clone(),
-            args: all(args),
-            span: (0, 0),
-            arg_spans: vec![],
-        }),
-        FrozenUnit::ExpressionBlock { asserts } => FrozenUnit::ExpressionBlock {
-            asserts: all(asserts),
-        },
-        FrozenUnit::Assert(unit_items::Assert {
-            condition,
-            message,
-            references,
-            expr,
-            uninterpolated,
-            ..
-        }) => FrozenUnit::Assert(unit_items::Assert {
-            condition: condition.clone(),
-            message: message.clone(),
-            references: references.clone(),
-            expr: expr.clone(),
-            message_span: None,
-            uninterpolated: uninterpolated.clone(),
-        }),
-        FrozenUnit::Field(unit_items::Field {
-            docstring,
-            parameters,
-            optional,
-            name,
-            ty,
-            default,
-            ..
-        }) => FrozenUnit::Field(unit_items::Field {
-            docstring: docstring.clone(),
-            parameters: all(parameters),
-            optional: *optional,
-            name: name.clone(),
-            ty: ty.clone(),
-            default: default.clone(),
-            span: (0, 0),
-        }),
-        other => other.clone(),
-    }
 }
 
 /// The names (last segments) of everything protocol `protocol` reaches in

@@ -220,9 +220,10 @@ fn rebuilt(before: &str, after: &str, api: &str) -> BuildResult {
     build(&consumer_dir).unwrap_or_else(|error| panic!("{api}\n{error}"))
 }
 
-/// A constant of the dependency's is reached however the consumer names it.
+/// A constant of the dependency's counts by what the consumer does with it,
+/// however it names it.
 #[test]
-fn a_dependencys_constant_is_reached_by_any_name() {
+fn a_dependencys_constant_counts_by_the_consumers_use_of_it() {
     let short = "validator Short for string {\n    most: u32 = 1\n    validate {\n        assert(value.length <= params.most, \"too long\")\n    }\n}\n";
     for (uses, name) in [
         ("", "shared_types::models::MAX"),
@@ -231,20 +232,20 @@ fn a_dependencys_constant_is_reached_by_any_name() {
         ("use shared_types::models::MAX", "MAX"),
         ("use shared_types::models::MAX as MOST", "MOST"),
     ] {
-        for doc in [
-            format!("@validators = [Short(most = {name})]\n    text: char[max 9]"),
-            format!("size: u32 = {name}"),
-        ] {
+        let bump = |doc: &str| {
             let api = format!("{uses}\n\n{short}\nstruct Doc {{\n    {doc}\n}}\n");
-            let built = rebuilt("const MAX: u32 = 8\n", "const MAX: u32 = 4\n", &api);
-            // How much it counts for is another matter (core#392).
-            assert_ne!(built.release_bump, VersionBump::None, "{api}");
-        }
+            rebuilt("const MAX: u32 = 8\n", "const MAX: u32 = 4\n", &api).release_bump
+        };
+        // A text of 6 characters was accepted, and no longer is.
+        let argument = format!("@validators = [Short(most = {name})]\n    text: char[max 9]");
+        assert_eq!(bump(&argument), VersionBump::Major, "`{name}`, a validator's argument");
+        let default = format!("size: u32 = {name}");
+        assert_eq!(bump(&default), VersionBump::Patch, "`{name}`, a default");
     }
 }
 
-/// A constant of the dependency's counts by what the dependency's own schemas
-/// do with it, where the consumer reaches those.
+/// And by what the dependency's own schemas do with it, where the consumer
+/// reaches those.
 #[test]
 fn a_dependencys_constant_counts_by_its_own_use_of_it() {
     let models = |max: u32| {
@@ -291,10 +292,7 @@ fn a_dependency_is_reached_through_another() {
     depends("consumer", &[("shared_types", "../shared-types"), ("base", "../base")]);
     let consumer = workspace.path().join("consumer");
 
-    // How much a constant's new value counts for is another matter (core#392).
-    for (reaches, changed, at_least) in
-        [("Thing", ("bool", 8), VersionBump::Major), ("Text", ("u64", 4), VersionBump::Minor)]
-    {
+    for (reaches, changed) in [("Thing", ("bool", 8)), ("Text", ("u64", 4))] {
         base("u64", 8);
         write("consumer/src/api.ids", &CONSUMER_SCHEMA.replace("Thing", reaches));
         build(&consumer).unwrap();
@@ -303,7 +301,106 @@ fn a_dependency_is_reached_through_another() {
         let built = build(&consumer).unwrap();
         let names: Vec<&str> = built.dependency_changes.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["base"], "`{reaches}`");
-        assert!(built.release_bump >= at_least, "`{reaches}`: {:?}", built.release_bump);
+        assert_eq!(built.release_bump, VersionBump::Major, "`{reaches}`");
+    }
+}
+
+/// A schema the dependency renamed, with the consumer following it, is the
+/// dependency's change: what the consumer uses of it is what it was.
+#[test]
+fn a_schema_a_dependency_renamed_has_what_it_had() {
+    use comline_core::compat;
+
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n\nerror Failed {\n    message = \"failed\"\n    thing: Thing\n}\n\nstruct Unused {\n    id: u64\n}\n");
+    let api = |schema: &str| {
+        format!(
+            "use shared_types::{schema}::{{Thing, Failed}}\n\nstruct Doc {{\n    thing: Thing\n}}\n\nprotocol Api {{\n    function get(id: u64) -> Doc ! Failed;\n}}\n"
+        )
+    };
+    write_consumer(&consumer_dir, &api("models"));
+    build(&consumer_dir).unwrap();
+    comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+    // What the consumer doesn't reach can change with it.
+    let models = fs::read_to_string(dep_dir.join("src/models.ids")).unwrap();
+    fs::write(dep_dir.join("src/things.ids"), models.replace("Unused", "Another")).unwrap();
+    fs::remove_file(dep_dir.join("src/models.ids")).unwrap();
+    write_consumer(&consumer_dir, &api("things"));
+    let built = build(&consumer_dir).unwrap();
+
+    let own = built.schema_changes.unwrap_or_default();
+    assert!(own.is_empty(), "{own:?}");
+    let [dependency] = built.dependency_changes.as_slice() else { panic!("{:?}", built.dependency_changes) };
+    assert!(
+        matches!(
+            dependency.changes.breaking_changes.as_slice(),
+            [BreakingChange::RenamedNamespace { old_name, new_name }]
+                if old_name == "shared_types::models" && new_name == "shared_types::things"
+        ) && dependency.changes.new_features.is_empty(),
+        "{dependency:?}"
+    );
+    // Its name isn't on the wire.
+    let facts = compat::facts(&consumer_dir, None).unwrap();
+    assert_eq!(facts.protocols[0].line, "0.1.0");
+}
+
+/// A dependency's schemas can be named like its package. What the consumer's
+/// copy of its error names is the package's `words` then too, not the `words`
+/// in the folder of its name.
+#[test]
+fn a_change_to_a_dependencys_error_is_seen_whatever_its_schemas_are_called() {
+    for folder in ["other", "shared_types"] {
+        let workspace = TempDir::new().unwrap();
+        let dep_dir = workspace.path().join("shared-types");
+        let consumer_dir = workspace.path().join("consumer");
+        let words = |of: &str, target: &str| {
+            fs::create_dir_all(dep_dir.join("src").join(of)).unwrap();
+            fs::write(dep_dir.join("src").join(of).join("words.ids"), format!("type Word = {target}\n")).unwrap();
+        };
+        write_dependency(&dep_dir, "use package::words\n\nerror Failed {\n    message = \"failed\"\n    word: words::Word\n}\n");
+        words("", "char[max 8]");
+        words(folder, "u64");
+        write_consumer(&consumer_dir, "protocol Api {\n    function get(id: u64) -> u64 ! shared_types::models::Failed;\n}\n");
+        build(&consumer_dir).unwrap();
+        comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+        words("", "char[max 9]");
+        let own = build(&consumer_dir).unwrap().schema_changes.unwrap_or_default();
+        assert!(
+            matches!(own.breaking_changes.as_slice(), [BreakingChange::ChangedFieldType { .. }]),
+            "beside `{folder}`: {own:?}"
+        );
+    }
+}
+
+/// One the consumer reaches nothing of can be called anything.
+#[test]
+fn a_schema_out_of_reach_can_be_renamed() {
+    let workspace = TempDir::new().unwrap();
+    let dep_dir = workspace.path().join("shared-types");
+    let consumer_dir = workspace.path().join("consumer");
+    write_dependency(&dep_dir, "struct Thing {\n    id: u64\n}\n");
+    fs::write(dep_dir.join("src/internal.ids"), "struct Hidden {\n    id: u64\n}\n").unwrap();
+    write_consumer(&consumer_dir, CONSUMER_SCHEMA);
+    build(&consumer_dir).unwrap();
+    comline_core::package::build::release(&consumer_dir, &Default::default()).unwrap();
+
+    fs::rename(dep_dir.join("src/internal.ids"), dep_dir.join("src/hidden.ids")).unwrap();
+    let built = build(&consumer_dir).unwrap();
+    assert!(built.dependency_changes.is_empty(), "{:?}", built.dependency_changes);
+    assert_eq!(built.release_bump, VersionBump::None);
+}
+
+/// The type a dependency's alias stands for is the same written either way.
+#[test]
+fn a_dependencys_alias_for_a_type_is_that_type() {
+    let thing = |id: &str| format!("type Id = u64\n\nstruct Thing {{\n    id: {id}\n}}\n");
+    for (before, after) in [("u64", "Id"), ("Id", "u64"), ("Id", "package::models::Id")] {
+        let built = rebuilt(&thing(before), &thing(after), CONSUMER_SCHEMA);
+        assert!(built.release_bump <= VersionBump::Patch, "`{before}` to `{after}`: {:?}", built.dependency_changes);
     }
 }
 

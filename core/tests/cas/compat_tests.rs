@@ -686,6 +686,10 @@ fn a_thrown_error_an_older_core_stored_is_read_in_its_own_schema() {
     stored_by_an_older_core(dir.path(), "common::Data", "Data");
 
     assert_eq!(shape(&facts(dir.path()), "Users"), shape(&released, "Users"));
+    // And a build on top of it finds nothing changed.
+    let built = build(dir.path()).unwrap();
+    assert_eq!(built.release_bump, VersionBump::None, "{:?}", built.schema_changes);
+    assert_eq!(line(&facts(dir.path()), "Users"), "0.1.0");
 }
 
 /// An error travels by its number in the schema that throws it, whatever else
@@ -1088,6 +1092,43 @@ fn schemas(dir: &Path, sources: &[(&str, &str)]) {
 /// A schema with the `use`s `uses`, whose protocol `Users` answers with `user`.
 fn users(uses: &str, user: &str) -> String {
     format!("{uses}\n\nprotocol Users {{\n    function get(id: u64) -> {user};\n}}\n")
+}
+
+#[test]
+fn a_line_moves_when_a_name_leads_elsewhere_and_not_when_it_is_written_another_way() {
+    // The line when `api` is released as `before` and then built as `after`.
+    let line_after = |before: &str, after: &str| {
+        let dir = package_of(&[("one", ONE), ("other", OTHER), ("api", before)]);
+        build(dir.path()).unwrap();
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        schemas(dir.path(), &[("api", after)]);
+        build(dir.path()).unwrap();
+        assert_reproducible(dir.path());
+        line(&facts(dir.path()), "Users")
+    };
+    // What the protocol writes stays, and is something else.
+    for (uses, user) in [
+        ("use package::one::User", "User"),
+        ("use package::one::User as Person", "Person"),
+        ("use package::one as people", "people::User"),
+        ("use package::one::*", "User"),
+        ("use package::one::Failed", "u64 ! Failed"),
+        ("use package::one::Failed as Late", "u64 ! Late"),
+    ] {
+        let before = users(uses, user);
+        let after = before.replace("package::one", "package::other");
+        assert_eq!(line_after(&before, &after), "0.2.0", "{uses}");
+    }
+
+    // And the other way around.
+    let bare = users("use package::one::User", "User");
+    for (uses, user) in [
+        ("", "package::one::User"),
+        ("use package::one", "one::User"),
+        ("use package::one::User as Person", "Person"),
+    ] {
+        assert_eq!(line_after(&bare, &users(uses, user)), "0.1.0", "{uses}");
+    }
 }
 
 #[test]

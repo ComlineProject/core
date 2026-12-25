@@ -27,7 +27,7 @@ fn compile_with(config: &str, schemas: &[(&str, &str)]) -> Result<ProjectContext
     sources.compile().map_err(|e| e.to_string())
 }
 
-fn compile(schemas: &[(&str, &str)]) -> Result<ProjectContext, String> {
+pub(super) fn compile(schemas: &[(&str, &str)]) -> Result<ProjectContext, String> {
     compile_with(CONFIG, schemas)
 }
 
@@ -104,7 +104,7 @@ fn slots(units: &[FrozenUnit]) -> Vec<(String, Option<String>, u16)> {
 
 /// The ways to write the item `$name` of the schema `$from`, by what the schema
 /// `use`s: the `use`, what is written, and what it freezes as.
-fn spellings(from: &str, name: &str) -> Vec<(String, String, String)> {
+pub(super) fn spellings(from: &str, name: &str) -> Vec<(String, String, String)> {
     let path = format!("{from}::{name}");
     let spelling = |uses: &str, written: &str, frozen: &str| {
         (uses.to_string(), written.to_string(), frozen.to_string())
@@ -151,7 +151,7 @@ fn refused(from: &str, name: &str) -> Vec<(String, String, &'static str)> {
 
 /// A schema that writes the constant `name` in each place one can be, after
 /// `uses`.
-fn constant_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
+pub(super) fn constant_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
     vec![
         ("a maximum", format!("{uses}\n\nstruct Doc {{\n    data: char[max {name}]\n}}\n")),
         ("a length", format!("{uses}\n\nstruct Doc {{\n    data: u8[{name}]\n}}\n")),
@@ -166,6 +166,10 @@ fn constant_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
             format!("{uses}\n\nstruct Doc {{\n    @validators = [Ours(most = {name})]\n    data: char[max 9]\n}}\n\nvalidator Ours for string {{\n    most: u32\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
         ),
         (
+            "an alias's validator",
+            format!("{uses}\n\n@validators = [Ours(most = {name})]\ntype Text = char[max 9]\n\nvalidator Ours for string {{\n    most: u32\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
+        ),
+        (
             "a parameter's default",
             format!("{uses}\n\nvalidator Ours for string {{\n    most: u32 = {name}\n    validate {{\n        assert(value.length <= params.most, \"x\")\n    }}\n}}\n"),
         ),
@@ -173,7 +177,7 @@ fn constant_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
 }
 
 /// The same, of a validator.
-fn validator_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
+pub(super) fn validator_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
     vec![
         (
             "a field",
@@ -191,7 +195,7 @@ fn validator_places(uses: &str, name: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn thrower(uses: &str, thrown: &str) -> String {
+pub(super) fn thrower(uses: &str, thrown: &str) -> String {
     format!("{uses}\n\nprotocol P {{\n    function f(id: u64) -> u64 ! {thrown};\n}}\n")
 }
 
