@@ -1225,11 +1225,16 @@ impl<'a, 'i> Builder<'a, 'i> {
                     None => Declared::Struct(fields),
                 }
             }
-            FrozenUnit::Error(unit_items::Error { fields, ordinal, name, .. }) => Declared::Error {
-                ordinal: *ordinal,
-                name: name.clone(),
-                fields: self.fields(fields, from, depth),
-            },
+            // The number `from` throws it by, and what it holds where it is
+            // declared.
+            FrozenUnit::Error(error) => {
+                let (schema, declared) = self.index.resolver.declared_error(from, error);
+                Declared::Error {
+                    ordinal: error.ordinal,
+                    name: error.name.clone(),
+                    fields: self.fields(&declared.fields, schema, depth),
+                }
+            }
             FrozenUnit::Enum(unit_items::Enum { variants, .. }) => {
                 let mut names: Vec<String> = variants
                     .iter()
