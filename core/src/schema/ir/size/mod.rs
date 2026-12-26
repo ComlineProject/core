@@ -139,7 +139,7 @@ pub fn witnesses<L: Lookup>(
     budget: usize,
 ) -> Option<Witnesses> {
     let size = run(rules, lookup, Some(budget), |walk| walk.size(ty, scope))?;
-    Some(Witnesses { min: size.min_witness()?.clone(), max: size.max_witness().cloned() })
+    Some(Witnesses { min: size.min_witness()?, max: size.max_witness() })
 }
 
 /// What can't be sized, as opposed to what has no value.

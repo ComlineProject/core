@@ -466,6 +466,20 @@ fn a_witness_is_left_out_where_there_is_nothing_to_build() {
 }
 
 #[test]
+fn only_the_witnesses_that_are_kept_are_built() {
+    // Each array is within the budget and the whole isn't, at any level: built
+    // for each part, the largest values took gigabytes (runtime#127).
+    let wide = |name: &str, ty: TypeRef| {
+        let names: Vec<String> = (0..20).map(|i| format!("f{i}")).collect();
+        structure(name, names.iter().map(|n| field(n, ty.clone(), false)).collect(), None)
+    };
+    let units = schema("test", vec![wide("Inner", array(prim(P::U64), None, Some(200_000))), wide("Outer", named("Inner"))]);
+    let got = witnesses(&named("Outer"), json(), &among([units.as_slice()]), 0, 1 << 18).unwrap();
+    assert_eq!(got.max, None);
+    assert_eq!(got.min["struct"]["fields"][19][1]["struct"]["fields"][19], json!(["f19", { "array": [] }]));
+}
+
+#[test]
 fn a_witness_follows_the_range_of_what_it_holds() {
     // A struct of an optional string and a fixed array: the witnesses are built
     // by the code that computes the range, so a count in one is the count in the other.

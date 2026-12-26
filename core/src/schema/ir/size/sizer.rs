@@ -9,9 +9,10 @@
 //! the range says.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use comline_catalog::{Body, EnumTag, Header, Primitive, Sizes};
-use serde_json::{json, Number, Value};
+use serde_json::{json, Map, Number, Value};
 
 use super::Range;
 
@@ -31,11 +32,64 @@ fn counted(header: &Header) -> bool {
     matches!(header, Header::VarintLeb128 | Header::MsgpackStr | Header::MsgpackArray)
 }
 
+/// A witness as it is known while the type is walked: how to build it, not the
+/// value. Each part of a type has its own, and most are in no witness that is
+/// kept (what holds them is over the budget, or has no largest value). Built
+/// one by one, they took gigabytes for a type of a few large arrays.
 #[derive(Debug, Clone)]
 struct Witness {
-    value: Value,
-    /// What building it took: a node each, and a character each.
+    plan: Rc<Plan>,
+    /// What building it takes: a node each, and a character each.
     cost: usize,
+}
+
+/// How a [`Witness`] is built, from those of what it holds.
+#[derive(Debug)]
+enum Plan {
+    /// A small value, as it is.
+    Value(Value),
+    /// A string of one character, repeated.
+    Text(char, usize),
+    /// So many of one item, as an `array` or a `tuple`.
+    Repeat { key: &'static str, item: Witness, count: usize },
+    /// An option with a value.
+    Present(Witness),
+    Struct { name: String, fields: Vec<(String, Witness)> },
+}
+
+impl Witness {
+    /// The value, in the specification's typed notation.
+    fn build(&self) -> Value {
+        match &*self.plan {
+            Plan::Value(value) => value.clone(),
+            Plan::Text(c, chars) => json!({ "string": c.to_string().repeat(*chars) }),
+            Plan::Repeat { key, item, count } => {
+                let items = match count {
+                    0 => vec![],
+                    _ => vec![item.build(); *count],
+                };
+                object(key, Value::Array(items))
+            }
+            Plan::Present(item) => object("option", item.build()),
+            Plan::Struct { name, fields } => {
+                let fields = fields
+                    .iter()
+                    .map(|(field, w)| Value::Array(vec![Value::String(field.clone()), w.build()]))
+                    .collect();
+                let mut body = Map::new();
+                body.insert("name".into(), Value::String(name.clone()));
+                body.insert("fields".into(), Value::Array(fields));
+                object("struct", Value::Object(body))
+            }
+        }
+    }
+}
+
+/// `{ key: value }`. `json!` would copy `value`.
+fn object(key: &str, value: Value) -> Value {
+    let mut out = Map::new();
+    out.insert(key.into(), value);
+    Value::Object(out)
 }
 
 /// What a type takes: the range, and the witnesses where they were asked for.
@@ -47,12 +101,14 @@ pub(super) struct Size {
 }
 
 impl Size {
-    pub fn min_witness(&self) -> Option<&Value> {
-        self.min_witness.as_ref().map(|w| &w.value)
+    /// The least witness, built.
+    pub fn min_witness(&self) -> Option<Value> {
+        self.min_witness.as_ref().map(Witness::build)
     }
 
-    pub fn max_witness(&self) -> Option<&Value> {
-        self.max_witness.as_ref().map(|w| &w.value)
+    /// The most one, built.
+    pub fn max_witness(&self) -> Option<Value> {
+        self.max_witness.as_ref().map(Witness::build)
     }
 
     fn bare(min: u64, max: Option<u64>, upper_bound: bool) -> Self {
@@ -85,8 +141,13 @@ impl<'r> Sizer<'r> {
     }
 
     /// A witness, kept only if it is within the budget.
-    fn keep(&self, value: Value, cost: usize) -> Option<Witness> {
-        (cost <= self.budget?).then_some(Witness { value, cost })
+    fn keep(&self, plan: Plan, cost: usize) -> Option<Witness> {
+        (cost <= self.budget?).then(|| Witness { plan: Rc::new(plan), cost })
+    }
+
+    /// A small value, as a witness: a node.
+    fn value(&self, value: Value) -> Option<Witness> {
+        self.keep(Plan::Value(value), 1)
     }
 
     /// A type that has to contain itself, with no `@max_depth` to end it:
@@ -100,9 +161,9 @@ impl<'r> Sizer<'r> {
         let mut size = Size::bare(width.min, Some(width.max), width.upper_bound);
         if self.wants_witnesses() {
             let (min, max) = scalar_witnesses(primitive, self.rules.string.body);
-            size.min_witness = self.keep(min, 1);
+            size.min_witness = self.value(min);
             // A bound no value reaches has no witness.
-            size.max_witness = if width.upper_bound { None } else { self.keep(max, 1) };
+            size.max_witness = if width.upper_bound { None } else { self.value(max) };
         }
         size
     }
@@ -146,10 +207,7 @@ impl<'r> Sizer<'r> {
 
     fn string_witness(&self, c: char, chars: u64) -> Option<Witness> {
         let chars = usize::try_from(chars).ok()?;
-        if chars > self.budget? {
-            return None;
-        }
-        self.keep(json!({ "string": c.to_string().repeat(chars) }), chars.max(1))
+        self.keep(Plan::Text(c, chars), chars.max(1))
     }
 
     /// `T[]` (`max` `None`) or `T[max N]`. `item` is `None` where no value of
@@ -184,7 +242,7 @@ impl<'r> Sizer<'r> {
             let bytes = header.len(0);
             let mut size = Size::bare(bytes, Some(bytes), false);
             if self.wants_witnesses() {
-                size.min_witness = self.keep(json!({ key: [] }), 1);
+                size.min_witness = self.value(json!({ key: [] }));
                 size.max_witness = size.min_witness.clone();
             }
             size
@@ -225,7 +283,7 @@ impl<'r> Sizer<'r> {
         let rule = &self.rules.option;
         let absent = |size: &mut Size| {
             if self.wants_witnesses() {
-                size.min_witness = self.keep(json!({ "option": null }), 1);
+                size.min_witness = self.value(json!({ "option": null }));
                 size.max_witness = size.min_witness.clone();
             }
         };
@@ -243,16 +301,16 @@ impl<'r> Sizer<'r> {
         if self.wants_witnesses() {
             let present = |w: Option<&Witness>| {
                 let w = w?;
-                self.keep(json!({ "option": w.value }), w.cost + 1)
+                self.keep(Plan::Present(w.clone()), w.cost + 1)
             };
             size.min_witness = if rule.none <= some_min {
-                self.keep(json!({ "option": null }), 1)
+                self.value(json!({ "option": null }))
             } else {
                 present(item.min_witness.as_ref())
             };
             size.max_witness = match (some_max, size.range.upper_bound) {
                 (_, true) | (None, _) => None,
-                (Some(m), false) if rule.none >= m => self.keep(json!({ "option": null }), 1),
+                (Some(m), false) if rule.none >= m => self.value(json!({ "option": null })),
                 (Some(_), false) => present(item.max_witness.as_ref()),
             };
         }
@@ -284,13 +342,13 @@ impl<'r> Sizer<'r> {
         if self.wants_witnesses() {
             let build = |pick: fn(&Size) -> Option<&Witness>| {
                 let mut cost = 1;
-                let mut values = Vec::with_capacity(items.len());
+                let mut parts = Vec::with_capacity(items.len());
                 for (field, s) in &items {
                     let w = pick(s)?;
                     cost += w.cost;
-                    values.push(json!([field, w.value]));
+                    parts.push((field.to_string(), w.clone()));
                 }
-                self.keep(json!({ "struct": { "name": name, "fields": values } }), cost)
+                self.keep(Plan::Struct { name: name.to_string(), fields: parts }, cost)
             };
             size.min_witness = build(|s| s.min_witness.as_ref());
             size.max_witness = if max.is_some() && !upper_bound { build(|s| s.max_witness.as_ref()) } else { None };
@@ -315,7 +373,7 @@ impl<'r> Sizer<'r> {
         if self.wants_witnesses() {
             let variant = |at: usize| {
                 let value = json!({ "unit_variant": { "enum": name, "index": at, "variant": variants[at] } });
-                self.keep(value, 1)
+                self.value(value)
             };
             size.min_witness = variant(widths.iter().position(|w| *w == min)?);
             size.max_witness = variant(widths.iter().position(|w| *w == max)?);
@@ -325,15 +383,11 @@ impl<'r> Sizer<'r> {
 }
 
 /// `count` of `item` as an array (`key` `array`) or a tuple.
-fn repeat(sizer: &Sizer, key: &str, item: Option<&Witness>, count: u64) -> Option<Witness> {
+fn repeat(sizer: &Sizer, key: &'static str, item: Option<&Witness>, count: u64) -> Option<Witness> {
     let item = item?;
     let count = usize::try_from(count).ok()?;
     let cost = item.cost.checked_mul(count)?.checked_add(1)?;
-    if cost > sizer.budget? {
-        return None;
-    }
-    let items = vec![item.value.clone(); count];
-    sizer.keep(json!({ key: items }), cost)
+    sizer.keep(Plan::Repeat { key, item: item.clone(), count }, cost)
 }
 
 /// The least and the most bytes one value of a primitive takes, as a value:

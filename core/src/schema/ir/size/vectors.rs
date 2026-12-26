@@ -308,13 +308,13 @@ fn check(file: &str, count: usize) {
 
         // Witnesses: a least, and a most where the case has one.
         let min = size.min_witness().unwrap_or_else(|| panic!("{id}: no min witness"));
-        assert!(conforms(min, &case.ty, None), "{id}: min witness {min}");
+        assert!(conforms(&min, &case.ty, None), "{id}: min witness {min}");
         assert_eq!(size.max_witness().is_some(), case.has_max_witness, "{id}: max witness");
         if let Some(max) = size.max_witness() {
-            assert!(conforms(max, &case.ty, None), "{id}: max witness {max}");
+            assert!(conforms(&max, &case.ty, None), "{id}: max witness {max}");
         }
         if case.range.min < case.range.max.unwrap_or(u64::MAX) {
-            assert_ne!(Some(min), size.max_witness(), "{id}: both witnesses are one value");
+            assert_ne!(Some(&min), size.max_witness().as_ref(), "{id}: both witnesses are one value");
         }
 
         // A primitive: the case measures the very values core builds.
@@ -322,9 +322,9 @@ fn check(file: &str, count: usize) {
             let measured = |value: &Value| {
                 case.witnesses.iter().find(|(v, _)| v == value).map(|(_, bytes)| *bytes)
             };
-            assert_eq!(measured(min), Some(case.range.min as usize), "{id}: the case doesn't measure {min} as its least");
+            assert_eq!(measured(&min), Some(case.range.min as usize), "{id}: the case doesn't measure {min} as its least");
             if let Some(max) = size.max_witness() {
-                assert_eq!(measured(max), case.range.max.map(|m| m as usize), "{id}: the case doesn't measure {max} as its most");
+                assert_eq!(measured(&max), case.range.max.map(|m| m as usize), "{id}: the case doesn't measure {max} as its most");
             }
         }
     }
