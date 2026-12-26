@@ -338,6 +338,48 @@ fn a_bad_manifest_is_an_error_rather_than_a_panic() {
 }
 
 #[test]
+fn a_language_takes_the_generator_it_was_proven_with_and_nothing_else() {
+    let interpret = |entry: &str| {
+        let source = format!(
+            "congregation proven\nspecification_version = 1\n\
+             code_generation = {{ languages = {{ rust#1.85.0 = {entry} }} }}\n"
+        );
+        let context = ProjectInterpreter::from_config_source(&source)
+            .unwrap_or_else(|e| panic!("{entry:?} should still parse: {e}"));
+        comline_core::package::config::ir::interpreter::interpret::interpret_context(&context, None)
+            .map_err(|e| e.to_string())
+    };
+    let hash = format!("blake3:{}", "0a".repeat(32));
+    let generator = |name: &str, version: &str, hash: &str| {
+        format!("{{ generator = {{ name = \"{name}\" version = \"{version}\" hash = \"{hash}\" }} }}")
+    };
+
+    for whole in ["{}", &generator("comline/rust", "0.3.0", &hash), &generator("acme/my-rust2", "1.0.0-rc.1", &hash)] {
+        interpret(whole).unwrap_or_else(|e| panic!("{whole}: {e}"));
+    }
+
+    for (entry, expected) in [
+        ("{ output = \"gen\" }".to_string(), "takes only `generator` (got `output`)"),
+        ("{ generator = \"comline/rust\" }".into(), "should be a dictionary"),
+        ("{ generator = { name = \"comline/rust\" version = \"0.3.0\" } }".into(), "needs a `hash`"),
+        ("{ generator = { name = \"a/b\" url = \"x\" } }".into(), "has a `url`"),
+        ("{ generator = { name = \"a/b\" name = \"a/c\" } }".into(), "has `name` twice"),
+        ("{ generator = { name = 3 } }".into(), "`name` that isn't a string"),
+        (generator("rust", "0.3.0", &hash), "`name` like `comline/rust`"),
+        (generator("Comline/rust", "0.3.0", &hash), "`name` like `comline/rust`"),
+        (generator("comline/rust", "0.3", &hash), "exact `version`"),
+        (generator("comline/rust", "^0.3.0", &hash), "exact `version`"),
+        (generator("comline/rust", "0.3.0", &hash[7..]), "64 lowercase hex digits"),
+        (generator("comline/rust", "0.3.0", &hash.to_uppercase()), "64 lowercase hex digits"),
+        (generator("comline/rust", "0.3.0", "blake3:0a"), "64 lowercase hex digits"),
+    ] {
+        let text = interpret(&entry).err().unwrap_or_else(|| panic!("{entry} should be an error"));
+        assert!(text.contains("code_generation.languages.rust#1.85.0"), "{entry}: {text}");
+        assert!(text.contains(expected), "{entry}: expected {expected:?} in {text:?}");
+    }
+}
+
+#[test]
 fn a_config_without_a_known_edition_is_refused_where_its_read() {
     for fragment in ["", "specification_version = \"one\"\n", "specification_version = 0\n"] {
         let source = format!("congregation bad\n{fragment}");

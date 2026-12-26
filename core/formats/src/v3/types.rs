@@ -423,6 +423,17 @@ pub struct Dependency {
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct LanguageDetails {
     pub name: String,
+    /// Row 3.27.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<ProvenGenerator>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct ProvenGenerator {
+    pub name: String,
+    pub version: String,
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

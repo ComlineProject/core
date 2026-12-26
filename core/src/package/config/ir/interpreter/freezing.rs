@@ -4,7 +4,7 @@
 use crate::package::config::idl::grammar::{Assignment, BooleanLiteral, Value};
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::{
-    Dependency, FrozenUnit, LanguageDetails, PublishRegistry, RegistryKind,
+    Dependency, FrozenUnit, LanguageDetails, ProvenGenerator, PublishRegistry, RegistryKind,
 };
 
 // External Uses
@@ -608,7 +608,7 @@ fn interpret_wire_mapping(
     })
 }
 
-fn interpret_assignment_code_generation(
+pub(crate) fn interpret_assignment_code_generation(
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
     let mut languages = vec![];
@@ -635,21 +635,33 @@ fn interpret_assignment_code_generation(
                         .into())
                     };
 
-                    // A declared language takes no options, it is just a
-                    // capability declaration. Output location and which package
-                    // versions to generate are consumer-side config, not the
-                    // congregation. Write `{} = {{}}`.
-                    if let Some(detail) = details.assignments.first() {
+                    // A capability declaration, and what proved it. Output
+                    // location and which package versions to generate are
+                    // consumer-side config, not the congregation.
+                    let mut generator = None;
+                    for detail in &details.assignments {
                         let detail_key = detail.key.text();
-                        return Err(format!(
-                            "`code_generation.languages.{lang_name}` takes no options \
-                             (got `{detail_key}`); write `{lang_name} = {{}}`"
-                        )
-                        .into());
+                        if detail_key != "generator" {
+                            return Err(format!(
+                                "`code_generation.languages.{lang_name}` takes only `generator` \
+                                 (got `{detail_key}`); for none, write `{lang_name} = {{}}`"
+                            )
+                            .into());
+                        }
+                        let proven = proven_generator(&detail.value.value).map_err(|why| {
+                            format!("`code_generation.languages.{lang_name}.generator` {why}")
+                        })?;
+                        if generator.replace(proven).is_some() {
+                            return Err(format!(
+                                "`code_generation.languages.{lang_name}.generator` is set twice"
+                            )
+                            .into());
+                        }
                     }
 
                     languages.push(FrozenUnit::CodeGeneration(LanguageDetails {
                         name: lang_name,
+                        generator,
                     }));
                 }
             }
@@ -660,6 +672,41 @@ fn interpret_assignment_code_generation(
     }
 
     Ok(languages)
+}
+
+/// `{ name = "comline/rust" version = "0.3.0" hash = "blake3:..." }`, all three
+/// required. Only their form is checked: whether there is such a generator, and
+/// whether it can generate the language, is for what runs it to say.
+fn proven_generator(value: &Value) -> Result<ProvenGenerator, String> {
+    use crate::package::config::dependency::strip_quotes;
+    let Value::Dictionary(dictionary) = value else {
+        return Err("should be a dictionary with a `name`, a `version` and a `hash`".into());
+    };
+    let (mut name, mut version, mut hash) = (None, None, None);
+    for field in &dictionary.assignments {
+        let key = field.value.key.text();
+        let Value::String(text) = &field.value.value else {
+            return Err(format!("has a `{key}` that isn't a string"));
+        };
+        let slot = match key.as_str() {
+            "name" => &mut name,
+            "version" => &mut version,
+            "hash" => &mut hash,
+            other => {
+                return Err(format!("has a `{other}`: expected `name`, `version` or `hash`"))
+            }
+        };
+        if slot.replace(strip_quotes(&text.value)).is_some() {
+            return Err(format!("has `{key}` twice"));
+        }
+    }
+    let proven = ProvenGenerator {
+        name: name.ok_or("needs a `name`")?,
+        version: version.ok_or("needs a `version`")?,
+        hash: hash.ok_or("needs a `hash`")?,
+    };
+    proven.check()?;
+    Ok(proven)
 }
 
 fn interpret_assigment_publish_registries(

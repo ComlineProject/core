@@ -122,6 +122,60 @@ pub struct Dependency {
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub struct LanguageDetails {
     pub name: String,
+    /// `generator = { ... }`: the generator the package was proven with for
+    /// this language. Left out when it names none, so such a package keeps
+    /// its IR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<ProvenGenerator>,
+}
+
+/// The exact generator a declared language was proven with, a component
+/// (`comline/rust`). It says what the author ran, not what a consumer has to:
+/// that is a consumer's own choice. Where to download it from isn't part of
+/// it, as for a dependency's sources.
+#[derive(Deserialize, Serialize)]
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct ProvenGenerator {
+    /// `<owner>/<name>`.
+    pub name: String,
+    /// An exact version, `0.3.0`.
+    pub version: String,
+    /// The component file's hash, `blake3:<64 hex digits>`.
+    pub hash: String,
+}
+
+impl ProvenGenerator {
+    /// Whether each part has the form a component's has, in the words that
+    /// follow what names the entry: "needs a `version` ...".
+    pub fn check(&self) -> Result<(), String> {
+        // Lowercase only, so two names never differ by case alone.
+        let part = |p: &str| {
+            p.starts_with(|c: char| c.is_ascii_lowercase())
+                && !p.ends_with('-')
+                && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        if !self.name.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name)) {
+            return Err(format!(
+                "needs a `name` like `comline/rust`, `<owner>/<name>` in lowercase letters, \
+                 digits and `-` (got `{}`)",
+                self.name
+            ));
+        }
+        if semver::Version::parse(&self.version).is_err() {
+            return Err(format!(
+                "needs an exact `version` like `0.3.0` (got `{}`)",
+                self.version
+            ));
+        }
+        let digits = self.hash.strip_prefix("blake3:").unwrap_or_default();
+        if digits.len() != 64 || !digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(format!(
+                "needs a `hash` that is `blake3:` and 64 lowercase hex digits (got `{}`)",
+                self.hash
+            ));
+        }
+        Ok(())
+    }
 }
 
 // TODO: Optimization might be possible here, and for other structures

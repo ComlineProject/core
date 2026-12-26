@@ -200,16 +200,49 @@ pub fn keys() -> Vec<ConfigKey> {
             "languages",
             "Targets this package can generate, checked by the generators",
             "The `language#version` targets this package declares it can generate. \
-             Each entry's value must be an empty dict (`lang#ver = {}`: it takes no options). \
-             A target is checked against the generators the CLI has when the package is generated, \
+             Each entry's value is an empty dict (`lang#ver = {}`) or names the generator it was \
+             proven with. A target is checked against the generators the CLI has when the package is generated, \
              not here."
                 .into(),
             ConfigShape::Map(Box::new(dictionary_entry(
                 "<language>#<version>",
-                "A target, taking no options",
-                "A language and the version of its generator, written `rust#1.70.0`. The value is \
-                 `{}`: a declared target takes no options.",
-                vec![],
+                "A target, and the generator it was proven with",
+                "A language and the oldest version of it the output supports, written \
+                 `rust#1.70.0`. The value is `{}`, or names the `generator` the package was \
+                 proven with.",
+                vec![ConfigKey::new(
+                    "generator",
+                    "The exact generator this target was proven with",
+                    "The exact generator the package was proven with for this target. It is part \
+                     of the package, so naming another is a patch change. It says what the author \
+                     ran, and a consumer may use another one. Without it, nothing is said."
+                        .into(),
+                    ConfigShape::Dictionary(vec![
+                        ConfigKey::new(
+                            "name",
+                            "The generator's name",
+                            "The generator's name, `<owner>/<name>`, like `comline/rust`.".into(),
+                            ConfigShape::String,
+                        )
+                        .required(),
+                        ConfigKey::new(
+                            "version",
+                            "The generator's exact version",
+                            "The generator's exact version, like `0.3.0`.".into(),
+                            ConfigShape::String,
+                        )
+                        .required(),
+                        ConfigKey::new(
+                            "hash",
+                            "The hash of the generator's file",
+                            "The hash of the generator's `.wasm` file: `blake3:` and 64 lowercase \
+                             hex digits."
+                                .into(),
+                            ConfigShape::String,
+                        )
+                        .required(),
+                    ]),
+                )],
             ))),
         )],
     );
@@ -686,6 +719,11 @@ mod reader_tests {
             ConfigShape::String => vec![match path {
                 "id" => format!("\"{}\"", "0123456789abcdef".repeat(2)),
                 "wire.declares.<name>@<number>.profile" => "\"profiles/comline.packed@1.json\"".into(),
+                "code_generation.languages.<language>#<version>.generator.name" => "\"comline/rust\"".into(),
+                "code_generation.languages.<language>#<version>.generator.version" => "\"0.3.0\"".into(),
+                "code_generation.languages.<language>#<version>.generator.hash" => {
+                    format!("\"blake3:{}\"", "0123456789abcdef".repeat(4))
+                }
                 _ => "\"text\"".into(),
             }],
             // `comline.handshake@1` takes no parameters, which the dictionary writes.

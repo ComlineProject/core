@@ -198,3 +198,10 @@ commit = "core#389"
 date = "2026-12-25"
 added = "no field: the older `import` declaration is gone from the language, so the path of an `Import` is always the resolved one"
 absent = "for an `import`, the path as it was written, `package::` included, and never checked: it may name nothing"
+
+[[row]]
+id = "3.27"
+commit = "core#426"
+date = "2026-12-27"
+added = "`CodeGeneration.generator`: the generator a declared language was proven with, its `name`, `version` and `hash`"
+absent = "unknown: the package doesn't say what it was proven with, if anything"
