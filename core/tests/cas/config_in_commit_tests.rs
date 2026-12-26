@@ -92,6 +92,49 @@ fn a_config_only_change_commits_without_bumping_the_version() {
 }
 
 #[test]
+fn a_language_proven_with_another_generator_is_a_patch_release() {
+    use comline_core::package::build::{release, ReleaseRequest, VersionBump};
+    let proven = |version: &str, digit: &str| {
+        CONFIG.replace(
+            "rust#1.70.0 = {}",
+            &format!(
+                "rust#1.70.0 = {{ generator = {{ name = \"comline/rust\" version = \"{version}\" hash = \"blake3:{}\" }} }}",
+                digit.repeat(64)
+            ),
+        )
+    };
+    let dir = TempDir::new().unwrap();
+    scaffold(dir.path(), CONFIG);
+    build(dir.path()).unwrap();
+    assert_eq!(release(dir.path(), &ReleaseRequest::default()).unwrap().version, "0.1.0");
+
+    // Named for the first time, then another version of it, then the same
+    // version from another file.
+    for (config, released) in [
+        (proven("0.3.0", "a"), "0.1.1"),
+        (proven("0.3.1", "b"), "0.1.2"),
+        (proven("0.3.1", "c"), "0.1.3"),
+    ] {
+        scaffold(dir.path(), &config);
+        let built = build(dir.path()).unwrap();
+        assert_eq!(built.version_bump, VersionBump::Patch);
+        assert_eq!(built.config_changes.0.len(), 1, "{:?}", built.config_changes);
+        assert_eq!(release(dir.path(), &ReleaseRequest::default()).unwrap().version, released);
+    }
+
+    let (store, tree) = root_tree(dir.path());
+    let entry = tree.entries.iter().find(|e| e.name == "config").unwrap();
+    let units = blob::read_config(&store, &entry.hash).unwrap();
+    let generator = units.iter().find_map(|u| match u {
+        FrozenUnit::CodeGeneration(l) => l.generator.clone(),
+        _ => None,
+    });
+    let generator = generator.expect("the release names it");
+    assert_eq!((generator.name.as_str(), generator.version.as_str()), ("comline/rust", "0.3.1"));
+    assert_eq!(generator.hash, format!("blake3:{}", "c".repeat(64)));
+}
+
+#[test]
 fn a_package_without_a_known_edition_does_not_build() {
     // Every package names its edition (core#102); edition 1 is the only one.
     // Moving between editions bumps nothing by itself, which the config

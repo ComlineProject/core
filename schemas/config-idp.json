@@ -27,16 +27,54 @@
       "value": {
         "fields": [
           {
-            "description": "The `language#version` targets this package declares it can generate. Each entry's value must be an empty dict (`lang#ver = {}`: it takes no options). A target is checked against the generators the CLI has when the package is generated, not here.",
+            "description": "The `language#version` targets this package declares it can generate. Each entry's value is an empty dict (`lang#ver = {}`) or names the generator it was proven with. A target is checked against the generators the CLI has when the package is generated, not here.",
             "key": "languages",
             "summary": "Targets this package can generate, checked by the generators",
             "value": {
               "entry": {
-                "description": "A language and the version of its generator, written `rust#1.70.0`. The value is `{}`: a declared target takes no options.",
+                "description": "A language and the oldest version of it the output supports, written `rust#1.70.0`. The value is `{}`, or names the `generator` the package was proven with.",
                 "key": "<language>#<version>",
-                "summary": "A target, taking no options",
+                "summary": "A target, and the generator it was proven with",
                 "value": {
-                  "fields": [],
+                  "fields": [
+                    {
+                      "description": "The exact generator the package was proven with for this target. It is part of the package, so naming another is a patch change. It says what the author ran, and a consumer may use another one. Without it, nothing is said.",
+                      "key": "generator",
+                      "summary": "The exact generator this target was proven with",
+                      "value": {
+                        "fields": [
+                          {
+                            "description": "The generator's name, `<owner>/<name>`, like `comline/rust`.",
+                            "key": "name",
+                            "required": true,
+                            "summary": "The generator's name",
+                            "value": {
+                              "kind": "string"
+                            }
+                          },
+                          {
+                            "description": "The generator's exact version, like `0.3.0`.",
+                            "key": "version",
+                            "required": true,
+                            "summary": "The generator's exact version",
+                            "value": {
+                              "kind": "string"
+                            }
+                          },
+                          {
+                            "description": "The hash of the generator's `.wasm` file: `blake3:` and 64 lowercase hex digits.",
+                            "key": "hash",
+                            "required": true,
+                            "summary": "The hash of the generator's file",
+                            "value": {
+                              "kind": "string"
+                            }
+                          }
+                        ],
+                        "kind": "dictionary"
+                      }
+                    }
+                  ],
                   "kind": "dictionary"
                 }
               },

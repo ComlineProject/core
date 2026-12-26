@@ -2,7 +2,7 @@
 
 // Crate Uses
 use crate::package::build::VersionBump;
-use crate::package::config::ir::frozen::{package_id, wire, wire_format, wire_envelope, Dependency, FrozenUnit};
+use crate::package::config::ir::frozen::{package_id, wire, wire_format, wire_envelope, Dependency, FrozenUnit, LanguageDetails, ProvenGenerator};
 use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
 
 // External Uses
@@ -10,9 +10,10 @@ use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
 /// A single change to the frozen congregation, carrying its version-bump weight.
 ///
 /// Only units that affect the package's *schema API* appear here.
-/// `code_generation` (a tooling-capability list), `publish_registries` (publish
-/// metadata) and `namespace` (a rename is a new package) are deliberately not
-/// compared.
+/// `publish_registries` (publish metadata) and `namespace` (a rename is a new
+/// package) are deliberately not compared, and neither is which languages
+/// `code_generation` declares (core#376): only the generator a language that
+/// stays was proven with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigChange {
     /// The package moved to another edition (core#102). No bump by itself:
@@ -43,6 +44,15 @@ pub enum ConfigChange {
     /// The package's `id` changed: it claims to be another package. Major
     /// (identity). Adding an id to a package that had none is no change.
     PackageIdChanged { old: String, new: String },
+    /// A language declared before and after names another generator as the one
+    /// it was proven with, or names one where it named none, or the reverse. A
+    /// patch: what the package promises comes from its schemas, whichever
+    /// generator reads them.
+    GeneratorChanged {
+        language: String,
+        old: Option<ProvenGenerator>,
+        new: Option<ProvenGenerator>,
+    },
 }
 
 impl ConfigChange {
@@ -53,6 +63,7 @@ impl ConfigChange {
             WireFormatChanged { .. }
             | WireEnvelopeChanged { .. }
             | PackageIdChanged { .. } => VersionBump::Major,
+            GeneratorChanged { .. } => VersionBump::Patch,
             // Dependencies count by reach (core#119), compared on their own.
             DependencyAdded { .. } | DependencyRemoved { .. } | DependencyVersionChanged { .. } => {
                 VersionBump::Patch
@@ -155,7 +166,31 @@ pub fn analyze_config_changes(prev: &[FrozenUnit], cur: &[FrozenUnit]) -> Config
         }
     }
 
+    let prev_languages = languages(prev);
+    for language in languages(cur) {
+        let Some(before) = prev_languages.iter().find(|l| l.name == language.name) else {
+            continue;
+        };
+        if before.generator != language.generator {
+            changes.push(ConfigChange::GeneratorChanged {
+                language: language.name.clone(),
+                old: before.generator.clone(),
+                new: language.generator.clone(),
+            });
+        }
+    }
+
     ConfigChanges(changes)
+}
+
+fn languages(units: &[FrozenUnit]) -> Vec<&LanguageDetails> {
+    units
+        .iter()
+        .filter_map(|u| match u {
+            FrozenUnit::CodeGeneration(l) => Some(l),
+            _ => None,
+        })
+        .collect()
 }
 
 fn spec_version(units: &[FrozenUnit]) -> Option<u8> {
@@ -178,7 +213,6 @@ fn dependencies(units: &[FrozenUnit]) -> Vec<&Dependency> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::config::ir::frozen::LanguageDetails;
 
     fn dep(project: &str, version: &str) -> FrozenUnit {
         FrozenUnit::Dependency(Dependency {
@@ -260,8 +294,37 @@ mod tests {
     }
 
     #[test]
-    fn code_generation_is_not_compared() {
-        let cg = |name: &str| FrozenUnit::CodeGeneration(LanguageDetails { name: name.into() });
+    fn a_language_proven_with_another_generator_is_a_patch() {
+        let proven = |version: &str| {
+            Some(ProvenGenerator {
+                name: "comline/rust".into(),
+                version: version.into(),
+                hash: format!("blake3:{}", "0".repeat(64)),
+            })
+        };
+        let config = |generator: Option<ProvenGenerator>| {
+            vec![FrozenUnit::CodeGeneration(LanguageDetails { name: "rust#1.70.0".into(), generator })]
+        };
+        for (old, new) in [
+            (None, proven("0.3.0")),
+            (proven("0.3.0"), proven("0.3.1")),
+            (proven("0.3.0"), None),
+        ] {
+            let changes = analyze_config_changes(&config(old.clone()), &config(new.clone()));
+            assert_eq!(changes.bump(), VersionBump::Patch);
+            assert_eq!(
+                changes.0,
+                vec![ConfigChange::GeneratorChanged { language: "rust#1.70.0".into(), old, new }]
+            );
+        }
+        assert!(analyze_config_changes(&config(proven("0.3.0")), &config(proven("0.3.0"))).is_empty());
+    }
+
+    #[test]
+    fn which_languages_are_declared_is_not_compared() {
+        let cg = |name: &str| {
+            FrozenUnit::CodeGeneration(LanguageDetails { name: name.into(), generator: None })
+        };
         let prev = vec![FrozenUnit::SpecificationVersion(1), cg("rust#1.70.0")];
         let cur = vec![
             FrozenUnit::SpecificationVersion(1),

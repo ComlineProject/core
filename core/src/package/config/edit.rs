@@ -1,7 +1,8 @@
 //! Editing the `dependencies` of a `config.idp` as text: adding, removing and
 //! pinning an entry, and writing what it accepts of a dependency's
-//! `@unverified` protocols. What `comline deps add`, `remove`, `pin` and
-//! `accept` write, and the language server's quick fixes.
+//! `@unverified` protocols; and naming the generator a declared language was
+//! proven with. What `comline deps add`, `remove`, `pin` and `accept` and
+//! `comline generation pin` write, and the language server's quick fixes.
 //!
 //! Every edit leaves every other byte as written: comments, blank lines and
 //! the file's own indentation stay. Where things are comes from the parse
@@ -19,6 +20,7 @@ use rust_sitter::Spanned;
 
 use super::idl::grammar::{Assignment, Key, Value};
 use super::idl::parse::parse_config;
+use super::ir::frozen::ProvenGenerator;
 use crate::schema::ir::unverified::pin::{written_pins, Acceptance};
 
 /// The key whose value an entry's fields carry rendered already, unquoted:
@@ -264,6 +266,83 @@ pub fn with_acceptance(
     Ok(with_line(source, entry.close, &line))
 }
 
+/// `source` with the declared language `language` (`rust#1.85.0`) naming
+/// `generator` as the one it was proven with: what `comline generation pin`
+/// writes. One already there has its three strings replaced where they are;
+/// every other byte is left as written.
+pub fn with_generator(
+    source: &str,
+    language: &str,
+    generator: &ProvenGenerator,
+) -> Result<String, String> {
+    let congregation = parse_config(source).map_err(|_| "it doesn't parse")?;
+    let find = |assignments: Vec<Spanned<Assignment>>, key: &str| {
+        assignments.into_iter().find(|a| key_is(&a.value.key, key))
+    };
+    let entry = find(congregation.assignments, "code_generation")
+        .and_then(into_inside)
+        .and_then(|block| find(block, "languages"))
+        .and_then(into_inside)
+        .and_then(|languages| find(languages, language))
+        .ok_or_else(|| format!("no `{language} = {{ ... }}` entry in its `code_generation.languages`"))?;
+    let (open, close) = braces(source, &entry)
+        .ok_or_else(|| format!("its `{language}` isn't a dictionary"))?;
+    let values = [
+        ("name", &generator.name),
+        ("version", &generator.version),
+        ("hash", &generator.hash),
+    ];
+
+    let block = |indent: &str| {
+        let step = unit(indent);
+        let fields: String = values
+            .iter()
+            .map(|(key, value)| format!("{indent}{step}{key} = \"{value}\"\n"))
+            .collect();
+        format!("generator = {{\n{fields}{indent}}}")
+    };
+
+    let Some(written) = into_inside(entry).and_then(|fields| find(fields, "generator")) else {
+        let close_indent = indent_of(source, close);
+        let field_indent = format!("{close_indent}{}", unit(close_indent));
+        let block = block(&field_indent);
+        return Ok(match source[open + 1..close].trim().is_empty() {
+            // `rust#1.85.0 = {}`: a hash is too long to keep it on one line.
+            true => format!(
+                "{}\n{field_indent}{block}\n{close_indent}{}",
+                &source[..=open],
+                &source[close..]
+            ),
+            false => with_line(source, close, &block),
+        });
+    };
+
+    // Where each string is, when all three are there once.
+    let (start, end) = written.span;
+    let indent = indent_of(source, start).to_string();
+    let fields = into_inside(written).unwrap_or_default();
+    let mut strings: Vec<(usize, usize, &str)> = values
+        .iter()
+        .filter_map(|(key, value)| {
+            let field = fields.iter().find(|f| key_is(&f.value.key, key))?;
+            let Value::String(string) = &field.value.value else {
+                return None;
+            };
+            let end = field.span.1;
+            Some((end - string.value.len(), end, value.as_str()))
+        })
+        .collect();
+    if strings.len() != values.len() || fields.len() != values.len() {
+        return Ok(format!("{}{}{}", &source[..start], block(&indent), &source[end..]));
+    }
+    strings.sort();
+    let mut edited = source.to_string();
+    for (start, end, value) in strings.into_iter().rev() {
+        edited.replace_range(start..end, &format!("\"{value}\""));
+    }
+    Ok(edited)
+}
+
 /// `{ A = ["schema_agreement"] B = [...] }`, as `config.idp` reads it; one
 /// that has a pinned entry is a block, indented from `indent`.
 pub fn acceptance(accepted: &BTreeMap<String, Acceptance>, indent: &str) -> String {
@@ -415,6 +494,102 @@ mod tests {
             ("path", "../shared".to_string()),
             ("hash", "blake3:abc".to_string()),
         ]
+    }
+
+    fn generator(version: &str) -> ProvenGenerator {
+        ProvenGenerator {
+            name: "comline/rust".into(),
+            version: version.into(),
+            hash: format!("blake3:{}", "0".repeat(64)),
+        }
+    }
+
+    /// `source` proven with `generator(version)`, checked to declare that and
+    /// the other languages as before.
+    fn proven(source: &str, language: &str, version: &str) -> String {
+        use crate::package::config::ir::frozen::FrozenUnit;
+        use crate::package::config::ir::interpreter::freezing::interpret_assignment_code_generation;
+        let languages = |source: &str| {
+            let congregation = parse_config(source).unwrap();
+            let block = congregation
+                .assignments
+                .into_iter()
+                .find(|a| key_is(&a.value.key, "code_generation"))
+                .unwrap();
+            interpret_assignment_code_generation(&into_inside(block).unwrap()).unwrap()
+        };
+        let updated = with_generator(source, language, &generator(version)).unwrap();
+        let mut expected = languages(source);
+        for unit in &mut expected {
+            match unit {
+                FrozenUnit::CodeGeneration(l) if l.name == language => {
+                    l.generator = Some(generator(version))
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(languages(&updated), expected, "{updated}");
+        updated
+    }
+
+    #[test]
+    fn a_language_without_a_generator_gets_a_block() {
+        let zeros = "0".repeat(64);
+        let source = format!(
+            "{HEAD}\ncode_generation = {{\n  languages = {{\n    python#3.11.0 = {{}}\n    rust#1.85.0 = {{}} // ours\n  }}\n}}\n"
+        );
+        assert_eq!(
+            proven(&source, "rust#1.85.0", "0.3.0"),
+            source.replace(
+                "rust#1.85.0 = {}",
+                &format!(
+                    "rust#1.85.0 = {{\n        generator = {{\n            name = \"comline/rust\"\n            \
+                     version = \"0.3.0\"\n            hash = \"blake3:{zeros}\"\n        }}\n    }}"
+                )
+            )
+        );
+        // Also with everything on one line, a comment in the entry, and tabs.
+        for source in [
+            format!("{HEAD}code_generation = {{ languages = {{ python#3.11.0 = {{}} rust#1.85.0 = {{}} }} }}\n"),
+            format!("{HEAD}code_generation = {{\n    languages = {{\n        rust#1.85.0 = {{\n            // later\n        }}\n    }}\n}}\n"),
+            format!("{HEAD}code_generation = {{\n\tlanguages = {{\n\t\trust#1.85.0 = {{ /* later */ }}\n\t}}\n}}\n"),
+        ] {
+            let updated = proven(&source, "rust#1.85.0", "0.3.0");
+            assert_eq!(updated.contains("later"), source.contains("later"), "{updated}");
+        }
+    }
+
+    #[test]
+    fn a_generator_already_there_is_replaced_in_place() {
+        let entry = |version: &str| {
+            format!(
+                "{HEAD}code_generation = {{\n    languages = {{\n        rust#1.85.0 = {{\n            generator = {{\n                \
+                 hash = \"blake3:{}\" // checked\n                version = \"{version}\"\n                name = \"comline/rust\"\n            \
+                 }}\n        }}\n    }}\n}}\n",
+                "0".repeat(64)
+            )
+        };
+        assert_eq!(proven(&entry("0.3.0"), "rust#1.85.0", "0.10.0"), entry("0.10.0"));
+
+        // One that isn't whole is written anew.
+        let partial = format!(
+            "{HEAD}code_generation = {{ languages = {{ rust#1.85.0 = {{ generator = {{ name = \"comline/rust\" }} }} }} }}\n"
+        );
+        let updated = with_generator(&partial, "rust#1.85.0", &generator("0.3.0")).unwrap();
+        assert_eq!(proven(&updated, "rust#1.85.0", "0.3.0"), updated);
+    }
+
+    #[test]
+    fn a_language_that_isnt_declared_gets_no_generator() {
+        for source in [
+            HEAD.to_string(),
+            format!("{HEAD}code_generation = {{ languages = {{ rust#1.70.0 = {{}} }} }}\n"),
+        ] {
+            assert_eq!(
+                with_generator(&source, "rust#1.85.0", &generator("0.3.0")),
+                Err("no `rust#1.85.0 = { ... }` entry in its `code_generation.languages`".into())
+            );
+        }
     }
 
     #[test]
