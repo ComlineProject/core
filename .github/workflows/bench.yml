@@ -108,8 +108,10 @@ jobs:
         with:
           name: report-bench
           path: reports
-      - uses: Kinflou/langsframew/.github/actions/publish-report@5673036816bcc833217feb8a9546c59665faaa0f # v0.8.2
+      - uses: Kinflou/langsframew/.github/actions/publish-report@45e065ad02c19c22998dacfa58221e6465acf5a2 # v0.20.0
         with:
           reports: reports/core.bench.json
           readme: .github/reports-branch.md
           dry-run: ${{ github.ref != 'refs/heads/master' }}
+          site: ComlineProject/observatory/site.yml
+          site-token: ${{ secrets.OBSERVATORY_TOKEN }}
