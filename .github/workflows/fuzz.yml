@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: write
       issues: write
-    uses: ComlineProject/.github/.github/workflows/fuzz.yml@f7cec6b8c7c74cd48d32adc4220a3c3f29d2c2cf # main, no release tag yet
+    uses: ComlineProject/.github/.github/workflows/fuzz.yml@0ce5f0145041bf12cdac7e771b7fb5e0380eda9b # main, no release tag yet
     with:
       image: ghcr.io/comlineproject/ci-fuzz@sha256:d18222e3007d318c73b1df500d997222ff6dca536b4b0e89e6ab7e55fc81326a
       # One minute per target on a pull request, ten (on every core) nightly.
@@ -82,3 +82,5 @@ jobs:
       report-path: reports/core.fuzz.json
       publish: true
       default-branch: master
+    secrets:
+      site-token: ${{ secrets.OBSERVATORY_TOKEN }}
