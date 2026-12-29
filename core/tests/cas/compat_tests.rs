@@ -758,6 +758,260 @@ fn identities_are_pinned() {
         "7d82e39297001f645189489e0584f19524a9f0d104c8430f3d793066752d669d",
     ];
     assert_eq!([identity(&f, "Users"), fidentity(&f, "Users", "get"), fidentity(&f, "Health", "ping")], pinned);
+
+    let throws = PAINT.replace("Color);", "Color) ! Closed;");
+    let (f, _) = two_builds(&walls("Red Green", "Wet", PAINT), &walls("Red Green Blue", "Wet", &throws), "");
+    let added = f.protocols[0].additions.iter().flat_map(|a| [a.place.clone(), a.added[0].identity.clone()]);
+    let pinned = [
+        // Of `error 0`, then of `Closed` and what it holds.
+        "6a6680d662c441cb048a77f2dcabaf825c0c0bc4ded49bad5aeaf2c9ce525ce4",
+        "9822fad6bef7e32cfbfb369123b7d1cc4081c78618f403de208729a2ced0fb27",
+        // Of `ping::Color`, then of `Blue`.
+        "aafe8b7dd0c872f35ff928ff649af566e39696df9538d0697fc08440aeaad2e2",
+        "22613c16bd774baa3b563cf04f4660962ccd4eee5dd6fa221a25035467c9c599",
+    ];
+    assert_eq!(added.collect::<Vec<_>>(), pinned);
+}
+
+// ---------- what a released function's calls gained (core#440) ----------
+
+/// What the functions of the protocol `Walls` carry that they weren't released
+/// with: `<path> (<functions>): <number> <name>, ..`.
+fn additions(facts: &PackageFacts) -> Vec<String> {
+    let p = facts.protocols.iter().find(|p| p.name == "Walls").unwrap();
+    let name = |number: &u16| p.functions.iter().find(|f| f.number == *number).unwrap().name.as_str();
+    let show = |a: &compat::AdditionFacts| {
+        let functions: Vec<_> = a.functions.iter().map(name).collect();
+        let added: Vec<_> = a.added.iter().map(|n| format!("{} {}", n.number, n.name)).collect();
+        format!("{} ({}): {}", a.path, functions.join(" "), added.join(", "))
+    };
+    p.additions.iter().map(show).collect()
+}
+
+/// The functions of the protocol `Walls` whose calls one end would misread: those
+/// of each place where both have one number with another identity. It's how
+/// `comline.handshake@2` finds them.
+fn misread(a: &PackageFacts, b: &PackageFacts) -> Vec<u16> {
+    let places = |facts: &PackageFacts| facts.protocols.iter().find(|p| p.name == "Walls").unwrap().additions.clone();
+    let mut functions = vec![];
+    for ours in places(a) {
+        for theirs in places(b).into_iter().filter(|theirs| theirs.place == ours.place) {
+            let other = |n: &compat::AddedFacts| {
+                theirs.added.iter().any(|m| m.number == n.number && m.identity != n.identity)
+            };
+            if ours.added.iter().any(other) {
+                functions.extend(ours.functions.iter().chain(&theirs.functions));
+            }
+        }
+    }
+    functions.sort();
+    functions.dedup();
+    functions
+}
+
+/// `colors` and `reasons` are the variants of two enums: `Color`, which `paint`
+/// takes, and `Reason`, which only the error `Closed` holds.
+fn walls(colors: &str, reasons: &str, functions: &str) -> String {
+    let variants = |names: &str| names.split(' ').map(|name| format!("    {name}\n")).collect::<String>();
+    format!(
+        "enum Color {{\n{}}}\n\nenum Reason {{\n{}}}\n\nerror Closed {{\n    message = \"closed\"\n    why: Reason\n}}\n\n\
+         error Dry {{\n    message = \"dry\"\n}}\n\nprotocol Walls {{\n{functions}}}\n",
+        variants(colors),
+        variants(reasons),
+    )
+}
+
+const PAINT: &str = "    function paint(color: Color);\n    function strip() -> u32;\n";
+
+/// The number is one in both, and so are the line and what the function is.
+#[test]
+fn two_builds_that_add_different_variants_tell_them_apart() {
+    let with = |colors: &str| walls(colors, "Wet", PAINT);
+    let (a, b) = two_builds(&with("Red Green"), &with("Red Green Blue"), &with("Red Green Black White"));
+    assert_eq!(line(&a, "Walls"), line(&b, "Walls"));
+    assert_eq!(fidentity(&a, "Walls", "paint"), fidentity(&b, "Walls", "paint"));
+    assert_eq!(additions(&a), ["ping::Color (paint): 2 Blue"]);
+    assert_eq!(additions(&b), ["ping::Color (paint): 2 Black, 3 White"]);
+    assert_eq!(misread(&a, &b), [0], "`paint`, and not `strip`");
+
+    let (a, b) = two_builds(&with("Red Green"), &with("Red Green Blue"), &with("Red Green Blue White"));
+    assert_eq!(misread(&a, &b), [0; 0], "one of them only has more");
+}
+
+/// An error travels by its ordinal, and what it holds is part of what it is.
+#[test]
+fn two_builds_that_add_different_errors_tell_them_apart() {
+    let with = |reasons: &str, functions: &str| walls("Red Green", reasons, functions);
+    let throws = |error: &str| PAINT.replace("Color);", &format!("Color) ! {error};"));
+    let (a, b) = two_builds(&with("Wet", PAINT), &with("Wet", &throws("Closed")), &with("Wet Cold", &throws("Closed")));
+    assert_eq!(additions(&a), ["ping::Closed (paint): 0 Closed"]);
+    assert_eq!(additions(&b), additions(&a));
+    assert_eq!(misread(&a, &b), [0]);
+
+    let (a, b) = two_builds(&with("Wet", PAINT), &with("Wet", &throws("Closed")), &with("Wet", &throws("Dry")));
+    assert_eq!(misread(&a, &b), [0; 0], "two errors, which have two ordinals");
+
+    // Two that were declared after the release have one.
+    let released = "protocol Walls {\n    function paint();\n}\n";
+    let with = |error: &str| {
+        format!("error {error} {{\n    message = \"no\"\n}}\n\n{}", released.replace("paint()", &format!("paint() ! {error}")))
+    };
+    let (a, b) = two_builds(released, &with("Closed"), &with("Frozen"));
+    assert_eq!(fidentity(&a, "Walls", "paint"), fidentity(&b, "Walls", "paint"));
+    assert_eq!(misread(&a, &b), [0]);
+}
+
+/// Each release adds something that older ones still connect with, so nothing
+/// two of them have may read as different. What a build of any of them adds is
+/// told apart from what each later one has there.
+#[test]
+fn a_packages_own_versions_never_conflict() {
+    let strip = PAINT.replace("u32;", "u32 ! Closed;");
+    let fill = format!("{strip}    function fill(color: Color);\n");
+    let both = fill.replace("paint(color: Color)", "paint(color: Color) ! Closed");
+    let steps = [
+        ("ping", "Red Green", "Wet", PAINT),
+        ("ping", "Red Green Blue", "Wet", PAINT),
+        ("ping", "Red Green Blue", "Wet Cold", strip.as_str()),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &strip),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &fill),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &both),
+        // The schema has another name from here on.
+        ("walls", "Red Green Blue Black White", "Wet Cold Late", &both),
+        ("walls", "Red Green Blue Black White Grey", "Wet Cold Late Dark", &both),
+    ];
+
+    let dir = package("");
+    let (mut versions, mut forks) = (vec![], vec![]);
+    for (step, (file, colors, reasons, functions)) in steps.into_iter().enumerate() {
+        let write = |dir: &Path, colors: &str| {
+            for entry in fs::read_dir(dir.join("src")).unwrap() {
+                fs::remove_file(entry.unwrap().path()).unwrap();
+            }
+            fs::write(dir.join("src").join(file).with_extension("ids"), walls(colors, reasons, functions)).unwrap();
+        };
+        write(dir.path(), colors);
+        build(dir.path()).unwrap();
+        versions.push((step, facts(dir.path())));
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        versions.push((step, facts(dir.path())));
+
+        let fork = another_copy(dir.path());
+        write(fork.path(), &format!("{colors} Other"));
+        build(fork.path()).unwrap();
+        forks.push((step, facts(fork.path())));
+    }
+    let count = |step: usize| steps[step].1.split(' ').count();
+    for (step, version) in &versions {
+        assert_eq!(line(version, "Walls"), "0.1.0", "{}", version.version);
+        for (_, other) in &versions {
+            assert_eq!(misread(version, other), [0; 0], "{} and {}", version.version, other.version);
+        }
+        for (forked, fork) in &forks {
+            let found = misread(version, fork).contains(&0);
+            assert_eq!(found, count(*step) > count(*forked), "{} and a build after step {forked}", version.version);
+        }
+    }
+
+    let last = [
+        "walls::Closed (paint strip): 0 Closed",
+        "walls::Color (paint fill): 2 Blue, 3 Black, 4 White, 5 Grey",
+        // Those since the release that first threw `Closed`.
+        "walls::Reason (paint strip): 2 Late, 3 Dark",
+    ];
+    assert_eq!(additions(&versions.last().unwrap().1), last);
+}
+
+/// On a line where an older core missed a break (core#392), a release's calls can
+/// reach other enums than today's. None is taken for one of those.
+#[test]
+fn an_enum_is_never_taken_for_another() {
+    use comline_core::package::build::cas::update_ref;
+
+    let with = |fields: &str| {
+        format!(
+            "enum Kind {{\n    Flat\n    Round\n}}\n\nenum Color {{\n    Red\n    Green\n    Blue\n}}\n\n\
+             struct Wall {{\n{fields}    kind: Kind\n}}\n\nprotocol Walls {{\n    function paint(wall: Wall);\n}}\n"
+        )
+    };
+    let dir = package(&with(""));
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    schema(dir.path(), &with("    color: Color\n"));
+    build(dir.path()).unwrap();
+    assert_eq!(line(&facts(dir.path()), "Walls"), "0.2.0");
+
+    let store = ObjectStore::new(dir.path());
+    let head = read_ref(dir.path(), REF_HEAD_MAIN_FILENAME).unwrap();
+    let mut commit = Commit::from_bytes(&store.read(&head).unwrap()).unwrap();
+    let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
+    let mut history = compat::read_history(&store, &tree).unwrap().unwrap();
+    history.protocols[0].line = "0.1.0".to_string();
+    let tree = compat::with_facts(&store, &tree, &history).unwrap();
+    commit.tree = store.write(&tree.to_bytes().unwrap()).unwrap();
+    let head = store.write(&commit.to_bytes().unwrap()).unwrap();
+    update_ref(dir.path(), REF_HEAD_MAIN_FILENAME, &head).unwrap();
+
+    let all = ["ping::Color (paint): 0 Red, 1 Green, 2 Blue", "ping::Kind (paint): 0 Flat, 1 Round"];
+    assert_eq!(additions(&facts(dir.path())), all);
+}
+
+/// A break makes the functions others, which cover all they carry.
+#[test]
+fn nothing_is_added_to_a_function_no_release_had() {
+    let with = |colors: &str, functions: &str| walls(colors, "Wet", functions);
+    let dir = package(&with("Red Green", PAINT));
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), [""; 0]);
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+
+    let fill = format!("{PAINT}    function fill(color: Color);\n");
+    schema(dir.path(), &with("Red Green Blue", &fill));
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), ["ping::Color (paint): 2 Blue"]);
+
+    schema(dir.path(), &with("Red Green Blue", &fill.replace("paint(color: Color)", "paint(color: Color, coats: u32)")));
+    build(dir.path()).unwrap();
+    let f = facts(dir.path());
+    assert_eq!((line(&f, "Walls").as_str(), additions(&f)), ("0.2.0", vec![]));
+}
+
+/// Only what travels by a number is listed.
+#[test]
+fn a_variant_is_listed_only_where_its_position_travels() {
+    let under = |format: &str| {
+        let dir = package(&walls("Red Green", "Wet", PAINT));
+        config(dir.path(), &format!("wire = {{ format = \"{format}\" }}\n"));
+        build(dir.path()).unwrap();
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        schema(dir.path(), &walls("Red Green Blue", "Wet", &PAINT.replace("Color);", "Color) ! Closed;")));
+        build(dir.path()).unwrap();
+        let f = facts(dir.path());
+        assert_eq!(line(&f, "Walls"), "0.1.0", "{format}");
+        additions(&f)
+    };
+    let (closed, color) = ("ping::Closed (paint): 0 Closed", "ping::Color (paint): 2 Blue");
+    assert_eq!(under("comline.packed@1"), [closed, color]);
+    for by_name in ["json@1", "msgpack@1"] {
+        assert_eq!(under(by_name), [closed], "{by_name}");
+    }
+}
+
+/// A dependency's enum gains variants when the dependency does.
+#[cfg(feature = "deps")]
+#[test]
+fn a_dependencys_variants_are_listed_too() {
+    let dir = package("protocol Walls {\n    function paint(color: colors::api::Color);\n}\n");
+    config(dir.path(), "dependencies = {\n    colors = { path = \"colors\" }\n}\n");
+    fs::create_dir_all(dir.path().join("colors/src")).unwrap();
+    let write = |path: &str, text: &str| fs::write(dir.path().join("colors").join(path), text).unwrap();
+    write("config.idp", "congregation colors\nspecification_version = 1\n");
+    write("src/api.ids", "enum Color {\n    Red\n}\n");
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    write("src/api.ids", "enum Color {\n    Red\n    Green\n}\n");
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), ["colors::api::Color (paint): 1 Green"]);
 }
 
 /// A history as stored before numbers: no `number`, `retired` or `numbered`.
