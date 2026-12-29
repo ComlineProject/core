@@ -373,7 +373,7 @@ fn constant_value(
     follow: impl FnOnce(&str) -> Option<ResolvedConstant>,
 ) -> Option<ResolvedConstant> {
     let ty = TypeRef::from_grammar(constant.type_def()).as_primitive()?;
-    let value = match Literal::from_grammar(constant.value())? {
+    let value = match Literal::from_grammar(constant.value()?)? {
         Literal::Reference(reference) => match primitive_bound(&reference) {
             Some(bound) => bound.ok()?,
             None => follow(&reference)?,
@@ -472,6 +472,10 @@ pub fn declared_symbol_names(schema_context: &SchemaContext) -> Vec<String> {
 /// The error for a `std::` path no std schema matches, with the closest std
 /// namespace when there's one (`std::htp::Request` → `std::http`).
 fn unknown_std_path(path: &[String]) -> String {
+    if stdlib::config_schemas().any(|(namespace, _)| path.starts_with(&namespace)) {
+        return format!("'{}' is for `config.idp` to name: it's never sent, so a schema can't use it", path.join("::"));
+    }
+
     let mut context = format!("std has no schema matching '{}'", path.join("::"));
     let written = path.iter().take(2).cloned().collect::<Vec<_>>().join("::");
     let namespaces: BTreeSet<String> = stdlib::schemas()

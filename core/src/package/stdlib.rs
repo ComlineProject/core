@@ -8,7 +8,10 @@
 // and the language server get the same std as the CLI.
 
 // Crate Uses
-use crate::schema::idl::grammar::Declaration;
+use std::sync::OnceLock;
+
+use crate::config_value::ItemKind;
+use crate::schema::idl::grammar::{self, Declaration, Type};
 use crate::schema::ir::compiler::import_resolver::resolve_path;
 use crate::schema::ir::compiler::references::names_written;
 
@@ -29,12 +32,55 @@ pub fn schemas() -> impl Iterator<Item = (Vec<String>, &'static str)> {
     })
 }
 
-/// Every registry std names, for `config.idp`'s `publish_registries`: its path
-/// (`std::publish::MAINSTREAM_REGISTRY`) and what it is, in Markdown.
-pub fn registries() -> impl Iterator<Item = (String, &'static str)> {
-    comline_core_stdlib::REGISTRIES
+/// Every std schema that `config.idp` names things from, as [`schemas`]. None can
+/// be imported.
+pub fn config_schemas() -> impl Iterator<Item = (Vec<String>, &'static str)> {
+    comline_core_stdlib::CONFIG_SCHEMAS
         .iter()
-        .map(|(path, docs)| (format!("{NAMESPACE}::{path}"), *docs))
+        .map(|(path, source)| (vec![NAMESPACE.to_string(), path.to_string()], *source))
+}
+
+/// Something std declares for `config.idp` to name: a constant of one of
+/// `std::config`'s types.
+#[derive(Debug, Clone)]
+pub struct Item {
+    /// As it's named: `std::publish::MAINSTREAM_REGISTRY`.
+    pub path: String,
+
+    pub kind: ItemKind,
+
+    /// Its doc comment, in Markdown.
+    pub docs: String,
+
+    /// The schema that declares it, and where in its source.
+    pub namespace: Vec<String>,
+    pub span: (usize, usize),
+}
+
+/// The items of `kind`, in the order std declares them.
+pub fn items(kind: ItemKind) -> impl Iterator<Item = &'static Item> {
+    static ITEMS: OnceLock<Vec<Item>> = OnceLock::new();
+    ITEMS.get_or_init(|| config_schemas().flat_map(declared_items).collect()).iter().filter(move |i| i.kind == kind)
+}
+
+/// Panics if the schema doesn't parse, which a test proves it does.
+fn declared_items((namespace, source): (Vec<String>, &'static str)) -> Vec<Item> {
+    let document = grammar::parse(source).unwrap_or_else(|_| panic!("std's `{}` doesn't parse", namespace.join("::")));
+
+    let items = document.0.iter().filter_map(|declaration| {
+        let Declaration::Const(constant) = &declaration.value else { return None };
+        let Type::Named(ty) = constant.type_def() else { return None };
+        let kind = [ItemKind::Registry, ItemKind::Settings].into_iter().find(|kind| kind.type_name() == ty.text)?;
+
+        Some(Item {
+            path: format!("{}::{}", namespace.join("::"), constant.name()),
+            kind,
+            docs: constant.docstring().unwrap_or_default(),
+            namespace: namespace.clone(),
+            span: declaration.span,
+        })
+    });
+    items.collect()
 }
 
 /// The std schemas `sources` import, directly or through each other, as
@@ -141,8 +187,58 @@ mod tests {
 
     #[test]
     fn every_std_schema_parses() {
-        for (namespace, source) in schemas() {
-            assert!(crate::schema::idl::grammar::parse(source).is_ok(), "std schema `{}` doesn't parse", namespace.join("::"));
+        for (namespace, source) in schemas().chain(config_schemas()) {
+            assert!(grammar::parse(source).is_ok(), "std schema `{}` doesn't parse", namespace.join("::"));
         }
+    }
+
+    /// An item is a constant of a type `std::config` declares and its schema
+    /// imports, with the keys `config.idp` takes for one written in place.
+    #[test]
+    fn every_item_is_of_a_config_type() {
+        use crate::config_value::{check_entries, dict_keys, DictKey, ValueForm};
+        use crate::package::config::manifest::{read::FromConfig, RegistryKeys};
+        use crate::schema::idl::grammar::Expression;
+
+        let keys: Vec<DictKey> = dict_keys(&RegistryKeys::value_type())
+            .unwrap()
+            .iter()
+            .map(|key| DictKey { required: false, ..*key })
+            .collect();
+
+        let mut found = 0;
+        for (namespace, source) in config_schemas() {
+            let document = grammar::parse(source).unwrap();
+            for declaration in &document.0 {
+                match &declaration.value {
+                    Declaration::Struct(ty) => {
+                        assert_eq!((namespace[1].as_str(), ty.name().as_str()), ("config", "Registry"));
+                        let fields: Vec<String> = ty.fields().iter().map(|f| f.value.name()).collect();
+                        assert_eq!(fields, keys.iter().map(|k| k.key).collect::<Vec<_>>());
+                    }
+                    Declaration::Const(constant) => {
+                        found += 1;
+                        assert!(source.contains("use std::config::Registry\n"), "{namespace:?}");
+                        let entries = constant.item().expect("an item").iter().map(|entry| {
+                            let form = match &entry.value {
+                                Expression::String(text) => ValueForm::Str(&text.value),
+                                other => panic!("{other:?}"),
+                            };
+                            (entry.name.text.as_str(), form)
+                        });
+                        check_entries(&keys, entries).unwrap();
+                    }
+                    Declaration::Use(_) => {}
+                    other => panic!("std's config schemas have no {other:?}"),
+                }
+            }
+        }
+        assert_eq!(found, items(ItemKind::Registry).count(), "a constant of a type that isn't one");
+    }
+
+    #[test]
+    fn a_schema_cannot_import_an_item() {
+        assert!(namespaces(&[schema(&["api"], "use std::publish::MAINSTREAM_REGISTRY\n")]).is_empty());
+        assert!(namespaces(&[schema(&["api"], "struct A {\n    r: std::config::Registry\n}\n")]).is_empty());
     }
 }

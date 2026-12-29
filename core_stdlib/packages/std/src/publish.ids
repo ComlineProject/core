@@ -1,0 +1,11 @@
+//! Where a package can be published.
+//!
+//! Named from a package's `config.idp`:
+//! `publish_registries = { mainstream = std::publish::MAINSTREAM_REGISTRY }`.
+
+use std::config::Registry
+
+/// Comline's official package registry.
+///
+/// It isn't running yet, so nothing can be published to it.
+const MAINSTREAM_REGISTRY: Registry = {}

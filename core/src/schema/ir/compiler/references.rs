@@ -188,9 +188,13 @@ fn each_name<'d>(declarations: &'d [rust_sitter::Spanned<Declaration>], visit: &
         let end = decl.span.1;
         match &decl.value {
             Declaration::Const(c) => {
+                // An item for `config.idp`, whose type isn't a schema's:
+                // `check_bounds` refuses it.
+                let Some(value) = c.value() else { continue };
+
                 let (ty, span) = (c.type_def(), c.type_def_span());
                 names_in(ty, span, visit);
-                name_in_value(c.value(), (span.1, end), Place::ValueOf(ty), visit);
+                name_in_value(value, (span.1, end), Place::ValueOf(ty), visit);
             }
             Declaration::Struct(s) => {
                 names_in_annotations(s.annotations(), end, visit);

@@ -38,6 +38,7 @@ use crate::settings::value::{SettingsDict, SettingsValue};
 const SIZE_NOT_POSITIVE: DiagnosticCode = DiagnosticCode::error("bounds::size-not-positive");
 const SIZE_TOO_LARGE: DiagnosticCode = DiagnosticCode::error("bounds::size-too-large");
 const SIZE_NOT_A_CONSTANT: DiagnosticCode = DiagnosticCode::error("bounds::size-not-a-constant");
+const ITEM_OUTSIDE_STD: DiagnosticCode = DiagnosticCode::error("constant::item-outside-std");
 const ALIAS_SUFFIX: DiagnosticCode = DiagnosticCode::error("bounds::alias-suffix");
 
 /// The largest size a type can declare.
@@ -102,12 +103,24 @@ pub fn check_bounds(
             }
             Declaration::Const(c) => {
                 check.sizes(c.type_def(), c.type_def_span(), &format!("Constant '{}'", c.name()));
+                if c.item().is_some() {
+                    check.errors.push(item_outside_std(&c.name(), decl.span));
+                }
             }
             _ => {}
         }
     }
 
     if check.errors.is_empty() { Ok(()) } else { Err(check.errors) }
+}
+
+/// `const X: Registry = { ... }` in a package's schema: finding it from another
+/// package needs a place in the frozen format, which it doesn't have.
+fn item_outside_std(name: &str, span: (usize, usize)) -> Diagnostic {
+    let message = format!("constant '{name}' has a `{{ ... }}` for a value, which only std's constants can have for now");
+    Diagnostic::new(ITEM_OUTSIDE_STD, message)
+        .with_span(span)
+        .with_help("a constant is a number, a string or a boolean")
 }
 
 struct Check<'a> {

@@ -224,7 +224,15 @@ pub mod grammar {
         pub type_def: rust_sitter::Spanned<Type>,
         #[rust_sitter::leaf(text = "=")]
         _eq: (),
-        pub value: Expression,
+        pub value: ConstValue,
+    }
+
+    /// A constant's value: a literal, or the keys of an item `config.idp` can
+    /// name (`const MAINSTREAM_REGISTRY: Registry = { uri = "https://..." }`).
+    #[derive(Debug, Clone)]
+    pub enum ConstValue {
+        Literal(Expression),
+        Item(AnnotationDict),
     }
 
     /// Type alias: type NAME = TYPE — fully transparent (Rust's `type`, not
@@ -1165,8 +1173,20 @@ pub mod grammar {
         pub fn type_def_span(&self) -> (usize, usize) {
             self.type_def.span
         }
-        pub fn value(&self) -> &Expression {
-            &self.value
+        /// Its value, for one that is a literal.
+        pub fn value(&self) -> Option<&Expression> {
+            match &self.value {
+                ConstValue::Literal(value) => Some(value),
+                ConstValue::Item(_) => None,
+            }
+        }
+
+        /// The keys of an item `config.idp` can name.
+        pub fn item(&self) -> Option<&[AnnotationArg]> {
+            match &self.value {
+                ConstValue::Item(item) => Some(&item.entries),
+                ConstValue::Literal(_) => None,
+            }
         }
     }
 

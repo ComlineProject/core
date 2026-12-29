@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-/// `SCHEMAS` lists every schema of `packages/std/src` — a new file can't be
-/// left out of the embedded std by forgetting to list it.
+/// `SCHEMAS` and `CONFIG_SCHEMAS` list every schema of `packages/std/src` — a new
+/// file can't be left out of the embedded std by forgetting to list it.
 #[test]
 fn every_std_schema_is_embedded() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/std/src");
@@ -9,7 +9,8 @@ fn every_std_schema_is_embedded() {
     collect(&src, &src, &mut on_disk);
     on_disk.sort();
 
-    let mut embedded: Vec<String> = comline_core_stdlib::SCHEMAS.iter().map(|(path, _)| path.to_string()).collect();
+    let listed = comline_core_stdlib::SCHEMAS.iter().chain(comline_core_stdlib::CONFIG_SCHEMAS);
+    let mut embedded: Vec<String> = listed.map(|(path, _)| path.to_string()).collect();
     embedded.sort();
     assert_eq!(embedded, on_disk);
 }

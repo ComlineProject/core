@@ -141,7 +141,8 @@ impl IncrementalInterpreter {
                 Declaration::Const(const_decl) => {
                     let name = const_decl.name();
                     let type_def = const_decl.type_def();
-                    let value = const_decl.value();
+                    // An item for `config.idp`, which `check_bounds` refuses here.
+                    let Some(value) = const_decl.value() else { continue };
 
                     frozen_units.push(FrozenUnit::Constant(unit_items::Constant {
                         docstring: const_decl.docstring(),
