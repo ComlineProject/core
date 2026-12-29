@@ -573,6 +573,447 @@ fn a_renamed_protocol_keeps_its_number() {
     assert_reproducible(dir.path());
 }
 
+// ---------- what a number stands for (core#440) ----------
+
+fn identity(facts: &PackageFacts, protocol: &str) -> String {
+    facts.protocols.iter().find(|p| p.name == protocol).unwrap().identity.clone()
+}
+
+fn fidentity(facts: &PackageFacts, protocol: &str, function: &str) -> String {
+    let p = facts.protocols.iter().find(|p| p.name == protocol).unwrap();
+    p.functions.iter().find(|f| f.name == function).unwrap().identity.clone()
+}
+
+/// The package in `dir` as another person has it, history included.
+fn another_copy(dir: &Path) -> TempDir {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let to = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    let other = TempDir::new().unwrap();
+    copy(dir, other.path());
+    other
+}
+
+/// What two people build from one release, each with their own source.
+fn two_builds(released: &str, ours: &str, theirs: &str) -> (PackageFacts, PackageFacts) {
+    let dir = package(released);
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let other = another_copy(dir.path());
+    schema(dir.path(), ours);
+    schema(other.path(), theirs);
+    build(dir.path()).unwrap();
+    build(other.path()).unwrap();
+    (facts(dir.path()), facts(other.path()))
+}
+
+const GET: &str = "    function get(id: u64) -> User;\n";
+
+#[test]
+fn two_builds_that_add_different_things_tell_them_apart() {
+    let ours = V1.replace(GET, &format!("{GET}    function rename(from: string, to: string);\n"))
+        + "\nprotocol Admin {\n    function reset();\n}\n";
+    let theirs = V1.replace(GET, &format!("{GET}    function rename(to: string, from: string);\n"))
+        + "\nprotocol Billing {\n    function reset();\n}\n";
+    let (a, b) = two_builds(V1, &ours, &theirs);
+
+    // One line and one number in both, so only the identity tells.
+    assert_eq!(line(&a, "Users"), line(&b, "Users"));
+    assert_eq!(fnumber(&a, "Users", "rename"), fnumber(&b, "Users", "rename"));
+    assert_ne!(fidentity(&a, "Users", "rename"), fidentity(&b, "Users", "rename"));
+    assert_eq!(line(&a, "Admin"), line(&b, "Billing"));
+    assert_eq!(number(&a, "Admin"), number(&b, "Billing"));
+    assert_ne!(identity(&a, "Admin"), identity(&b, "Billing"));
+
+    // What the release has is the same thing in both.
+    assert_eq!(identity(&a, "Users"), identity(&b, "Users"));
+    assert_eq!(fidentity(&a, "Users", "get"), fidentity(&b, "Users", "get"));
+}
+
+/// Both break one protocol, so both have it at the next release's line.
+#[test]
+fn two_builds_that_break_a_function_differently_tell_them_apart() {
+    let released = "protocol Bank {\n    function pay(amount: u64, to: u64);\n    function balance() -> u64;\n}\n";
+    let pay = |arguments: &str| released.replace("amount: u64, to: u64", arguments);
+    let (a, b) =
+        two_builds(released, &pay("amount: u64, to: u64, tip: u64"), &pay("amount: u64, tip: u64, to: u64"));
+
+    assert_eq!((line(&a, "Bank"), line(&b, "Bank")), ("0.2.0".into(), "0.2.0".into()));
+    assert_eq!(identity(&a, "Bank"), identity(&b, "Bank"));
+    assert_eq!(fnumber(&a, "Bank", "pay"), fnumber(&b, "Bank", "pay"));
+    assert_ne!(fidentity(&a, "Bank", "pay"), fidentity(&b, "Bank", "pay"));
+    assert_eq!(fidentity(&a, "Bank", "balance"), fidentity(&b, "Bank", "balance"), "neither changed it");
+}
+
+/// Names of protocols and schemas don't reach the wire, so renaming one doesn't
+/// change what its number stands for, in a build or in any release after it.
+#[test]
+fn a_rename_keeps_the_identity() {
+    let dir = package(V1);
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let first = facts(dir.path());
+    let assert_same = |f: &PackageFacts| {
+        assert_eq!(identity(f, "Status"), identity(&first, "Health"), "{}", f.version);
+        assert_eq!(fidentity(f, "Status", "ping"), fidentity(&first, "Health", "ping"), "{}", f.version);
+        assert_eq!(identity(f, "Users"), identity(&first, "Users"), "{}", f.version);
+    };
+
+    schema(dir.path(), &V1.replace("protocol Health", "protocol Status"));
+    build(dir.path()).unwrap();
+    assert_same(&facts(dir.path()));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_same(&facts(dir.path()));
+
+    // Its schema's file, and with it the namespace.
+    fs::rename(dir.path().join("src/ping.ids"), dir.path().join("src/pong.ids")).unwrap();
+    build(dir.path()).unwrap();
+    assert_same(&facts(dir.path()));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_same(&facts(dir.path()));
+}
+
+/// Older peers still call a function that changed compatibly, so its number
+/// stands for what it did. A break makes it another.
+#[test]
+fn a_function_is_what_it_was_released_as() {
+    let source = |colors: &str, arguments: &str| {
+        format!("enum Color {{\n{colors}}}\n\nprotocol Walls {{\n    function paint({arguments});\n}}\n")
+    };
+    let (two, three) = ("    Red\n    Green\n", "    Red\n    Green\n    Blue\n");
+    let dir = package(&source(two, "color: Color"));
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let first = facts(dir.path());
+
+    // Another color: compatible, though it changes the shape.
+    schema(dir.path(), &source(three, "color: Color"));
+    build(dir.path()).unwrap();
+    let built = facts(dir.path());
+    assert_eq!(line(&built, "Walls"), "0.1.0");
+    assert_ne!(shape(&built, "Walls"), shape(&first, "Walls"));
+    assert_eq!(fidentity(&built, "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_eq!(fidentity(&facts(dir.path()), "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+
+    schema(dir.path(), &source(three, "color: Color, coats: u32"));
+    build(dir.path()).unwrap();
+    let second = facts(dir.path());
+    assert_eq!(line(&second, "Walls"), "0.2.0");
+    assert_ne!(fidentity(&second, "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+    assert_eq!(identity(&second, "Walls"), identity(&first, "Walls"), "the same protocol, broken");
+
+    // Released as another version than the build led to, it's what was built.
+    let stable = ReleaseRequest { stable: true, ..Default::default() };
+    assert_eq!(release(dir.path(), &stable).unwrap().version, "1.0.0");
+    assert_eq!(fidentity(&facts(dir.path()), "Walls", "paint"), fidentity(&second, "Walls", "paint"));
+
+    // And so it stays.
+    schema(dir.path(), &source(&format!("{three}    Black\n"), "color: Color, coats: u32"));
+    build(dir.path()).unwrap();
+    let after = facts(dir.path());
+    assert_eq!(line(&after, "Walls"), "1.0.0");
+    assert_eq!(fidentity(&after, "Walls", "paint"), fidentity(&second, "Walls", "paint"));
+}
+
+/// A function's identity is its own, so another's change leaves it. Its place
+/// is part of it only where the envelope calls by it.
+#[test]
+fn position_counts_in_an_identity_only_where_calls_go_by_index() {
+    let get = |envelope: &str, source: &str| {
+        let dir = package(source);
+        config(dir.path(), &format!("wire = {{ envelope = \"{envelope}\" }}\n"));
+        build(dir.path()).unwrap();
+        fidentity(&facts(dir.path()), "Users", "get")
+    };
+    let count = "    function count(since: u32) -> u32;\n";
+    let before = V1.replace(GET, &format!("{count}{GET}"));
+    let after = V1.replace(GET, &format!("{GET}{count}"));
+    for envelope in ["comline.call@2", "comline.call@3"] {
+        assert_eq!(get(envelope, V1), get(envelope, &after), "{envelope}");
+    }
+    assert_ne!(get("comline.call@2", V1), get("comline.call@2", &before));
+    assert_eq!(get("comline.call@3", V1), get("comline.call@3", &before));
+}
+
+/// Peers compare identities whichever core made each, so these never change.
+#[test]
+fn identities_are_pinned() {
+    let dir = package(V1);
+    build(dir.path()).unwrap();
+    let f = facts(dir.path());
+    assert_eq!(f.protocols[0].path, "ping::Users");
+    let pinned = [
+        // Of the path.
+        "916814d5e8a4da28840d35a765e27b80a3e3f5ccc950c643e6c532e76b48cf19",
+        "ab0000441d9c8257c7c426c1839fb67155efe65fd3569c7309311ded5061cbed",
+        "7d82e39297001f645189489e0584f19524a9f0d104c8430f3d793066752d669d",
+    ];
+    assert_eq!([identity(&f, "Users"), fidentity(&f, "Users", "get"), fidentity(&f, "Health", "ping")], pinned);
+
+    let throws = PAINT.replace("Color);", "Color) ! Closed;");
+    let (f, _) = two_builds(&walls("Red Green", "Wet", PAINT), &walls("Red Green Blue", "Wet", &throws), "");
+    let added = f.protocols[0].additions.iter().flat_map(|a| [a.place.clone(), a.added[0].identity.clone()]);
+    let pinned = [
+        // Of `error 0`, then of `Closed` and what it holds.
+        "6a6680d662c441cb048a77f2dcabaf825c0c0bc4ded49bad5aeaf2c9ce525ce4",
+        "9822fad6bef7e32cfbfb369123b7d1cc4081c78618f403de208729a2ced0fb27",
+        // Of `ping::Color`, then of `Blue`.
+        "aafe8b7dd0c872f35ff928ff649af566e39696df9538d0697fc08440aeaad2e2",
+        "22613c16bd774baa3b563cf04f4660962ccd4eee5dd6fa221a25035467c9c599",
+    ];
+    assert_eq!(added.collect::<Vec<_>>(), pinned);
+}
+
+// ---------- what a released function's calls gained (core#440) ----------
+
+/// What the functions of the protocol `Walls` carry that they weren't released
+/// with: `<path> (<functions>): <number> <name>, ..`.
+fn additions(facts: &PackageFacts) -> Vec<String> {
+    let p = facts.protocols.iter().find(|p| p.name == "Walls").unwrap();
+    let name = |number: &u16| p.functions.iter().find(|f| f.number == *number).unwrap().name.as_str();
+    let show = |a: &compat::AdditionFacts| {
+        let functions: Vec<_> = a.functions.iter().map(name).collect();
+        let added: Vec<_> = a.added.iter().map(|n| format!("{} {}", n.number, n.name)).collect();
+        format!("{} ({}): {}", a.path, functions.join(" "), added.join(", "))
+    };
+    p.additions.iter().map(show).collect()
+}
+
+/// The functions of the protocol `Walls` whose calls one end would misread: those
+/// of each place where both have one number with another identity. It's how
+/// `comline.handshake@2` finds them.
+fn misread(a: &PackageFacts, b: &PackageFacts) -> Vec<u16> {
+    let places = |facts: &PackageFacts| facts.protocols.iter().find(|p| p.name == "Walls").unwrap().additions.clone();
+    let mut functions = vec![];
+    for ours in places(a) {
+        for theirs in places(b).into_iter().filter(|theirs| theirs.place == ours.place) {
+            let other = |n: &compat::AddedFacts| {
+                theirs.added.iter().any(|m| m.number == n.number && m.identity != n.identity)
+            };
+            if ours.added.iter().any(other) {
+                functions.extend(ours.functions.iter().chain(&theirs.functions));
+            }
+        }
+    }
+    functions.sort();
+    functions.dedup();
+    functions
+}
+
+/// `colors` and `reasons` are the variants of two enums: `Color`, which `paint`
+/// takes, and `Reason`, which only the error `Closed` holds.
+fn walls(colors: &str, reasons: &str, functions: &str) -> String {
+    let variants = |names: &str| names.split(' ').map(|name| format!("    {name}\n")).collect::<String>();
+    format!(
+        "enum Color {{\n{}}}\n\nenum Reason {{\n{}}}\n\nerror Closed {{\n    message = \"closed\"\n    why: Reason\n}}\n\n\
+         error Dry {{\n    message = \"dry\"\n}}\n\nprotocol Walls {{\n{functions}}}\n",
+        variants(colors),
+        variants(reasons),
+    )
+}
+
+const PAINT: &str = "    function paint(color: Color);\n    function strip() -> u32;\n";
+
+/// The number is one in both, and so are the line and what the function is.
+#[test]
+fn two_builds_that_add_different_variants_tell_them_apart() {
+    let with = |colors: &str| walls(colors, "Wet", PAINT);
+    let (a, b) = two_builds(&with("Red Green"), &with("Red Green Blue"), &with("Red Green Black White"));
+    assert_eq!(line(&a, "Walls"), line(&b, "Walls"));
+    assert_eq!(fidentity(&a, "Walls", "paint"), fidentity(&b, "Walls", "paint"));
+    assert_eq!(additions(&a), ["ping::Color (paint): 2 Blue"]);
+    assert_eq!(additions(&b), ["ping::Color (paint): 2 Black, 3 White"]);
+    assert_eq!(misread(&a, &b), [0], "`paint`, and not `strip`");
+
+    let (a, b) = two_builds(&with("Red Green"), &with("Red Green Blue"), &with("Red Green Blue White"));
+    assert_eq!(misread(&a, &b), [0; 0], "one of them only has more");
+}
+
+/// An error travels by its ordinal, and what it holds is part of what it is.
+#[test]
+fn two_builds_that_add_different_errors_tell_them_apart() {
+    let with = |reasons: &str, functions: &str| walls("Red Green", reasons, functions);
+    let throws = |error: &str| PAINT.replace("Color);", &format!("Color) ! {error};"));
+    let (a, b) = two_builds(&with("Wet", PAINT), &with("Wet", &throws("Closed")), &with("Wet Cold", &throws("Closed")));
+    assert_eq!(additions(&a), ["ping::Closed (paint): 0 Closed"]);
+    assert_eq!(additions(&b), additions(&a));
+    assert_eq!(misread(&a, &b), [0]);
+
+    let (a, b) = two_builds(&with("Wet", PAINT), &with("Wet", &throws("Closed")), &with("Wet", &throws("Dry")));
+    assert_eq!(misread(&a, &b), [0; 0], "two errors, which have two ordinals");
+
+    // Two that were declared after the release have one.
+    let released = "protocol Walls {\n    function paint();\n}\n";
+    let with = |error: &str| {
+        format!("error {error} {{\n    message = \"no\"\n}}\n\n{}", released.replace("paint()", &format!("paint() ! {error}")))
+    };
+    let (a, b) = two_builds(released, &with("Closed"), &with("Frozen"));
+    assert_eq!(fidentity(&a, "Walls", "paint"), fidentity(&b, "Walls", "paint"));
+    assert_eq!(misread(&a, &b), [0]);
+}
+
+/// Each release adds something that older ones still connect with, so nothing
+/// two of them have may read as different. What a build of any of them adds is
+/// told apart from what each later one has there.
+#[test]
+fn a_packages_own_versions_never_conflict() {
+    let strip = PAINT.replace("u32;", "u32 ! Closed;");
+    let fill = format!("{strip}    function fill(color: Color);\n");
+    let both = fill.replace("paint(color: Color)", "paint(color: Color) ! Closed");
+    let steps = [
+        ("ping", "Red Green", "Wet", PAINT),
+        ("ping", "Red Green Blue", "Wet", PAINT),
+        ("ping", "Red Green Blue", "Wet Cold", strip.as_str()),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &strip),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &fill),
+        ("ping", "Red Green Blue Black", "Wet Cold Late", &both),
+        // The schema has another name from here on.
+        ("walls", "Red Green Blue Black White", "Wet Cold Late", &both),
+        ("walls", "Red Green Blue Black White Grey", "Wet Cold Late Dark", &both),
+    ];
+
+    let dir = package("");
+    let (mut versions, mut forks) = (vec![], vec![]);
+    for (step, (file, colors, reasons, functions)) in steps.into_iter().enumerate() {
+        let write = |dir: &Path, colors: &str| {
+            for entry in fs::read_dir(dir.join("src")).unwrap() {
+                fs::remove_file(entry.unwrap().path()).unwrap();
+            }
+            fs::write(dir.join("src").join(file).with_extension("ids"), walls(colors, reasons, functions)).unwrap();
+        };
+        write(dir.path(), colors);
+        build(dir.path()).unwrap();
+        versions.push((step, facts(dir.path())));
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        versions.push((step, facts(dir.path())));
+
+        let fork = another_copy(dir.path());
+        write(fork.path(), &format!("{colors} Other"));
+        build(fork.path()).unwrap();
+        forks.push((step, facts(fork.path())));
+    }
+    let count = |step: usize| steps[step].1.split(' ').count();
+    for (step, version) in &versions {
+        assert_eq!(line(version, "Walls"), "0.1.0", "{}", version.version);
+        for (_, other) in &versions {
+            assert_eq!(misread(version, other), [0; 0], "{} and {}", version.version, other.version);
+        }
+        for (forked, fork) in &forks {
+            let found = misread(version, fork).contains(&0);
+            assert_eq!(found, count(*step) > count(*forked), "{} and a build after step {forked}", version.version);
+        }
+    }
+
+    let last = [
+        "walls::Closed (paint strip): 0 Closed",
+        "walls::Color (paint fill): 2 Blue, 3 Black, 4 White, 5 Grey",
+        // Those since the release that first threw `Closed`.
+        "walls::Reason (paint strip): 2 Late, 3 Dark",
+    ];
+    assert_eq!(additions(&versions.last().unwrap().1), last);
+}
+
+/// On a line where an older core missed a break (core#392), a release's calls can
+/// reach other enums than today's. None is taken for one of those.
+#[test]
+fn an_enum_is_never_taken_for_another() {
+    use comline_core::package::build::cas::update_ref;
+
+    let with = |fields: &str| {
+        format!(
+            "enum Kind {{\n    Flat\n    Round\n}}\n\nenum Color {{\n    Red\n    Green\n    Blue\n}}\n\n\
+             struct Wall {{\n{fields}    kind: Kind\n}}\n\nprotocol Walls {{\n    function paint(wall: Wall);\n}}\n"
+        )
+    };
+    let dir = package(&with(""));
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    schema(dir.path(), &with("    color: Color\n"));
+    build(dir.path()).unwrap();
+    assert_eq!(line(&facts(dir.path()), "Walls"), "0.2.0");
+
+    let store = ObjectStore::new(dir.path());
+    let head = read_ref(dir.path(), REF_HEAD_MAIN_FILENAME).unwrap();
+    let mut commit = Commit::from_bytes(&store.read(&head).unwrap()).unwrap();
+    let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
+    let mut history = compat::read_history(&store, &tree).unwrap().unwrap();
+    history.protocols[0].line = "0.1.0".to_string();
+    let tree = compat::with_facts(&store, &tree, &history).unwrap();
+    commit.tree = store.write(&tree.to_bytes().unwrap()).unwrap();
+    let head = store.write(&commit.to_bytes().unwrap()).unwrap();
+    update_ref(dir.path(), REF_HEAD_MAIN_FILENAME, &head).unwrap();
+
+    let all = ["ping::Color (paint): 0 Red, 1 Green, 2 Blue", "ping::Kind (paint): 0 Flat, 1 Round"];
+    assert_eq!(additions(&facts(dir.path())), all);
+}
+
+/// A break makes the functions others, which cover all they carry.
+#[test]
+fn nothing_is_added_to_a_function_no_release_had() {
+    let with = |colors: &str, functions: &str| walls(colors, "Wet", functions);
+    let dir = package(&with("Red Green", PAINT));
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), [""; 0]);
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+
+    let fill = format!("{PAINT}    function fill(color: Color);\n");
+    schema(dir.path(), &with("Red Green Blue", &fill));
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), ["ping::Color (paint): 2 Blue"]);
+
+    schema(dir.path(), &with("Red Green Blue", &fill.replace("paint(color: Color)", "paint(color: Color, coats: u32)")));
+    build(dir.path()).unwrap();
+    let f = facts(dir.path());
+    assert_eq!((line(&f, "Walls").as_str(), additions(&f)), ("0.2.0", vec![]));
+}
+
+/// Only what travels by a number is listed.
+#[test]
+fn a_variant_is_listed_only_where_its_position_travels() {
+    let under = |format: &str| {
+        let dir = package(&walls("Red Green", "Wet", PAINT));
+        config(dir.path(), &format!("wire = {{ format = \"{format}\" }}\n"));
+        build(dir.path()).unwrap();
+        release(dir.path(), &ReleaseRequest::default()).unwrap();
+        schema(dir.path(), &walls("Red Green Blue", "Wet", &PAINT.replace("Color);", "Color) ! Closed;")));
+        build(dir.path()).unwrap();
+        let f = facts(dir.path());
+        assert_eq!(line(&f, "Walls"), "0.1.0", "{format}");
+        additions(&f)
+    };
+    let (closed, color) = ("ping::Closed (paint): 0 Closed", "ping::Color (paint): 2 Blue");
+    assert_eq!(under("comline.packed@1"), [closed, color]);
+    for by_name in ["json@1", "msgpack@1"] {
+        assert_eq!(under(by_name), [closed], "{by_name}");
+    }
+}
+
+/// A dependency's enum gains variants when the dependency does.
+#[cfg(feature = "deps")]
+#[test]
+fn a_dependencys_variants_are_listed_too() {
+    let dir = package("protocol Walls {\n    function paint(color: colors::api::Color);\n}\n");
+    config(dir.path(), "dependencies = {\n    colors = { path = \"colors\" }\n}\n");
+    fs::create_dir_all(dir.path().join("colors/src")).unwrap();
+    let write = |path: &str, text: &str| fs::write(dir.path().join("colors").join(path), text).unwrap();
+    write("config.idp", "congregation colors\nspecification_version = 1\n");
+    write("src/api.ids", "enum Color {\n    Red\n}\n");
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    write("src/api.ids", "enum Color {\n    Red\n    Green\n}\n");
+    build(dir.path()).unwrap();
+    assert_eq!(additions(&facts(dir.path())), ["colors::api::Color (paint): 1 Green"]);
+}
+
 /// A history as stored before numbers: no `number`, `retired` or `numbered`.
 #[derive(serde_derive::Serialize)]
 struct OldHistory {
@@ -598,6 +1039,7 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
 
     let dir = package(V1);
     build(dir.path()).unwrap();
+    let as_built = facts(dir.path());
     let store = ObjectStore::new(dir.path());
     let hash = read_ref(dir.path(), REF_HEAD_MAIN_FILENAME).unwrap();
     let mut commit = Commit::from_bytes(&store.read(&hash).unwrap()).unwrap();
@@ -629,6 +1071,7 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
     assert_eq!(compat::history_of_commit(&store, &old_hash).unwrap(), stored);
     let f = facts(dir.path());
     assert_eq!((number(&f, "Users"), number(&f, "Health")), (0, 1));
+    assert_eq!(f, as_built);
 
     // A build after it numbers against it.
     schema(dir.path(), &format!("{V1}\nprotocol Admin {{\n    function reset();\n}}\n"));
