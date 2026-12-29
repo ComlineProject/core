@@ -593,7 +593,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         description: "How deeply a type that can contain itself nests: a decoder refuses a \
                        value nested deeper (core#98). Overrides `bounds.depth.max`.",
         default: "the `bounds.depth.max` setting, where one is set",
-        value: ValueType::Integer,
+        value: ValueType::IntegerIn { min: 1, max: u32::MAX as i64 },
         consumed_by: &["`comline package build`'s bounds pass"],
     },
     AnnotationInfo {
@@ -607,7 +607,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        at `comline package release`. An id that history shows belonged to another item \
                        is refused.",
         default: "the number assigned in the version's facts",
-        value: ValueType::Integer,
+        value: ValueType::IntegerIn { min: 0, max: u16::MAX as i64 },
         consumed_by: &["`comline package build`'s numbering (`comline_core::compat`)"],
     },
     AnnotationInfo {
@@ -619,7 +619,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        timing out. Request/response calls only — a one-way call has nothing \
                        to wait for.",
         default: "no timeout — waits indefinitely",
-        value: ValueType::Integer,
+        value: ValueType::IntegerIn { min: 1, max: i64::MAX },
         consumed_by: &["the generated Rust client (`comline-rust`)"],
     },
     AnnotationInfo {
@@ -952,7 +952,8 @@ mod tests {
         // Spot-check that the generated prose actually reflects the type.
         let envelope = lookup("envelope").unwrap();
         assert!(describe_value(envelope).contains("jsonrpc"));
-        assert_eq!(describe_value(lookup("timeout_ms").unwrap()), "an integer");
+        assert_eq!(describe_value(lookup("timeout_ms").unwrap()), "an integer of at least 1");
+        assert_eq!(describe_value(lookup("id").unwrap()), "an integer from 0 to 65535");
     }
 
     #[test]

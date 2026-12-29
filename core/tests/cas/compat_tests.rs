@@ -511,7 +511,7 @@ fn an_explicit_id_wins_and_assigned_numbers_skip_it() {
     // Out of range.
     schema(dir.path(), &V1.replace("protocol Health", "@id = 70000\nprotocol Health"));
     let err = build(dir.path()).unwrap_err().to_string();
-    assert!(err.contains("an id is a u16"), "{err}");
+    assert!(err.contains("'@id' must be an integer from 0 to 65535, got 70000"), "{err}");
 }
 
 #[test]

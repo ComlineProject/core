@@ -189,6 +189,40 @@ fn a_wrongly_typed_annotation_value_fails_the_build() {
 }
 
 #[test]
+fn a_number_an_annotation_cannot_mean_fails_the_build() {
+    // A negative `@timeout_ms` built as no timeout, and a negative `@max_depth`
+    // satisfied the rule that a struct containing itself has a limit, then
+    // read as none (core#171).
+    let function = |a: &str| format!("protocol P {{\n    {a}\n    function f() -> u32;\n}}\n");
+    let protocol = |a: &str| format!("{a}\nprotocol P {{\n    function f() -> u32;\n}}\n");
+    let recursive = |a: &str| format!("{a}\nstruct C {{\n    n: u32\n    inner: C[max 2]\n}}\n");
+    let alias = |a: &str| format!("{a}\ntype T = u32\n");
+    let from_one = "an integer of at least 1";
+    let depth = "an integer from 1 to 4294967295";
+    let id = "an integer from 0 to 65535";
+    for (key, place, refused, taken, expected) in [
+        ("timeout_ms", &function as &dyn Fn(&str) -> String, &[i64::MIN + 1, -5, 0][..], &[1, i64::MAX][..], from_one),
+        ("max_depth", &recursive, &[-5, 0, 1 << 32], &[1, (1 << 32) - 1], depth),
+        ("max_depth", &alias, &[-5, 0, 1 << 32], &[1, (1 << 32) - 1], depth),
+        ("id", &function, &[-1, 65536], &[0, 65535], id),
+        ("id", &protocol, &[-1, 65536], &[0, 65535], id),
+    ] {
+        let compile = |n: i64| {
+            let source = place(&format!("@{key} = {n}"));
+            PackageSources::new().schema(["chat"], &source).compile().map(|_| ()).map_err(|e| e.to_string())
+        };
+        for n in refused {
+            let err = compile(*n).expect_err(&format!("@{key} = {n}"));
+            assert!(err.contains("annotation-value-mismatch"), "@{key} = {n}: {err}");
+            assert!(err.contains(&format!("'@{key}' must be {expected}, got")), "@{key} = {n}: {err}");
+        }
+        for n in taken {
+            compile(*n).unwrap_or_else(|e| panic!("@{key} = {n}: {e}"));
+        }
+    }
+}
+
+#[test]
 fn an_envelope_alias_is_accepted_everywhere_the_generators_accept_one() {
     // The alias set lives in core now, so every consumer agrees. The
     // playground's own copy was missing `json-rpc`.
