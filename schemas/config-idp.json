@@ -523,9 +523,9 @@
       "summary": "Named publish destinations, keyed by name you choose",
       "value": {
         "entry": {
-          "description": "A registry's address, as a string or as a dictionary with a `uri`: `https://...` for a server, `local://...` for a directory.",
+          "description": "A registry's address, as a string or as a dictionary with a `uri`: `https://...` for a server, `local://...` for a directory. Or a registry the standard library names: `std::publish::MAINSTREAM_REGISTRY`, Comline's official one.",
           "key": "<registry name>",
-          "summary": "A publish registry's address",
+          "summary": "A publish registry: its address, or one std names",
           "value": {
             "alternatives": [
               {

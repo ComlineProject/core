@@ -727,8 +727,8 @@ fn proven_generator(value: &Value) -> Result<ProvenGenerator, String> {
 }
 
 /// `{ name = "https://..." }` or `{ name = { uri = "https://..." } }`, the same
-/// registry either way. A name or a path is an error: nothing it could stand
-/// for exists, `std` having no registries.
+/// registry either way, or `{ name = std::publish::MAINSTREAM_REGISTRY }`, one
+/// `std` names. Any other name or path is an error.
 fn interpret_assigment_publish_registries(
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
@@ -741,7 +741,8 @@ fn interpret_assigment_publish_registries(
         let registry = match &assignment.value {
             Value::String(uri) => publish_registry(&key_str, &uri.value)?,
             Value::Identifier(name) => return Err(unknown_registry(&key_str, &name.value).into()),
-            Value::Namespaced(path) => return Err(unknown_registry(&key_str, &path.value).into()),
+            Value::Namespaced(path) => std_registry(&path.value)
+                .ok_or_else(|| unknown_registry(&key_str, &path.value))?,
             Value::Dictionary(dict) => {
                 let mut registry = None;
 
@@ -804,10 +805,22 @@ fn publish_registry(name: &str, literal: &str) -> Result<PublishRegistry, String
     Ok(PublishRegistry { kind, uri })
 }
 
+/// The registry `std` names `path`. Its `uri` is the path itself, for what
+/// publishes to look up: the address is the toolchain's to know and to change,
+/// not a frozen version's.
+fn std_registry(path: &str) -> Option<PublishRegistry> {
+    crate::package::stdlib::registries()
+        .any(|(known, _)| known == path)
+        .then(|| PublishRegistry { kind: RegistryKind::RegistryServer, uri: path.to_string() })
+}
+
 fn unknown_registry(name: &str, reference: &str) -> String {
+    let known: Vec<String> =
+        crate::package::stdlib::registries().map(|(path, _)| format!("`{path}`")).collect();
     format!(
-        "publish registry '{name}' is `{reference}`, which names no registry Comline knows: \
-         write its address, \"https://...\" or \"local://...\""
+        "publish registry '{name}' is `{reference}`, which names no registry: write one std has \
+         ({}), or an address, \"https://...\" or \"local://...\"",
+        known.join(", ")
     )
 }
 

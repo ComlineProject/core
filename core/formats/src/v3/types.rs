@@ -442,7 +442,8 @@ pub struct PublishRegistry {
     /// Before row 3.28, `LocalStorage` whatever the address.
     pub kind: RegistryKind,
 
-    /// Before row 3.28, in its quotes, or `none` where it wasn't written as a
+    /// The address, or the path of a registry std names. Before row 3.28, the
+    /// address in its quotes, or `none` where it wasn't written as a
     /// dictionary's `uri`.
     pub uri: String,
 }

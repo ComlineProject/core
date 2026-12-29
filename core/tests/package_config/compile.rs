@@ -211,11 +211,25 @@ fn a_publish_registry_freezes_its_address_and_the_kind_it_says() {
 }
 
 #[test]
+fn a_registry_std_names_freezes_as_its_name() {
+    use comline_core::package::config::ir::frozen::{PublishRegistry, RegistryKind};
+    use comline_core::package::stdlib;
+
+    let names: Vec<String> = stdlib::registries().map(|(path, _)| path).collect();
+    assert!(names.iter().any(|n| n == "std::publish::MAINSTREAM_REGISTRY"), "{names:?}");
+    for name in names {
+        let expected = PublishRegistry { kind: RegistryKind::RegistryServer, uri: name.clone() };
+        assert_eq!(frozen_registry(&name), Ok(expected));
+    }
+}
+
+#[test]
 fn a_publish_registry_that_names_nothing_is_an_error() {
-    for reference in ["somewhere", "std::publish::MAINSTREAM_REGISTRY"] {
+    for reference in ["somewhere", "std::publish::MAINSTREAM", "acme::publish::MAINSTREAM_REGISTRY"] {
         let error = frozen_registry(reference).expect_err("it names no registry");
         assert!(error.contains("'main'"), "says which registry: {error}");
-        assert!(error.contains(reference), "says what it names: {error}");
+        assert!(error.contains(&format!("`{reference}`")), "says what it names: {error}");
+        assert!(error.contains("std::publish::MAINSTREAM_REGISTRY"), "says what std has: {error}");
     }
 }
 

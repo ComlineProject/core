@@ -481,9 +481,10 @@ pub fn keys() -> Vec<ConfigKey> {
         "Named publish destinations for this package, keyed by a name you choose.".into(),
         ConfigShape::Map(Box::new(ConfigKey::new(
             "<registry name>",
-            "A publish registry's address",
+            "A publish registry: its address, or one std names",
             "A registry's address, as a string or as a dictionary with a `uri`: `https://...` for \
-             a server, `local://...` for a directory."
+             a server, `local://...` for a directory. Or a registry the standard library names: \
+             `std::publish::MAINSTREAM_REGISTRY`, Comline's official one."
                 .into(),
             ConfigShape::OneOf(vec![
                 ConfigShape::String,

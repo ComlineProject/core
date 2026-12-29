@@ -29,6 +29,14 @@ pub fn schemas() -> impl Iterator<Item = (Vec<String>, &'static str)> {
     })
 }
 
+/// Every registry std names, for `config.idp`'s `publish_registries`: its path
+/// (`std::publish::MAINSTREAM_REGISTRY`) and what it is, in Markdown.
+pub fn registries() -> impl Iterator<Item = (String, &'static str)> {
+    comline_core_stdlib::REGISTRIES
+        .iter()
+        .map(|(path, docs)| (format!("{NAMESPACE}::{path}"), *docs))
+}
+
 /// The std schemas `sources` import, directly or through each other, as
 /// `(namespace, source)` pairs ready to merge in after them.
 pub(crate) fn used_by(sources: &[(Vec<String>, String)]) -> Vec<(Vec<String>, String)> {
