@@ -573,6 +573,193 @@ fn a_renamed_protocol_keeps_its_number() {
     assert_reproducible(dir.path());
 }
 
+// ---------- what a number stands for (core#440) ----------
+
+fn identity(facts: &PackageFacts, protocol: &str) -> String {
+    facts.protocols.iter().find(|p| p.name == protocol).unwrap().identity.clone()
+}
+
+fn fidentity(facts: &PackageFacts, protocol: &str, function: &str) -> String {
+    let p = facts.protocols.iter().find(|p| p.name == protocol).unwrap();
+    p.functions.iter().find(|f| f.name == function).unwrap().identity.clone()
+}
+
+/// The package in `dir` as another person has it, history included.
+fn another_copy(dir: &Path) -> TempDir {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let to = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    let other = TempDir::new().unwrap();
+    copy(dir, other.path());
+    other
+}
+
+/// What two people build from one release, each with their own source.
+fn two_builds(released: &str, ours: &str, theirs: &str) -> (PackageFacts, PackageFacts) {
+    let dir = package(released);
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let other = another_copy(dir.path());
+    schema(dir.path(), ours);
+    schema(other.path(), theirs);
+    build(dir.path()).unwrap();
+    build(other.path()).unwrap();
+    (facts(dir.path()), facts(other.path()))
+}
+
+const GET: &str = "    function get(id: u64) -> User;\n";
+
+#[test]
+fn two_builds_that_add_different_things_tell_them_apart() {
+    let ours = V1.replace(GET, &format!("{GET}    function rename(from: string, to: string);\n"))
+        + "\nprotocol Admin {\n    function reset();\n}\n";
+    let theirs = V1.replace(GET, &format!("{GET}    function rename(to: string, from: string);\n"))
+        + "\nprotocol Billing {\n    function reset();\n}\n";
+    let (a, b) = two_builds(V1, &ours, &theirs);
+
+    // One line and one number in both, so only the identity tells.
+    assert_eq!(line(&a, "Users"), line(&b, "Users"));
+    assert_eq!(fnumber(&a, "Users", "rename"), fnumber(&b, "Users", "rename"));
+    assert_ne!(fidentity(&a, "Users", "rename"), fidentity(&b, "Users", "rename"));
+    assert_eq!(line(&a, "Admin"), line(&b, "Billing"));
+    assert_eq!(number(&a, "Admin"), number(&b, "Billing"));
+    assert_ne!(identity(&a, "Admin"), identity(&b, "Billing"));
+
+    // What the release has is the same thing in both.
+    assert_eq!(identity(&a, "Users"), identity(&b, "Users"));
+    assert_eq!(fidentity(&a, "Users", "get"), fidentity(&b, "Users", "get"));
+}
+
+/// Both break one protocol, so both have it at the next release's line.
+#[test]
+fn two_builds_that_break_a_function_differently_tell_them_apart() {
+    let released = "protocol Bank {\n    function pay(amount: u64, to: u64);\n    function balance() -> u64;\n}\n";
+    let pay = |arguments: &str| released.replace("amount: u64, to: u64", arguments);
+    let (a, b) =
+        two_builds(released, &pay("amount: u64, to: u64, tip: u64"), &pay("amount: u64, tip: u64, to: u64"));
+
+    assert_eq!((line(&a, "Bank"), line(&b, "Bank")), ("0.2.0".into(), "0.2.0".into()));
+    assert_eq!(identity(&a, "Bank"), identity(&b, "Bank"));
+    assert_eq!(fnumber(&a, "Bank", "pay"), fnumber(&b, "Bank", "pay"));
+    assert_ne!(fidentity(&a, "Bank", "pay"), fidentity(&b, "Bank", "pay"));
+    assert_eq!(fidentity(&a, "Bank", "balance"), fidentity(&b, "Bank", "balance"), "neither changed it");
+}
+
+/// Names of protocols and schemas don't reach the wire, so renaming one doesn't
+/// change what its number stands for, in a build or in any release after it.
+#[test]
+fn a_rename_keeps_the_identity() {
+    let dir = package(V1);
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let first = facts(dir.path());
+    let assert_same = |f: &PackageFacts| {
+        assert_eq!(identity(f, "Status"), identity(&first, "Health"), "{}", f.version);
+        assert_eq!(fidentity(f, "Status", "ping"), fidentity(&first, "Health", "ping"), "{}", f.version);
+        assert_eq!(identity(f, "Users"), identity(&first, "Users"), "{}", f.version);
+    };
+
+    schema(dir.path(), &V1.replace("protocol Health", "protocol Status"));
+    build(dir.path()).unwrap();
+    assert_same(&facts(dir.path()));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_same(&facts(dir.path()));
+
+    // Its schema's file, and with it the namespace.
+    fs::rename(dir.path().join("src/ping.ids"), dir.path().join("src/pong.ids")).unwrap();
+    build(dir.path()).unwrap();
+    assert_same(&facts(dir.path()));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_same(&facts(dir.path()));
+}
+
+/// Older peers still call a function that changed compatibly, so its number
+/// stands for what it did. A break makes it another.
+#[test]
+fn a_function_is_what_it_was_released_as() {
+    let source = |colors: &str, arguments: &str| {
+        format!("enum Color {{\n{colors}}}\n\nprotocol Walls {{\n    function paint({arguments});\n}}\n")
+    };
+    let (two, three) = ("    Red\n    Green\n", "    Red\n    Green\n    Blue\n");
+    let dir = package(&source(two, "color: Color"));
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let first = facts(dir.path());
+
+    // Another color: compatible, though it changes the shape.
+    schema(dir.path(), &source(three, "color: Color"));
+    build(dir.path()).unwrap();
+    let built = facts(dir.path());
+    assert_eq!(line(&built, "Walls"), "0.1.0");
+    assert_ne!(shape(&built, "Walls"), shape(&first, "Walls"));
+    assert_eq!(fidentity(&built, "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    assert_eq!(fidentity(&facts(dir.path()), "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+
+    schema(dir.path(), &source(three, "color: Color, coats: u32"));
+    build(dir.path()).unwrap();
+    let second = facts(dir.path());
+    assert_eq!(line(&second, "Walls"), "0.2.0");
+    assert_ne!(fidentity(&second, "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+    assert_eq!(identity(&second, "Walls"), identity(&first, "Walls"), "the same protocol, broken");
+
+    // Released as another version than the build led to, it's what was built.
+    let stable = ReleaseRequest { stable: true, ..Default::default() };
+    assert_eq!(release(dir.path(), &stable).unwrap().version, "1.0.0");
+    assert_eq!(fidentity(&facts(dir.path()), "Walls", "paint"), fidentity(&second, "Walls", "paint"));
+
+    // And so it stays.
+    schema(dir.path(), &source(&format!("{three}    Black\n"), "color: Color, coats: u32"));
+    build(dir.path()).unwrap();
+    let after = facts(dir.path());
+    assert_eq!(line(&after, "Walls"), "1.0.0");
+    assert_eq!(fidentity(&after, "Walls", "paint"), fidentity(&second, "Walls", "paint"));
+}
+
+/// A function's identity is its own, so another's change leaves it. Its place
+/// is part of it only where the envelope calls by it.
+#[test]
+fn position_counts_in_an_identity_only_where_calls_go_by_index() {
+    let get = |envelope: &str, source: &str| {
+        let dir = package(source);
+        config(dir.path(), &format!("wire = {{ envelope = \"{envelope}\" }}\n"));
+        build(dir.path()).unwrap();
+        fidentity(&facts(dir.path()), "Users", "get")
+    };
+    let count = "    function count(since: u32) -> u32;\n";
+    let before = V1.replace(GET, &format!("{count}{GET}"));
+    let after = V1.replace(GET, &format!("{GET}{count}"));
+    for envelope in ["comline.call@2", "comline.call@3"] {
+        assert_eq!(get(envelope, V1), get(envelope, &after), "{envelope}");
+    }
+    assert_ne!(get("comline.call@2", V1), get("comline.call@2", &before));
+    assert_eq!(get("comline.call@3", V1), get("comline.call@3", &before));
+}
+
+/// Peers compare identities whichever core made each, so these never change.
+#[test]
+fn identities_are_pinned() {
+    let dir = package(V1);
+    build(dir.path()).unwrap();
+    let f = facts(dir.path());
+    assert_eq!(f.protocols[0].path, "ping::Users");
+    let pinned = [
+        // Of the path.
+        "916814d5e8a4da28840d35a765e27b80a3e3f5ccc950c643e6c532e76b48cf19",
+        "ab0000441d9c8257c7c426c1839fb67155efe65fd3569c7309311ded5061cbed",
+        "7d82e39297001f645189489e0584f19524a9f0d104c8430f3d793066752d669d",
+    ];
+    assert_eq!([identity(&f, "Users"), fidentity(&f, "Users", "get"), fidentity(&f, "Health", "ping")], pinned);
+}
+
 /// A history as stored before numbers: no `number`, `retired` or `numbered`.
 #[derive(serde_derive::Serialize)]
 struct OldHistory {
@@ -598,6 +785,7 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
 
     let dir = package(V1);
     build(dir.path()).unwrap();
+    let as_built = facts(dir.path());
     let store = ObjectStore::new(dir.path());
     let hash = read_ref(dir.path(), REF_HEAD_MAIN_FILENAME).unwrap();
     let mut commit = Commit::from_bytes(&store.read(&hash).unwrap()).unwrap();
@@ -629,6 +817,7 @@ fn a_version_stored_without_numbers_gets_them_computed_when_read() {
     assert_eq!(compat::history_of_commit(&store, &old_hash).unwrap(), stored);
     let f = facts(dir.path());
     assert_eq!((number(&f, "Users"), number(&f, "Health")), (0, 1));
+    assert_eq!(f, as_built);
 
     // A build after it numbers against it.
     schema(dir.path(), &format!("{V1}\nprotocol Admin {{\n    function reset();\n}}\n"));

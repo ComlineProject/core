@@ -31,6 +31,15 @@
 //!   A number whose item is gone is retired and never reused. `@id = N`
 //!   writes one out; see [`number_scope`].
 //!
+//! - **Identity:** what each number stands for, which the handshake compares
+//!   beside the number (core#440). Until a release fixes them, two builds can
+//!   give one number to different items, and the numbers alone wouldn't show
+//!   it. A protocol's is the path its number was first released under, so a
+//!   rename doesn't change it. A function's is its name and what its calls
+//!   carry, as of the release that fixed both its number and its protocol's
+//!   line, so a compatible change made since doesn't change it. What no
+//!   release has fixed yet is identified by what the version declares.
+//!
 //! - **WireEntries:** a protocol's format, envelope and handshake are read from
 //!   the declarations the package sees, its own and its dependencies' (what
 //!   `inspect` reads), so an envelope a dependency declares decides the
@@ -46,7 +55,8 @@
 //! They need history, so each build records them in its root tree, as a
 //! `facts` blob ([`FACTS_ENTRY`]) beside `config` and `docs`; a version
 //! built before that gets them computed when read. The hashes need only
-//! the version itself, so they're computed on demand.
+//! the version itself, and an identity only the release that fixed it, so
+//! both are computed on demand.
 
 // Standard Uses
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -109,7 +119,7 @@ pub struct ProtocolHistory {
     #[serde(default)]
     pub number: u16,
     /// In wire (declaration) order.
-    pub functions: Vec<FunctionFacts>,
+    pub functions: Vec<FunctionHistory>,
     /// Function numbers it has had and no function holds now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<Retired>,
@@ -124,7 +134,7 @@ pub struct ProtocolHistory {
 
 /// A function and the release it first appeared in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FunctionFacts {
+pub struct FunctionHistory {
     pub name: String,
     pub since: String,
     /// Its wire number, unique in its protocol.
@@ -163,9 +173,28 @@ pub struct ProtocolFacts {
     pub line: String,
     /// Its wire number, unique in the package.
     pub number: u16,
+    /// What the number stands for: blake3, hex, of the path it was first
+    /// released under. Two versions that give the number to one protocol
+    /// have the same, whatever it's called in each.
+    pub identity: String,
     /// blake3, hex, of the protocol's canonical wire shape ([`shape_hash`]).
     pub shape_hash: String,
     pub functions: Vec<FunctionFacts>,
+}
+
+/// A function of a [`ProtocolFacts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionFacts {
+    pub name: String,
+    /// The release it first appeared in.
+    pub since: String,
+    /// Its wire number, unique in its protocol.
+    pub number: u16,
+    /// What the number stands for: blake3, hex, of the function's name and
+    /// what its calls carry ([`function_identities`]), as of the release that
+    /// fixed it. In two versions that have the protocol at one line, a number
+    /// with another identity is another function.
+    pub identity: String,
 }
 
 /// A history's [`WireEntryFacts`], as stored: their kind and name in the stored
@@ -252,12 +281,17 @@ pub fn release_of(version: &str) -> String {
 pub fn history_of_commit(store: &ObjectStore, hash: &Hash) -> Result<History> {
     let commit = Commit::from_bytes(&store.read(hash)?)?;
     let tree = Tree::from_bytes(&store.read(&commit.tree)?)?;
-    match read_history(store, &tree)? {
+    stored_or(store, &tree, || compute_history_of_commit(store, &commit, &tree))
+}
+
+/// The history `tree` stores, with what it lacks taken from `compute`.
+fn stored_or(store: &ObjectStore, tree: &Tree, compute: impl FnOnce() -> Result<History>) -> Result<History> {
+    match read_history(store, tree)? {
         Some(history) if history.numbered => Ok(history),
         // Stored before numbers were: its lines and "since" as stored, its
         // numbers computed as a build would have assigned them.
         Some(mut history) => {
-            let computed = compute_history_of_commit(store, &commit, &tree)?;
+            let computed = compute()?;
             for p in &mut history.protocols {
                 let Some(c) = computed.protocols.iter().find(|c| c.path == p.path) else { continue };
                 p.number = c.number;
@@ -273,7 +307,7 @@ pub fn history_of_commit(store: &ObjectStore, hash: &Hash) -> Result<History> {
             history.numbered = true;
             Ok(history)
         }
-        None => compute_history_of_commit(store, &commit, &tree),
+        None => compute(),
     }
 }
 
@@ -391,7 +425,7 @@ pub fn history(
                 let since = earlier
                     .and_then(|p| p.functions.iter().find(|e| e.name == f))
                     .map_or_else(|| target.to_string(), |e| e.since.clone());
-                FunctionFacts { name: f.to_string(), since, number: 0 }
+                FunctionHistory { name: f.to_string(), since, number: 0 }
             })
             .collect();
         protocols.push(ProtocolHistory {
@@ -420,7 +454,7 @@ fn unnumbered_history(new: &Loaded, target: &str) -> History {
             number: 0,
             functions: functions
                 .into_iter()
-                .map(|(f, _)| FunctionFacts { name: f.to_string(), since: target.to_string(), number: 0 })
+                .map(|(f, _)| FunctionHistory { name: f.to_string(), since: target.to_string(), number: 0 })
                 .collect(),
             retired: vec![],
             wire_entries: wire_in_play(parameters, &new.configs),
@@ -636,7 +670,7 @@ pub fn renamed(history: &History, from: &str, to: &str) -> History {
                 functions: p
                     .functions
                     .iter()
-                    .map(|f| FunctionFacts { name: f.name.clone(), since: rename(&f.since), number: f.number })
+                    .map(|f| FunctionHistory { name: f.name.clone(), since: rename(&f.since), number: f.number })
                     .collect(),
                 retired: p.retired.clone(),
                 wire_entries: p.wire_entries.clone(),
@@ -823,7 +857,11 @@ pub fn facts_of_commit(store: &ObjectStore, hash: &Hash) -> Result<PackageFacts>
     let tree = Tree::from_bytes(&store.read(&commit.tree)?)?;
     let history = history_of_commit(store, hash)?;
     let loaded = Loaded::of(store, &tree)?;
-    Ok(assemble(&loaded, &history, &commit.version))
+    let mut facts = assemble(&loaded, &history, &commit.version);
+    if let Some(parent) = commit.parents.first() {
+        identify(store, *parent, &mut facts)?;
+    }
+    Ok(facts)
 }
 
 /// The facts of the compiled project `context` at `project_path`, as its
@@ -856,7 +894,9 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
         return facts_of_commit(&store, &parent);
     }
     let NextBuild { version, history, .. } = next_build(&store, parent, &tree)?;
-    Ok(assemble(&Loaded::of(&store, &tree)?, &history, &version.to_string()))
+    let mut facts = assemble(&Loaded::of(&store, &tree)?, &history, &version.to_string());
+    identify(&store, parent, &mut facts)?;
+    Ok(facts)
 }
 
 /// The facts of a compiled project, as its next build would record them,
@@ -889,6 +929,9 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
     assemble(&loaded, &history, version)
 }
 
+/// The facts of the version `loaded`, whose history is `history`. Its numbers
+/// are identified as a first version's are, by what it declares; [`identify`]
+/// then puts in what the releases before it fixed.
 fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
     let index = Index::of(loaded);
     let mut protocols = vec![];
@@ -912,14 +955,25 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
                 wire_entries.insert(key, e.clone());
             }
             let Some(h) = h else { continue };
+            let mut identities = function_identities(unit, namespace, &index, &in_play);
             protocols.push(ProtocolFacts {
+                identity: protocol_identity(&path),
                 path,
                 namespace: namespace.to_string(),
                 name: name.clone(),
                 line: h.line.clone(),
                 number: h.number,
                 shape_hash: shape_hash(unit, namespace, &index, &in_play, h),
-                functions: h.functions.clone(),
+                functions: h
+                    .functions
+                    .iter()
+                    .map(|f| FunctionFacts {
+                        name: f.name.clone(),
+                        since: f.since.clone(),
+                        number: f.number,
+                        identity: identities.remove(&f.name).expect("a history of what the version declares"),
+                    })
+                    .collect(),
             });
         }
     }
@@ -929,6 +983,121 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
         protocols,
         wire_entries: wire_entries.into_values().collect(),
     }
+}
+
+// ---------- identities ----------
+
+/// A release a version comes after.
+struct Release {
+    history: History,
+    tree: Tree,
+}
+
+/// The releases at and before the commit `from`, oldest first.
+fn releases(store: &ObjectStore, from: Hash) -> Result<Vec<Release>> {
+    let mut commits = vec![];
+    let mut next = Some(from);
+    while let Some(hash) = next {
+        let (Some((_, commit)), _) = last_release(store, hash)? else { break };
+        next = commit.parents.first().copied();
+        commits.push(commit);
+    }
+    let mut releases: Vec<Release> = vec![];
+    for commit in commits.into_iter().rev() {
+        let tree = Tree::from_bytes(&store.read(&commit.tree)?)?;
+        let history = stored_or(store, &tree, || {
+            let previous = releases.last().map(|r| (&r.history, &r.tree));
+            history(store, previous, &tree, &release_of(&commit.version))
+        })?;
+        releases.push(Release { history, tree });
+    }
+    Ok(releases)
+}
+
+/// Put into `facts` the identities that the releases at and before the commit
+/// `before` fixed, in place of what the version itself declares.
+///
+/// The first release that has a protocol's number fixed it. The first that has
+/// a function's under the protocol's line fixed that one: a break moves the
+/// line, and what an older line fixed says nothing about the new one.
+fn identify(store: &ObjectStore, before: Hash, facts: &mut PackageFacts) -> Result<()> {
+    let (mut protocols, mut functions) = (BTreeSet::new(), BTreeSet::new());
+    for Release { history, tree } in releases(store, before)? {
+        let mut fixed = BTreeSet::new();
+        for protocol in &mut facts.protocols {
+            let Some(was) = history.protocols.iter().find(|p| p.number == protocol.number) else { continue };
+            if protocols.insert(protocol.number) {
+                protocol.identity = protocol_identity(&was.path);
+            }
+            if was.line == protocol.line {
+                let numbers = was.functions.iter().map(|f| (protocol.number, f.number));
+                fixed.extend(numbers.filter(|number| functions.insert(*number)));
+            }
+        }
+        if fixed.is_empty() {
+            continue;
+        }
+        let released = assemble(&Loaded::of(store, &tree)?, &history, "");
+        for protocol in &mut facts.protocols {
+            for function in &mut protocol.functions {
+                if !fixed.contains(&(protocol.number, function.number)) {
+                    continue;
+                }
+                let was = released
+                    .protocols
+                    .iter()
+                    .find(|p| p.number == protocol.number)
+                    .and_then(|p| p.functions.iter().find(|f| f.number == function.number));
+                let Some(was) = was else {
+                    bail!("the release that fixed `{}.{}`'s number doesn't declare it", protocol.path, function.name);
+                };
+                function.identity = was.identity.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a protocol's number stands for, first released as `path`.
+fn protocol_identity(path: &str) -> String {
+    blake3::hash(path.as_bytes()).to_hex().to_string()
+}
+
+/// What the number of each of `protocol`'s functions stands for, by name:
+/// blake3, hex, of the CBOR of the function as [`shape_hash`] has it (name,
+/// arguments, return, thrown errors, direction) with every declaration it
+/// reaches, and its position where the envelope calls by it. A function's own,
+/// so a change to another doesn't change it.
+///
+/// It must not change, as the shape hash must not: peers compare them.
+fn function_identities(
+    protocol: &FrozenUnit,
+    namespace: &str,
+    index: &Index,
+    wire_entries: &[WireEntryFacts],
+) -> HashMap<String, String> {
+    #[derive(Serialize)]
+    struct Call {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        position: Option<u16>,
+        function: Function,
+        declared: Vec<Declared>,
+    }
+
+    let order = Order::of(wire_entries);
+    functions_of(protocol)
+        .enumerate()
+        .map(|(position, function)| {
+            let mut builder = Builder::new(index, namespace, &order);
+            let call = Call {
+                position: order.calls.then_some(position as u16),
+                function: builder.function(function),
+                declared: builder.declared(),
+            };
+            let identity = blake3::hash(&to_cbor(&call).expect("CBOR of a call")).to_hex().to_string();
+            (function.name.clone(), identity)
+        })
+        .collect()
 }
 
 // ---------- wire entries ----------
@@ -1150,18 +1319,101 @@ struct Shape<'a> {
     declared: Vec<Declared>,
 }
 
-struct Builder<'a, 'i> {
-    index: &'i Index<'a>,
+/// Where order travels, by the wire entries' profiles (as the diff reads them,
+/// `WireFacts`). A wire entry without an official profile counts as the
+/// strictest, order-sensitive.
+struct Order {
     /// Where the format keys fields by position (`struct_fields`): their
     /// order travels. Otherwise they're hashed sorted by name.
-    fields_ordered: bool,
+    fields: bool,
     /// Where the format encodes variants by index (`enum_variants`).
-    variants_ordered: bool,
+    variants: bool,
+    /// Where the envelope calls functions by index (`calls`).
+    calls: bool,
+    /// Where it calls them by number, which is hashed instead.
+    by_id: bool,
+}
+
+impl Order {
+    fn of(wire_entries: &[WireEntryFacts]) -> Self {
+        use crate::wire::{official, WireKind};
+
+        let states = |kind: WireKind, key: &str, fact: &str, values: &[&str]| {
+            wire_entries
+                .iter()
+                .find(|e| e.kind == key)
+                .and_then(|e| official::profile(kind, &e.name))
+                .and_then(|p| p.facts.get(fact))
+                .is_some_and(|f| values.contains(&f.value.as_str()))
+        };
+        Order {
+            fields: !states(WireKind::Format, "format", fact::STRUCT_FIELDS, &["by_name"]),
+            variants: !states(WireKind::Format, "format", fact::ENUM_VARIANTS, &["by_name"]),
+            calls: !states(WireKind::Envelope, "envelope", fact::CALLS, &["by_name", "by_id"]),
+            by_id: states(WireKind::Envelope, "envelope", fact::CALLS, &["by_id"]),
+        }
+    }
+}
+
+/// A protocol's functions, in declaration order.
+fn functions_of(protocol: &FrozenUnit) -> impl Iterator<Item = &unit_items::Function> {
+    let functions = match protocol {
+        FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) => functions.as_slice(),
+        _ => &[],
+    };
+    functions.iter().filter_map(|f| match f {
+        FrozenUnit::Function(function) => Some(function),
+        _ => None,
+    })
+}
+
+struct Builder<'a, 'i> {
+    index: &'i Index<'a>,
+    order: &'i Order,
+    /// The schema the functions are written in, and as the resolver numbers it.
+    namespace: &'i str,
+    from: usize,
     seen: HashMap<*const FrozenUnit, u32>,
     declared: Vec<Option<Declared>>,
 }
 
 impl<'a, 'i> Builder<'a, 'i> {
+    fn new(index: &'i Index<'a>, namespace: &'i str, order: &'i Order) -> Self {
+        Builder { index, order, namespace, from: index.scope_of(namespace), seen: HashMap::new(), declared: vec![] }
+    }
+
+    /// `function`, without its number.
+    fn function(&mut self, function: &unit_items::Function) -> Function {
+        let from = self.from;
+        let arguments =
+            function.arguments.iter().map(|a| (a.name.clone(), self.ty(&a.ty, from, 0))).collect();
+        let returns = function._return.as_ref().map(|t| self.ty(t, from, 0));
+        let throws = function
+            .throws
+            .iter()
+            .map(|o| match self.index.errors.get(&(self.namespace.to_string(), *o)) {
+                Some(unit) => Ty::Declared(self.declare(unit, from, 0)),
+                None => Ty::Unresolved(format!("error #{o}")),
+            })
+            .collect();
+        let direction = function
+            .parameters
+            .iter()
+            .filter_map(|p| match p {
+                FrozenUnit::Property { name, value } if name == "provider" || name == "consumer" => {
+                    Some((name.clone(), render(value)))
+                }
+                _ => None,
+            })
+            .collect();
+        Function { number: None, name: function.name.clone(), arguments, returns, throws, direction }
+    }
+
+    /// Every declaration what it built reaches.
+    fn declared(self) -> Vec<Declared> {
+        self.declared.into_iter().map(|d| d.expect("declared")).collect()
+    }
+
     /// `ty`, written in the schema `from`.
     fn ty(&mut self, ty: &TypeRef, from: usize, depth: usize) -> Ty {
         if depth > 64 {
@@ -1228,7 +1480,7 @@ impl<'a, 'i> Builder<'a, 'i> {
                         _ => None,
                     })
                     .collect();
-                if !self.variants_ordered {
+                if !self.order.variants {
                     names.sort();
                 }
                 Declared::Enum(names)
@@ -1243,7 +1495,7 @@ impl<'a, 'i> Builder<'a, 'i> {
         // Sorted before they're walked, so what they reach is numbered in
         // an order their declaration order doesn't decide.
         let mut fields: Vec<&'a FrozenUnit> = fields.iter().collect();
-        if !self.fields_ordered {
+        if !self.order.fields {
             fields.sort_by_key(|f| match f {
                 FrozenUnit::Field(unit_items::Field { name, .. }) => name.as_str(),
                 _ => "",
@@ -1284,94 +1536,40 @@ fn shape_hash(
     wire_entries: &[WireEntryFacts],
     history: &ProtocolHistory,
 ) -> String {
-    use crate::wire::{official, WireKind, Profile};
-
-    // Order is hashed only where it travels, by the wire entries' profiles (as
-    // the diff reads them, `WireFacts`); a wire entry without an official
-    // profile counts as the strictest, order-sensitive.
-    let profile = |kind: WireKind, key: &str| {
-        wire_entries.iter().find(|e| e.kind == key).and_then(|e| official::profile(kind, &e.name))
-    };
-    let states = |p: Option<&Profile>, fact: &str, values: &[&str]| {
-        p.and_then(|p| p.facts.get(fact)).is_some_and(|f| values.contains(&f.value.as_str()))
-    };
-    let (format, envelope) = (profile(WireKind::Format, "format"), profile(WireKind::Envelope, "envelope"));
-    let calls_ordered = !states(envelope, fact::CALLS, &["by_name", "by_id"]);
-    let by_id = states(envelope, fact::CALLS, &["by_id"]);
-    shape_hash_with(protocol, namespace, index, wire_entries, history, format, calls_ordered, by_id)
+    shape_hash_with(protocol, namespace, index, wire_entries, history, &Order::of(wire_entries))
 }
 
-/// [`shape_hash`], with what the wire entries' profiles say decided.
-#[allow(clippy::too_many_arguments)]
+/// [`shape_hash`], with where order travels decided.
 fn shape_hash_with(
     protocol: &FrozenUnit,
     namespace: &str,
     index: &Index,
     wire_entries: &[WireEntryFacts],
     history: &ProtocolHistory,
-    format: Option<&crate::wire::Profile>,
-    calls_ordered: bool,
-    by_id: bool,
+    order: &Order,
 ) -> String {
-    let FrozenUnit::Protocol(unit_items::Protocol { functions, .. }) = protocol else { return String::new() };
-    let states = |p: Option<&crate::wire::Profile>, fact: &str, values: &[&str]| {
-        p.and_then(|p| p.facts.get(fact)).is_some_and(|f| values.contains(&f.value.as_str()))
-    };
-    let from = index.scope_of(namespace);
-    let mut builder = Builder {
-        index,
-        fields_ordered: !states(format, fact::STRUCT_FIELDS, &["by_name"]),
-        variants_ordered: !states(format, fact::ENUM_VARIANTS, &["by_name"]),
-        seen: HashMap::new(),
-        declared: vec![],
-    };
-    let mut functions: Vec<&FrozenUnit> = functions.iter().collect();
-    if !calls_ordered {
-        functions.sort_by_key(|f| match f {
-            FrozenUnit::Function(unit_items::Function { name, .. }) => name.as_str(),
-            _ => "",
-        });
+    use crate::wire::frozen::{freeze_kind, freeze_name};
+
+    let mut functions: Vec<&unit_items::Function> = functions_of(protocol).collect();
+    if !order.calls {
+        functions.sort_by_key(|f| f.name.as_str());
     }
-    let mut shaped = vec![];
-    for function in functions {
-        let FrozenUnit::Function(unit_items::Function { name, arguments, _return, throws, parameters, .. }) = function else {
-            continue;
-        };
-        let arguments =
-            arguments.iter().map(|a| (a.name.clone(), builder.ty(&a.ty, from, 0))).collect();
-        let returns = _return.as_ref().map(|t| builder.ty(t, from, 0));
-        let throws = throws
-            .iter()
-            .map(|o| match index.errors.get(&(namespace.to_string(), *o)) {
-                Some(unit) => Ty::Declared(builder.declare(unit, from, 0)),
-                None => Ty::Unresolved(format!("error #{o}")),
-            })
-            .collect();
-        let direction = parameters
-            .iter()
-            .filter_map(|p| match p {
-                FrozenUnit::Property { name, value } if name == "provider" || name == "consumer" => {
-                    Some((name.clone(), render(value)))
-                }
-                _ => None,
-            })
-            .collect();
-        let number = by_id
-            .then(|| history.functions.iter().find(|f| &f.name == name).map(|f| f.number))
-            .flatten();
-        shaped.push(Function { number, name: name.clone(), arguments, returns, throws, direction });
-    }
+    let mut builder = Builder::new(index, namespace, order);
+    let functions = functions
+        .into_iter()
+        .map(|function| {
+            let numbered = history.functions.iter().find(|f| order.by_id && f.name == function.name);
+            Function { number: numbered.map(|f| f.number), ..builder.function(function) }
+        })
+        .collect();
     let shape = Shape {
-        number: by_id.then_some(history.number),
+        number: order.by_id.then_some(history.number),
         wire_entries: wire_entries
             .iter()
-            .map(|e| {
-                use crate::wire::frozen::{freeze_kind, freeze_name};
-                (freeze_kind(&e.kind), freeze_name(&e.name), e.param_hash.as_str())
-            })
+            .map(|e| (freeze_kind(&e.kind), freeze_name(&e.name), e.param_hash.as_str()))
             .collect(),
-        functions: shaped,
-        declared: builder.declared.into_iter().map(|d| d.expect("declared")).collect(),
+        functions,
+        declared: builder.declared(),
     };
     blake3::hash(&to_cbor(&shape).expect("CBOR of a shape")).to_hex().to_string()
 }
@@ -1386,7 +1584,6 @@ fn render(value: &ConfigValue) -> String {
 #[cfg(all(test, feature = "compiler"))]
 mod tests {
     use super::*;
-    use crate::wire::{official, WireKind};
     use crate::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
     use crate::schema::ir::compiler::Compile;
 
@@ -1403,7 +1600,7 @@ mod tests {
             number: protocol,
             functions: functions
                 .iter()
-                .map(|(name, number)| FunctionFacts { name: name.to_string(), since: "0.1.0".to_string(), number: *number })
+                .map(|(name, number)| FunctionHistory { name: name.to_string(), since: "0.1.0".to_string(), number: *number })
                 .collect(),
             retired: vec![],
             wire_entries: vec![],
@@ -1421,8 +1618,8 @@ mod tests {
         match by_id {
             None => shape_hash(protocol, "pkg::api", &index, &wire_entries, history),
             Some(by_id) => {
-                let format = official::profile(WireKind::Format, &wire_entries[0].name);
-                shape_hash_with(protocol, "pkg::api", &index, &wire_entries, history, format, !by_id, by_id)
+                let order = Order { calls: !by_id, by_id, ..Order::of(&wire_entries) };
+                shape_hash_with(protocol, "pkg::api", &index, &wire_entries, history, &order)
             }
         }
     }
