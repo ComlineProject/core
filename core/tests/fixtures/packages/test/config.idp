@@ -10,7 +10,7 @@ code_generation = {
 }
 
 publish_registries = {
-    mainstream = std::publish::MAINSTREAM_REGISTRY
+    mainstream = "https://test_site/mainstream/"
     my_registry = {
         uri="https://test_site/my_cl_index/"
         // method="ssh"

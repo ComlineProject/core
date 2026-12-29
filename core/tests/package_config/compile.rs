@@ -176,6 +176,60 @@ fn a_publish_registry_without_a_uri_is_rejected_not_panicked() {
     assert!(text.contains("publish registry 'local' needs a 'uri'"), "got: {text}");
 }
 
+/// What a `publish_registries` with the one entry `main = <value>` freezes.
+fn frozen_registry(
+    value: &str,
+) -> Result<comline_core::package::config::ir::frozen::PublishRegistry, String> {
+    use comline_core::package::config::ir::{frozen, interpreter::interpret::interpret_context};
+
+    let source = format!(
+        "congregation registries\nspecification_version = 1\npublish_registries = {{ main = {value} }}\n"
+    );
+    let context = ProjectInterpreter::from_config_source(&source).expect("should parse");
+    let units = interpret_context(&context, None).map_err(|e| e.to_string())?;
+
+    let registries: Vec<_> = frozen::publish_registries(&units).collect();
+    let [(name, registry)] = registries[..] else {
+        panic!("one registry was written: {registries:?}");
+    };
+    assert_eq!(name, "main");
+    Ok(registry.clone())
+}
+
+#[test]
+fn a_publish_registry_freezes_its_address_and_the_kind_it_says() {
+    use comline_core::package::config::ir::frozen::{PublishRegistry, RegistryKind};
+
+    for (uri, kind) in [
+        ("https://r.test", RegistryKind::RegistryServer),
+        ("local://{{package_path}}/.registry/", RegistryKind::LocalStorage),
+    ] {
+        let expected = Ok(PublishRegistry { kind, uri: uri.into() });
+        assert_eq!(frozen_registry(&format!("\"{uri}\"")), expected, "a string");
+        assert_eq!(frozen_registry(&format!("{{ uri = \"{uri}\" }}")), expected, "a dictionary");
+    }
+}
+
+#[test]
+fn a_publish_registry_that_names_nothing_is_an_error() {
+    for reference in ["somewhere", "std::publish::MAINSTREAM_REGISTRY"] {
+        let error = frozen_registry(reference).expect_err("it names no registry");
+        assert!(error.contains("'main'"), "says which registry: {error}");
+        assert!(error.contains(reference), "says what it names: {error}");
+    }
+}
+
+#[test]
+fn a_publish_registry_address_of_another_kind_is_an_error() {
+    for uri in ["http://r.test", "ssh://r.test", "r.test", "/srv/registry", "https://", "local://", ""] {
+        for value in [format!("\"{uri}\""), format!("{{ uri = \"{uri}\" }}")] {
+            let error = frozen_registry(&value).expect_err("not an address a registry can have");
+            assert!(error.contains("'main'"), "says which registry: {error}");
+            assert!(error.contains(&format!("\"{uri}\"")), "says the address: {error}");
+        }
+    }
+}
+
 #[test]
 fn a_misspelled_settings_key_in_idp_is_rejected_not_panicked() {
     // The `.idp` path now runs the same registry check as `.ids`, and

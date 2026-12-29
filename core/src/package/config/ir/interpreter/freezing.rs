@@ -726,6 +726,9 @@ fn proven_generator(value: &Value) -> Result<ProvenGenerator, String> {
     Ok(proven)
 }
 
+/// `{ name = "https://..." }` or `{ name = { uri = "https://..." } }`, the same
+/// registry either way. A name or a path is an error: nothing it could stand
+/// for exists, `std` having no registries.
 fn interpret_assigment_publish_registries(
     items: &[rust_sitter::Spanned<Assignment>],
 ) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>> {
@@ -735,35 +738,12 @@ fn interpret_assigment_publish_registries(
         let assignment = &assignment.value;
         let key_str = assignment.key.text();
 
-        let target = match &assignment.value {
-            Value::String(_name) => FrozenUnit::PublishRegistry((
-                key_str,
-                PublishRegistry {
-                    kind: RegistryKind::LocalStorage,
-                    uri: "none".to_string(),
-                },
-            )),
-            Value::Identifier(_name) => {
-                FrozenUnit::PublishRegistry((
-                    key_str,
-                    PublishRegistry {
-                        kind: RegistryKind::LocalStorage, // TODO: logic for identifier registry?
-                        uri: "none".to_string(),
-                    },
-                ))
-            }
-            Value::Namespaced(_ns) => {
-                FrozenUnit::PublishRegistry((
-                    key_str,
-                    PublishRegistry {
-                        kind: RegistryKind::LocalStorage, // TODO: resolve namespaced registry
-                        uri: "none".to_string(),
-                    },
-                ))
-            }
+        let registry = match &assignment.value {
+            Value::String(uri) => publish_registry(&key_str, &uri.value)?,
+            Value::Identifier(name) => return Err(unknown_registry(&key_str, &name.value).into()),
+            Value::Namespaced(path) => return Err(unknown_registry(&key_str, &path.value).into()),
             Value::Dictionary(dict) => {
-                let mut url = None;
-                let mut registry_kind = None;
+                let mut registry = None;
 
                 for item in &dict.assignments {
                     let item = &item.value;
@@ -771,12 +751,10 @@ fn interpret_assigment_publish_registries(
 
                     match item_key.as_str() {
                         "uri" => {
-                            if let Value::String(s) = &item.value {
-                                registry_kind = Some(RegistryKind::LocalStorage);
-                                url = Some(s.value.clone());
-                            } else {
+                            let Value::String(uri) = &item.value else {
                                 return Err("'uri' should be a string".into())
-                            }
+                            };
+                            registry = Some(publish_registry(&key_str, &uri.value)?);
                         }
                         // method...
                         other => {
@@ -788,24 +766,49 @@ fn interpret_assigment_publish_registries(
                     }
                 }
 
-                let (Some(kind), Some(uri)) = (registry_kind, url) else {
-                    return Err(format!("publish registry '{key_str}' needs a 'uri'").into());
-                };
-
-                FrozenUnit::PublishRegistry((key_str, PublishRegistry { kind, uri }))
+                registry.ok_or_else(|| format!("publish registry '{key_str}' needs a 'uri'"))?
             }
             other => {
                 return Err(format!(
-                    "a publish registry should be a dictionary, got {other:?}"
+                    "publish registry '{key_str}' should be a string or a dictionary with a \
+                     'uri', got {other:?}"
                 )
                 .into())
             }
         };
 
-        targets.push(target);
+        targets.push(FrozenUnit::PublishRegistry((key_str, registry)));
     }
 
     Ok(targets)
+}
+
+/// The registry at `literal`, a string as the grammar gives it, quotes
+/// included. The address's scheme says which kind it is; the rest is kept as
+/// written, for the registry client to read.
+fn publish_registry(name: &str, literal: &str) -> Result<PublishRegistry, String> {
+    let uri = crate::package::config::dependency::strip_quotes(literal);
+    let has_scheme = |scheme| uri.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty());
+
+    let kind = if has_scheme("local://") {
+        RegistryKind::LocalStorage
+    } else if has_scheme("https://") {
+        RegistryKind::RegistryServer
+    } else {
+        return Err(format!(
+            "publish registry '{name}' has the address \"{uri}\", which should be \
+             \"https://...\" for a server or \"local://...\" for a directory"
+        ));
+    };
+
+    Ok(PublishRegistry { kind, uri })
+}
+
+fn unknown_registry(name: &str, reference: &str) -> String {
+    format!(
+        "publish registry '{name}' is `{reference}`, which names no registry Comline knows: \
+         write its address, \"https://...\" or \"local://...\""
+    )
 }
 
 /// `dependencies = { name = { version, uri/path/commit, hash }, ... }` — each

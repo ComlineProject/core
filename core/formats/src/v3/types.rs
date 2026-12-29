@@ -439,7 +439,11 @@ pub struct ProvenGenerator {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct PublishRegistry {
+    /// Before row 3.28, `LocalStorage` whatever the address.
     pub kind: RegistryKind,
+
+    /// Before row 3.28, in its quotes, or `none` where it wasn't written as a
+    /// dictionary's `uri`.
     pub uri: String,
 }
 

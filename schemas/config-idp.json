@@ -523,9 +523,9 @@
       "summary": "Named publish destinations, keyed by name you choose",
       "value": {
         "entry": {
-          "description": "A string, identifier, or namespaced reference to a registry, or a dictionary with a `uri`.",
+          "description": "A registry's address, as a string or as a dictionary with a `uri`: `https://...` for a server, `local://...` for a directory.",
           "key": "<registry name>",
-          "summary": "A publish registry reference",
+          "summary": "A publish registry's address",
           "value": {
             "alternatives": [
               {
@@ -534,9 +534,9 @@
               {
                 "fields": [
                   {
-                    "description": "The registry URI.",
+                    "description": "The registry's address: `https://...` for a server, `local://...` for a directory.",
                     "key": "uri",
-                    "summary": "The registry URI",
+                    "summary": "The registry's address",
                     "value": {
                       "kind": "string"
                     }

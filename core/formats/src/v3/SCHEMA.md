@@ -169,7 +169,7 @@ A `config` blob is a list of `ConfigUnit`, in the order the config was frozen:
 | `SpecificationVersion(u8)` | the language edition the package chose, not this format |
 | `Dependency` | `author`, `project`, `version` |
 | `CodeGeneration` | `name`: a language and its version, `generator?: { name, version, hash }` (*default, skipped when absent*) |
-| `PublishRegistry((name, PublishRegistry))` | `kind` (`LocalStorage` or `RegistryServer`), `uri` |
+| `PublishRegistry((name, PublishRegistry))` | `kind` (`LocalStorage` or `RegistryServer`), `uri` (before row 3.28, always `LocalStorage`, and the `uri` in quotes or `none`) |
 | `Settings(SettingsDict)` | |
 | `Handshake(String)`, `HandshakeParams(map)` | |
 | `Wire` | `format?`, `framing?` |
@@ -299,3 +299,4 @@ Any other change is a bump.
 | 3.25 | core#341 | 2026-12-07 | no field: spec 0.17's envelope rename. A declared profile's `kind` is `envelope` and a handshake's fact `wire_agreement`, so the profile file's bytes, the `Encoding.profile_hash` frozen from them and its dependants' pins move. Every stored spelling stays (`framing`, `datagram@3`, `encoding_agreement`, ...), read as the new names | the same: a version written before it holds the old profile's hash, which it keeps |
 | 3.26 | core#389 | 2026-12-25 | no field: the older `import` declaration is gone from the language, so the path of an `Import` is always the resolved one | for an `import`, the path as it was written, `package::` included, and never checked: it may name nothing |
 | 3.27 | core#426 | 2026-12-27 | `CodeGeneration.generator`: the generator a declared language was proven with, its `name`, `version` and `hash` | unknown: the package doesn't say what it was proven with, if anything |
+| 3.28 | core#386 | 2026-12-29 | no field: a `PublishRegistry` holds the address as written, without its quotes, and the `kind` its scheme says (`local://` is `LocalStorage`, `https://` is `RegistryServer`). A registry without such an address is an error | `kind` is always `LocalStorage`, whatever the address. A `uri` that was written as a dictionary's has its quote characters, and one written as a string, a name or a path is `none`: what was written isn't known |
