@@ -1319,9 +1319,9 @@ fn has_length(resolved: &TypeRef) -> bool {
 /// `@timeout_ms = "abc"` and `@envelope = "nonsense"` compiled clean and
 /// were then silently dropped by whichever generator tried to read them.
 ///
-/// Only keys in [`annotations::KNOWN_ANNOTATIONS`] are checked - `@key` is
-/// an open namespace by design, so an unrecognised one is not an error and
-/// has no declared shape to check against.
+/// Only keys in [`annotations::KNOWN_ANNOTATIONS`] are checked: another has no
+/// declared shape to check against. Compiling a source refuses it before this
+/// (`ir::compiler::annotation_forms`).
 fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         match unit {

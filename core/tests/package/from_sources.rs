@@ -207,16 +207,29 @@ fn an_envelope_alias_is_accepted_everywhere_the_generators_accept_one() {
 }
 
 #[test]
-fn an_unknown_annotation_is_still_not_an_error() {
-    // `@key` is an open namespace by design - an unrecognised one has no
-    // declared shape to check against.
-    PackageSources::new()
-        .schema(
-            ["chat"],
-            "@whatever = 42\nprotocol P {\n    function f();\n}\n",
-        )
-        .compile()
-        .expect("an unrecognised annotation must not fail the build");
+fn an_unknown_or_misplaced_annotation_fails_the_build() {
+    // Both used to compile clean and do nothing (core#171).
+    for (source, code, help) in [
+        (
+            "protocol P {\n    @timout_ms = 5\n    function f() -> u32;\n}\n",
+            "annotations::unknown",
+            "did you mean `@timeout_ms`?",
+        ),
+        (
+            "@confidential\nprotocol P {\n    function f();\n}\n",
+            "annotations::unknown",
+            "a protocol takes",
+        ),
+        (
+            "@timeout_ms = 5\nstruct S {\n    id: u64\n}\n",
+            "annotations::misplaced",
+            "it goes on a function",
+        ),
+    ] {
+        let err = PackageSources::new().schema(["chat"], source).compile().expect_err(source).to_string();
+        assert!(err.contains(code), "{source}: {err}");
+        assert!(err.contains(help), "{source}: {err}");
+    }
 }
 
 #[test]

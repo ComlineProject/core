@@ -265,10 +265,9 @@ pub fn max_depth(parameters: &[FrozenUnit]) -> Option<u64> {
 /// categories.
 ///
 /// Keeping the written form means typing is a *validation* question
-/// answered against a registry, not a representation question - which is
-/// what lets `@key` stay an open namespace (an unrecognised annotation
-/// freezes in whatever shape it was written, with no registry entry
-/// needed).
+/// answered against a registry, not a representation question. So a
+/// schema frozen when core still took any `@key` reads as it was written,
+/// with no registry entry needed.
 ///
 /// One variant per [`crate::schema::idl::grammar::Expression`] arm, plus
 /// [`ConfigValue::Marker`] for a bare `@key` with no `= value` and
