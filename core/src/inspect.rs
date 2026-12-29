@@ -122,6 +122,14 @@ pub struct GuaranteeRow {
     /// Why it's given up, one entry per cause ([`unverified::causes`]).
     /// Empty when held.
     pub causes: Vec<String>,
+
+    /// What it's held on trust for, one entry each ([`unverified::unproven`]):
+    /// a custom format or envelope ships vectors, and no run of an
+    /// implementation against them is recorded. Absent when there's nothing,
+    /// and when it's given up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unproven: Vec<String>,
+
     /// The `@unverified` reason, when it's given up and the marker carries
     /// one: the plain form's, or the keyed form's for this guarantee. The
     /// package's, where it acknowledges the guarantee and the marker has none.
@@ -401,6 +409,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
     };
 
     let causes = unverified::causes(p.parameters, p.wire_entries);
+    let unproven = unverified::unproven(p.parameters, p.wire_entries);
     let frozen = unverified::frozen_set(p.parameters);
     // What an acceptance pinned to chains is held against: this build's, with
     // the packages named as the inspected package names them.
@@ -435,6 +444,11 @@ fn summarize(p: Protocol) -> ProtocolSummary {
                 guarantee,
                 held,
                 causes: why,
+                unproven: unproven
+                    .iter()
+                    .filter(|(g, _)| held && *g == guarantee)
+                    .map(|(_, why)| why.clone())
+                    .collect(),
                 reason: if held { None } else { unverified::reason_of(p.parameters, guarantee) },
                 acceptance,
                 chains: p
@@ -685,7 +699,55 @@ mod tests {
         assert!(!row.held);
         assert_eq!(row.causes, ["envelope `com.acme.f@1` ships no conformance vectors"]);
         assert_eq!(row.reason.as_deref(), Some("no vectors yet"));
+        assert!(row.unproven.is_empty(), "it's given up: {row:?}");
         assert!(row_held(&p, Guarantee::SchemaAgreement));
+    }
+
+    /// Vectors keep the guarantee, and don't show that an implementation passes
+    /// them (core#430).
+    #[test]
+    fn a_custom_wire_with_vectors_is_held_and_says_no_run_is_recorded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        std::fs::create_dir_all(app.join("profiles")).unwrap();
+        let by = r#""proven_by": ["f/a"]"#;
+        std::fs::write(
+            app.join("profiles/f.json"),
+            format!(
+                r#"{{ "name": "com.acme.f@1", "kind": "envelope", "facts": {{
+                    "calls": {{ "value": "by_name", {by} }}, "directions": {{ "value": "both", {by} }},
+                    "errors": {{ "value": "by_name", {by} }}, "payload": {{ "value": "opaque", {by} }},
+                    "protocol": {{ "value": "named", {by} }} }} }}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("profiles/f.vectors.json"),
+            r#"{ "feature": "f", "cases": [
+                { "id": "f/a", "op": "request", "input": { "envelope": "com.acme.f@1" }, "bytes": "", "expect": "reject" }
+            ] }"#,
+        )
+        .unwrap();
+        package(
+            &app,
+            "wire = { declares = {\n    \"com.acme.f@1\" = { kind = \"envelope\" profile = \"profiles/f.json\" }\n} }\n\
+             settings = { annotations = { envelope = { allowed = true } } }\n",
+            "@envelope = \"com.acme.f@1\"\nprotocol Custom {\n    function ping();\n}\n\n\
+             protocol Official {\n    function ping();\n}\n",
+        );
+        let context = crate::package::build::compile_package(&app).unwrap();
+        let [custom, official] = protocols(&context).try_into().unwrap();
+
+        let conformance = row(&custom, Guarantee::WireConformance);
+        assert!(conformance.held && conformance.causes.is_empty(), "{conformance:?}");
+        assert_eq!(
+            conformance.unproven,
+            ["envelope `com.acme.f@1` ships vectors, and no run of an implementation is recorded"]
+        );
+        let others = custom.guarantees.iter().filter(|r| r.guarantee != Guarantee::WireConformance);
+        for row in others.chain(&official.guarantees) {
+            assert!(row.unproven.is_empty(), "{row:?}");
+        }
     }
 
     fn row_held(summary: &ProtocolSummary, guarantee: Guarantee) -> bool {

@@ -409,15 +409,7 @@ fn causes_from(parameters: &[FrozenUnit], wire_entries: &WireEntries, inherits: 
         causes.push(Cause { guarantee: Guarantee::VersionHonesty, why, package: inherits.handshake, source });
     }
 
-    let format = wire_entries.format.unwrap_or(DEFAULT_FORMAT);
-    let envelope = envelope(parameters, wire_entries);
-    for (kind, name, package) in [
-        (WireKind::Format, format, true),
-        (WireKind::Envelope, envelope, inherits.envelope),
-    ] {
-        if official::resolve(kind, name).is_some() {
-            continue;
-        }
+    for (kind, name) in custom_wire(parameters, wire_entries) {
         let has_vectors = match wire_entries.find(kind, name) {
             Some(ConfigUnit::WireDeclaration { has_vectors, .. }) => *has_vectors,
             None => !wire_entries.complete,
@@ -427,7 +419,8 @@ fn causes_from(parameters: &[FrozenUnit], wire_entries: &WireEntries, inherits: 
             causes.push(Cause {
                 guarantee: Guarantee::WireConformance,
                 why: format!("{} `{name}` ships no conformance vectors", kind.as_str()),
-                package,
+                // The format is only ever the package's.
+                package: kind == WireKind::Format || inherits.envelope,
                 source: CauseSource::WireEntry(kind, name.to_string()),
             });
         }
@@ -435,6 +428,33 @@ fn causes_from(parameters: &[FrozenUnit], wire_entries: &WireEntries, inherits: 
 
     causes.sort_by_key(|cause| cause.guarantee);
     causes
+}
+
+/// The format and the envelope of a protocol with these parameters that aren't
+/// official: the ones whose conformance is for their package to show.
+fn custom_wire<'a>(parameters: &'a [FrozenUnit], wire_entries: &'a WireEntries) -> impl Iterator<Item = (WireKind, &'a str)> {
+    let format = wire_entries.format.unwrap_or(DEFAULT_FORMAT);
+    let envelope = envelope(parameters, wire_entries);
+
+    [(WireKind::Format, format), (WireKind::Envelope, envelope)]
+        .into_iter()
+        .filter(|(kind, name)| official::resolve(*kind, name).is_none())
+}
+
+/// What a protocol with these parameters takes on trust for the guarantees it
+/// keeps, each a sentence. A custom format or envelope that ships vectors keeps
+/// wire conformance, though vectors only say what an implementation has to do:
+/// whether one passes them is known by running it, which nothing records.
+pub fn unproven(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> Vec<(Guarantee, String)> {
+    custom_wire(parameters, wire_entries)
+        .filter(|(kind, name)| {
+            matches!(wire_entries.find(*kind, name), Some(ConfigUnit::WireDeclaration { has_vectors: true, .. }))
+        })
+        .map(|(kind, name)| {
+            let why = format!("{} `{name}` ships vectors, and no run of an implementation is recorded", kind.as_str());
+            (Guarantee::WireConformance, why)
+        })
+        .collect()
 }
 
 /// The chains to the causes a package's settings and wire entries give a
