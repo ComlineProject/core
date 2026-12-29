@@ -79,6 +79,12 @@ fn error_of(config: &str, schema: &str, files: &[(&str, &str)]) -> String {
     format!("{:?}", compile_one(config, schema, files).unwrap_err())
 }
 
+/// `declares`, a `wire` that only declares, with `entries` too.
+fn with_wire(declares: &str, entries: &str) -> String {
+    let open = declares.trim_end().strip_suffix('}').expect("a dictionary");
+    format!("{open}{entries} }}\n")
+}
+
 const PLAIN: &str = "struct S {\n    a: u32\n}\n";
 
 /// Vectors with every case [`ENVELOPE_PROFILE`] names.
@@ -111,7 +117,7 @@ fn a_package_declares_a_envelope_and_uses_it() {
     // The dictionary form too, and as the package's `wire.envelope`.
     let schema = "@envelope = { name = \"com.acme.lines@1\" }\nprotocol P {\n    function f();\n}\n";
     compile_one(LINES, schema, &files).unwrap();
-    let config = format!("{LINES}wire = {{ envelope = \"com.acme.lines@1\" }}\n");
+    let config = with_wire(LINES, "envelope = \"com.acme.lines@1\"");
     compile_one(&config, PLAIN, &files).unwrap();
 }
 
@@ -403,7 +409,7 @@ fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
     assert_eq!(set, [Guarantee::SchemaAgreement, Guarantee::WireAgreement]);
 
     // As the package's default handshake too.
-    let config = format!("{HELLO}wire = {{ handshake = \"com.acme.hello@1\" }}\n");
+    let config = with_wire(HELLO, "handshake = \"com.acme.hello@1\"");
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile_protocol(&config, bare, &[("profiles/hello.json", &profile)]).unwrap_err());
     assert!(err.contains("unverified::missing-marker"), "{err}");
@@ -441,7 +447,7 @@ fn an_wire_without_vectors_gives_up_wire_conformance() {
 
     // The package's `wire.envelope`, and a `wire.format`, count for every
     // protocol that uses them.
-    let config = format!("{LINES}wire = {{ envelope = \"com.acme.lines@1\" }}\n");
+    let config = with_wire(LINES, "envelope = \"com.acme.lines@1\"");
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile_protocol(&config, bare, &[profile]).unwrap_err());
     assert!(err.contains("ships no conformance vectors"), "{err}");
@@ -571,13 +577,13 @@ mod format_fits_envelope {
 
     #[test]
     fn a_third_party_envelope_is_judged_by_what_it_carries() {
-        let config = format!("{DECLARES_LINES}wire = {{ format = \"comline.packed@1\" }}\n");
+        let config = with_wire(DECLARES_LINES, "format = \"comline.packed@1\"");
         let opaque = envelope_profile("opaque");
         compile_one(&config, LINES_PROTOCOL, &[("profiles/lines.json", &opaque)]).unwrap();
         let json = envelope_profile("json");
         let error = error_of(&config, LINES_PROTOCOL, &[("profiles/lines.json", &json)]);
         assert!(error.contains(MISFIT), "{error}");
-        let config = format!("{DECLARES_LINES}wire = {{ format = \"json@1\" }}\n");
+        let config = with_wire(DECLARES_LINES, "format = \"json@1\"");
         compile_one(&config, LINES_PROTOCOL, &[("profiles/lines.json", &json)]).unwrap();
     }
 

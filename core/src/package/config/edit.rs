@@ -507,8 +507,7 @@ mod tests {
     /// `source` proven with `generator(version)`, checked to declare that and
     /// the other languages as before.
     fn proven(source: &str, language: &str, version: &str) -> String {
-        use crate::package::config::ir::frozen::FrozenUnit;
-        use crate::package::config::ir::interpreter::freezing::interpret_assignment_code_generation;
+        use crate::package::config::manifest::{read::FromConfig, read::Written, CodeGeneration};
         let languages = |source: &str| {
             let congregation = parse_config(source).unwrap();
             let block = congregation
@@ -516,16 +515,14 @@ mod tests {
                 .into_iter()
                 .find(|a| key_is(&a.value.key, "code_generation"))
                 .unwrap();
-            interpret_assignment_code_generation(&into_inside(block).unwrap()).unwrap()
+            let declared = CodeGeneration::read(&Written::of("", &block)).unwrap().languages.entries;
+            declared.into_iter().map(|(name, target)| (name, target.generator)).collect::<Vec<_>>()
         };
         let updated = with_generator(source, language, &generator(version)).unwrap();
         let mut expected = languages(source);
-        for unit in &mut expected {
-            match unit {
-                FrozenUnit::CodeGeneration(l) if l.name == language => {
-                    l.generator = Some(generator(version))
-                }
-                _ => {}
+        for (name, proven) in &mut expected {
+            if name == language {
+                *proven = Some(generator(version));
             }
         }
         assert_eq!(languages(&updated), expected, "{updated}");

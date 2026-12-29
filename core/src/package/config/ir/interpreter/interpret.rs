@@ -6,8 +6,12 @@ use std::path::Path;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::config::ir::frozen::FrozenUnit;
 use crate::package::config::ir::interpreter::freezing;
+use crate::package::config::manifest::read::Read;
+use crate::package::config::manifest::Manifest;
 #[cfg(feature = "deps")]
-use crate::package::config::idl::grammar::{Key, Value};
+use crate::diagnostics::Diagnostic;
+#[cfg(feature = "deps")]
+use crate::package::config::manifest::{read::At, Settings};
 use crate::settings::SettingsDict;
 
 // External Uses
@@ -23,15 +27,8 @@ use crate::settings::SettingsDict;
 pub fn interpret_context(
     context: &ProjectContext,
     cross_package_override: Option<&SettingsDict>,
-) -> Result<Vec<FrozenUnit>, Box<dyn std::error::Error>>
-{
-    let mut interpreted = vec![];
-
-    for assignment in &context.config.assignments {
-        interpreted.append(
-            &mut freezing::interpret_assignment(context, assignment, cross_package_override)?
-        );
-    }
+) -> Read<Vec<FrozenUnit>> {
+    let mut interpreted = freezing::freeze(context, Manifest::of(&context.config)?, cross_package_override)?;
 
     // Comline's built-in default (`settings::defaults::built_in` -
     // currently just "`@envelope` is forbidden until explicitly allowed")
@@ -79,45 +76,33 @@ pub(crate) fn resolve_cross_package_settings(
     context: &ProjectContext,
     project_root: &Path,
     graph: &mut crate::package::deps::Graph,
-) -> Result<Option<SettingsDict>, String> {
-    let Some(assignment) = context.config.assignments.iter().find_map(|a| {
-        let a = &a.value;
-        matches!(&a.key, Key::Identifier(id) if id.value == "settings").then_some(a)
-    }) else {
+) -> Read<Option<SettingsDict>> {
+    let manifest = Manifest::of(&context.config)?;
+    let Some(At { span, value: Settings::Named(path) }) = manifest.settings else {
         return Ok(None);
     };
-
-    let Value::Namespaced(ns) = &assignment.value else {
-        return Ok(None);
+    let fail = |why: String| {
+        Diagnostic::new(freezing::INVALID_SETTINGS, format!("settings = {path}: {why}")).with_span(span)
     };
 
-    let segments: Vec<&str> = ns.value.split("::").collect();
+    let segments: Vec<&str> = path.split("::").collect();
     let [dep_name, "settings", block_name] = segments.as_slice() else {
-        return Err(format!(
-            "settings = {}: a cross-package reference must have the shape \
-             <dependency>::settings::<name>",
-            ns.value
-        ));
+        return Err(fail("a cross-package reference must have the shape <dependency>::settings::<name>".into()));
     };
 
-    let dependencies =
-        crate::package::config::dependency::DependencyConfig::parse_dependencies(
-            &context.config.assignments,
-        )?;
-    let dep = dependencies.get(*dep_name).ok_or_else(|| {
-        format!("settings = {}: no dependency named `{dep_name}` is declared", ns.value)
-    })?;
+    let declared = manifest.dependencies.map(|d| d.value.entries).unwrap_or_default();
+    let (name, dep) = declared
+        .into_iter()
+        .find(|(name, _)| name == dep_name)
+        .ok_or_else(|| fail(format!("no dependency named `{dep_name}` is declared")))?;
 
-    let resolved = crate::package::deps::resolve_with(dep, project_root, graph)
-        .map_err(|e| format!("settings = {}: {e}", ns.value))?;
+    let resolved = crate::package::deps::resolve_with(&dep.named(name), project_root, graph)
+        .map_err(|e| fail(e.to_string()))?;
 
-    match find_named_settings_block(&resolved.context, block_name)? {
-        Some(dict) => Ok(Some(dict)),
-        None => Err(format!(
-            "settings = {}: package `{dep_name}` has no settings block named `{block_name}`",
-            ns.value
-        )),
-    }
+    find_named_settings_block(&resolved.context, block_name)
+        .map_err(&fail)?
+        .map(Some)
+        .ok_or_else(|| fail(format!("package `{dep_name}` has no settings block named `{block_name}`")))
 }
 
 /// Every schema in a (already compiled) dependency, scanned for a named

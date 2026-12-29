@@ -4,8 +4,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
+use crate::config_value::{DictKey, StrVariant, ValueType};
 use crate::package::build::cas::storage::Hash;
+use crate::package::config::idl::grammar::{Key, Value};
+use crate::package::config::manifest::read::{any_of, Entries, FromConfig, Map, Name, Read, Written};
+use crate::package::config::manifest::DependencyName;
 use crate::schema::ir::frozen::unit::Guarantee;
+use crate::{config, config_names};
 pub use crate::schema::ir::unverified::pin::{Acceptance, ChainPin, Pins};
 
 /// Where a package kept its `Git` dependencies' checkouts before they moved
@@ -75,18 +80,6 @@ pub fn git_db_dir(cache_root: &Path, uri: &str) -> PathBuf {
     cache_root.join("git/db").join(Hash::from_bytes(uri.as_bytes()).to_hex())
 }
 
-/// The keys a dependency entry takes, for the error that names a key it
-/// doesn't.
-const FIELDS: &[&str] = &[
-    "path",
-    "version",
-    "uri",
-    "commit",
-    "hash",
-    "signature",
-    "accept_unverified",
-];
-
 /// Dependency configuration from config.idp
 #[derive(Debug, Clone)]
 pub struct DependencyConfig {
@@ -131,7 +124,7 @@ pub enum DependencySource {
 /// `dependencies` entry at all - see `package::stdlib` - so a real
 /// dependency aliased to `std` would silently shadow it instead of adding
 /// a second meaning).
-fn reserved_dependency_name(name: &str) -> Option<&'static str> {
+pub(crate) fn reserved_dependency_name(name: &str) -> Option<&'static str> {
     if name == crate::package::stdlib::NAMESPACE {
         return Some("it's the embedded standard library's own name (every package can already `use std::...`)");
     }
@@ -223,173 +216,152 @@ impl DependencyConfig {
         }
     }
 
-    /// Parse dependency config from grammar Dictionary value
-    pub fn from_dict(
-        name: String,
-        dict: &crate::package::config::idl::grammar::Dictionary,
-    ) -> Result<Self, String> {
-        use crate::package::config::idl::grammar::{Key, Value};
-
-        if let Some(reason) = reserved_dependency_name(&name) {
-            return Err(format!("dependency name '{name}' is reserved: {reason}"));
-        }
-
-        let mut version = None;
-        let mut uri = None;
-        let mut hash = None;
-        let mut commit = None;
-        let mut path = None;
-        let mut signature = None;
-        let mut accept_unverified = BTreeMap::new();
-
-        // Parse assignments in the dictionary. A key the reader doesn't know
-        // is an error, not skipped: a misspelt `versoin` would otherwise
-        // surface as a missing `version` (core#293).
-        for assignment in &dict.assignments {
-            let assignment = &assignment.value;
-            let Key::Identifier(id) = &assignment.key else {
-                return Err(format!(
-                    "dependency '{name}': its keys must be plain identifiers, one of {}",
-                    FIELDS.join(", ")
-                ));
-            };
-            let key_str = id.value.as_str();
-            let string = || match &assignment.value {
-                Value::String(s) => Ok(strip_quotes(&s.value)),
-                _ => Err(format!("dependency '{name}': '{key_str}' should be a string")),
-            };
-
-            match key_str {
-                "version" => version = Some(string()?),
-                "uri" => uri = Some(string()?),
-                "hash" => hash = Some(string()?),
-                "commit" => commit = Some(string()?),
-                "path" => path = Some(PathBuf::from(string()?)),
-                "signature" => signature = Some(string()?),
-                "accept_unverified" => {
-                    accept_unverified = parse_accept_unverified(&name, &assignment.value)?;
-                }
-                other => {
-                    return Err(format!(
-                        "dependency '{name}': '{other}' isn't a dependency key; expected one of {}",
-                        FIELDS.join(", ")
-                    ))
-                }
-            }
-        }
-
-        // One source: `path` makes it a Path dependency, `commit` a Git one,
-        // and neither a Registry one. A key that belongs to another source is
-        // an error rather than dropped, since a pin nobody reads no longer
-        // describes what was built (core#180).
-        let (kind, others) = if path.is_some() {
-            (
-                "path",
-                vec![
-                    ("version", version.is_some()),
-                    ("uri", uri.is_some()),
-                    ("commit", commit.is_some()),
-                    ("signature", signature.is_some()),
-                ],
-            )
-        } else if commit.is_some() {
-            ("commit", vec![("signature", signature.is_some())])
-        } else {
-            ("", vec![])
-        };
-        let conflicting: Vec<String> = others
-            .into_iter()
-            .filter(|(_, given)| *given)
-            .map(|(key, _)| format!("'{key}'"))
-            .collect();
-        if !conflicting.is_empty() {
-            return Err(format!(
-                "dependency '{name}': '{kind}' can't be given with {}; a dependency has one source: \
-                 'path', or 'version' + 'uri' + 'commit' (git), or 'version' + 'uri' (registry), \
-                 and only a registry one takes 'signature'",
-                conflicting.join(", ")
-            ));
-        }
-
-        let source = if let Some(path) = path {
-            DependencySource::Path { path, hash }
-        } else if let Some(commit) = commit {
-            // Git source
-            DependencySource::Git {
-                version: version
-                    .ok_or_else(|| format!("dependency '{name}': git source missing 'version'"))?,
-                uri: uri.ok_or_else(|| format!("dependency '{name}': git source missing 'uri'"))?,
-                commit,
-                hash,
-            }
-        } else {
-            // Registry source
-            DependencySource::Registry {
-                version: version.ok_or_else(|| {
-                    format!("dependency '{name}': registry source missing 'version'")
-                })?,
-                uri: uri
-                    .ok_or_else(|| format!("dependency '{name}': registry source missing 'uri'"))?,
-                hash,
-                signature,
-            }
-        };
-
-        Ok(DependencyConfig { name, source, accept_unverified })
-    }
-
-    /// Parse a `dependencies = { name = {...}, ... }` dictionary's *inner*
-    /// assignments (one `name = {...}` per dependency) into a name → config
-    /// map. Errors on the first malformed declaration — a `dependencies`
-    /// block is a schema input like any other; a typo in it should fail the
-    /// build the same way a malformed `code_generation` block does, not
-    /// silently disappear.
-    pub fn parse_dict(
-        dict: &crate::package::config::idl::grammar::Dictionary,
-    ) -> Result<HashMap<String, DependencyConfig>, String> {
-        use crate::package::config::idl::grammar::{Key, Value};
-
-        let mut deps = HashMap::new();
-
-        for dep_assignment in &dict.assignments {
-            let dep_assignment = &dep_assignment.value;
-            let Key::Identifier(dep_name) = &dep_assignment.key else {
-                return Err("dependency names must be plain identifiers".to_string());
-            };
-            let Value::Dictionary(dep_dict) = &dep_assignment.value else {
-                return Err(format!(
-                    "dependency '{}' must be a dictionary",
-                    dep_name.value
-                ));
-            };
-
-            let dep = DependencyConfig::from_dict(dep_name.value.clone(), dep_dict)?;
-            deps.insert(dep.name.clone(), dep);
-        }
-
-        Ok(deps)
-    }
-
-    /// Find the top-level `dependencies = {...}` assignment in a
-    /// congregation's assignments (if any) and parse it via [`parse_dict`].
+    /// The top-level `dependencies` of a congregation's assignments, by name;
+    /// none when there's no such key. Errors on the first malformed one: a typo
+    /// there should fail the build, not silently disappear.
     pub fn parse_dependencies(
         assignments: &[rust_sitter::Spanned<crate::package::config::idl::grammar::Assignment>],
     ) -> Result<HashMap<String, DependencyConfig>, String> {
-        use crate::package::config::idl::grammar::{Key, Value};
+        let root = Entries { path: String::new(), span: None, items: assignments };
+        let Some((_, written)) = root.iter().find(|(key, _)| key.text() == "dependencies") else {
+            return Ok(HashMap::new());
+        };
 
-        for assignment in assignments {
-            let assignment = &assignment.value;
-            if let Key::Identifier(id) = &assignment.key {
-                if id.value == "dependencies" {
-                    let Value::Dictionary(dict) = &assignment.value else {
-                        return Err("'dependencies' must be a dictionary".to_string());
-                    };
-                    return DependencyConfig::parse_dict(dict);
-                }
-            }
+        let declared = Map::<DependencyName, DependencyEntry>::read(&written).map_err(|d| d.message)?;
+        Ok(declared
+            .entries
+            .into_iter()
+            .map(|(name, entry)| (name.clone(), entry.named(name)))
+            .collect())
+    }
+}
+
+/// One entry of `dependencies`: a [`DependencyConfig`] without its name.
+#[derive(Debug, Clone)]
+pub struct DependencyEntry {
+    pub source: DependencySource,
+    pub accept_unverified: BTreeMap<String, Acceptance>,
+}
+
+impl DependencyEntry {
+    pub fn named(self, name: String) -> DependencyConfig {
+        DependencyConfig { name, source: self.source, accept_unverified: self.accept_unverified }
+    }
+}
+
+config! {
+    /// A [`DependencyEntry`] as written.
+    pub struct DependencyKeys {
+        /// Local path, which makes this a path dependency.
+        ///
+        /// The directory of a sibling package. It has no declared version: its version
+        /// is read from the sibling's own last build. It can't be given with `version`,
+        /// `uri`, `commit` or `signature`.
+        pub path: Option<String> = None,
+
+        /// Declared version, for a git or registry dependency.
+        ///
+        /// Required for both, and left out of a path dependency.
+        pub version: Option<String> = None,
+
+        /// Source URI, for a git or registry dependency.
+        ///
+        /// Required for both.
+        pub uri: Option<String> = None,
+
+        /// Pinned commit, which makes this a git dependency.
+        ///
+        /// It needs `version` and `uri` too, and can't be given with `path` or
+        /// `signature`.
+        pub commit: Option<String> = None,
+
+        /// Integrity hash.
+        ///
+        /// Like `blake3:...`. Valid on any kind of dependency.
+        pub hash: Option<String> = None,
+
+        /// Signature, for a registry dependency.
+        ///
+        /// It can't be given with `path` or `commit`.
+        pub signature: Option<String> = None,
+
+        /// The dependency's unverified protocols this package accepts.
+        ///
+        /// Each is pinned to the chain to every cause of every guarantee it gives up. A
+        /// chain is a list of hops, written as core prints them
+        /// (`shop::orders::Order.blob`, the package, the schema, the type and, after a
+        /// dot, the field; `blobs#1a2b3c4d::api::Blob` where two packages on the chain
+        /// share a name), or, where it has no hops, one quoted cause:
+        /// `"wire.handshake = none"`, `"envelope com.acme.fr@1"`, or for a value written
+        /// in an argument its entry, `"Orders.send(note)"`:
+        /// `accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob, blobs::api::Blob], ["Orders.send(note)"]] schema_agreement = [["wire.handshake = none"]] } }`.
+        /// If the dependency gives up through a cause that isn't listed, the build stops
+        /// until it's accepted again; a chain listed that it no longer has is only a
+        /// warning. `comline deps accept` writes it, and nobody is expected to type it.
+        /// The older form, `Billing = ["schema_agreement"]`, accepts the guarantees alone
+        /// and pins no chain: it keeps working while format 3 is current.
+        pub accept_unverified: Accepted = Accepted::default(),
+    }
+}
+
+impl FromConfig for DependencyEntry {
+    fn accepts() -> ValueType {
+        DependencyKeys::value_type()
+    }
+
+    /// One source: `path` makes it a path dependency, `commit` a git one, and
+    /// neither a registry one. A key that belongs to another source is an error
+    /// rather than dropped, since a pin nobody reads no longer describes what was
+    /// built (core#180).
+    fn read(written: &Written) -> Read<Self> {
+        let DependencyKeys { path, version, uri, commit, hash, signature, accept_unverified } =
+            DependencyKeys::read(written)?;
+
+        let given = [
+            ("version", version.is_some()),
+            ("uri", uri.is_some()),
+            ("commit", commit.is_some()),
+            ("signature", signature.is_some()),
+        ];
+        let (source, others): (_, &[&str]) = match (&path, &commit) {
+            (Some(_), _) => ("path", &["version", "uri", "commit", "signature"]),
+            (None, Some(_)) => ("commit", &["signature"]),
+            (None, None) => ("", &[]),
+        };
+        let conflicting: Vec<String> = given
+            .iter()
+            .filter(|(key, given)| *given && others.contains(key))
+            .map(|(key, _)| format!("'{key}'"))
+            .collect();
+        if !conflicting.is_empty() {
+            return Err(written.problem(format!(
+                "is wrong: '{source}' can't be given with {}; a dependency has one source: \
+                 'path', or 'version' + 'uri' + 'commit' (git), or 'version' + 'uri' (registry), \
+                 and only a registry one takes 'signature'",
+                conflicting.join(", ")
+            )));
         }
 
-        Ok(HashMap::new())
+        let kind = if commit.is_some() { "git" } else { "registry" };
+        let needed = |value: Option<String>, key: &str| {
+            value.ok_or_else(|| written.problem(format!("needs a `{key}`, as a {kind} dependency")))
+        };
+        let source = match (path, commit) {
+            (Some(path), _) => DependencySource::Path { path: PathBuf::from(path), hash },
+            (None, Some(commit)) => DependencySource::Git {
+                version: needed(version, "version")?,
+                uri: needed(uri, "uri")?,
+                commit,
+                hash,
+            },
+            (None, None) => DependencySource::Registry {
+                version: needed(version, "version")?,
+                uri: needed(uri, "uri")?,
+                hash,
+                signature,
+            },
+        };
+        Ok(DependencyEntry { source, accept_unverified: accept_unverified.0 })
     }
 }
 
@@ -487,7 +459,7 @@ mod tests {
     #[test]
     fn a_path_dependency_with_a_key_of_another_source_is_refused() {
         let e = dependency_error("path = \"dep\"\n uri = \"https://example.com/x\"").unwrap();
-        assert!(e.contains("dependency 'd': 'path' can't be given with 'uri'"), "{e}");
+        assert!(e.contains("'dependencies.d' is wrong: 'path' can't be given with 'uri'"), "{e}");
         assert!(e.contains("a dependency has one source"), "{e}");
 
         for key in ["version", "commit", "signature"] {
@@ -529,14 +501,14 @@ mod tests {
     #[test]
     fn an_unknown_key_is_refused_by_name() {
         let e = dependency_error("versoin = \"1.0.0\"\n uri = \"x\"").unwrap();
-        assert!(e.contains("'versoin' isn't a dependency key"), "{e}");
-        assert!(e.contains("expected one of path, version, uri"), "{e}");
+        assert!(e.contains("`versoin` isn't allowed in 'dependencies.d'"), "{e}");
+        assert!(e.contains("expected `path`, `version`, `uri`"), "{e}");
     }
 
     #[test]
     fn a_value_that_is_not_a_string_is_refused() {
         let e = dependency_error("path = \"dep\"\n hash = 1").unwrap();
-        assert!(e.contains("dependency 'd': 'hash' should be a string"), "{e}");
+        assert!(e.contains("'dependencies.d.hash' should be a string"), "{e}");
     }
 
     #[test]
@@ -679,12 +651,12 @@ mod tests {
         let err = |entry: &str| accepted(entry).unwrap_err();
         let e = err("{ Orders = { bounded_sise = [[a::b::C.d]] } }");
         assert!(
-            e.contains("'bounded_sise' in accept_unverified.Orders isn't a guarantee"),
+            e.contains("accept_unverified.Orders' has 'bounded_sise', which isn't a guarantee"),
             "{e}"
         );
         let e = err("{ Orders = { bounded_size = [] } }");
         assert!(
-            e.contains("accept_unverified.Orders.bounded_size lists no chain"),
+            e.contains("accept_unverified.Orders.bounded_size' lists no chain"),
             "{e}"
         );
         let e = err("{ Orders = { bounded_size = [[]] } }");
@@ -696,7 +668,7 @@ mod tests {
         let e = err("{ Orders = { bounded_size = [[\"a\", \"b\"]] } }");
         assert!(e.contains("should be a list of chains"), "{e}");
         let e = err("{ Orders = { bounded_size = [[a::b::C.d]] bounded_size = [[e::f::G]] } }");
-        assert!(e.contains("bounded_size is listed twice"), "{e}");
+        assert!(e.contains("`bounded_size` is set twice"), "{e}");
         let e = err("{ Orders = \"bounded_size\" }");
         assert!(
             e.contains("should be a dictionary of protocol names"),
@@ -722,66 +694,79 @@ mod tests {
     }
 }
 
+config_names! {
+    /// What is accepted of one protocol of the dependency.
+    ///
+    /// Each guarantee with the chains to its causes
+    /// (`{ bounded_size = [[shop::orders::Order.blob]] }`), or in the older form the list
+    /// of guarantees (`["schema_agreement"]`).
+    pub struct ProtocolName = "<protocol>";
+
+    /// The chains accepted for one guarantee.
+    ///
+    /// Each chain to a cause of this guarantee: a list of hops, or one quoted cause where
+    /// it has none.
+    pub struct GuaranteeName = "<guarantee>";
+}
+
 /// `accept_unverified = { Proto = ["schema_agreement", ...] Other = { bounded_size
 /// = [[a::b::C.d, e::f::G]] schema_agreement = [["wire.handshake = none"]] } }`: each
 /// protocol as the set form of format 3, or pinned to chains (core#317).
-fn parse_accept_unverified(
-    dependency: &str,
-    value: &crate::package::config::idl::grammar::Value,
-) -> Result<BTreeMap<String, Acceptance>, String> {
-    use crate::package::config::idl::grammar::{Key, Value};
+#[derive(Debug, Clone, Default)]
+pub struct Accepted(pub BTreeMap<String, Acceptance>);
 
-    let shape = || {
-        format!(
-            "dependency '{dependency}': 'accept_unverified' should be a dictionary of protocol \
-             names to the guarantees accepted, like {{ Billing = [\"schema_agreement\"] }}, or \
-             to each guarantee's chains, like {{ Billing = {{ schema_agreement = [[\"wire.handshake = none\"]] }} }}"
-        )
-    };
-    let Value::Dictionary(dict) = value else {
-        return Err(shape());
-    };
-    let mut accepted = BTreeMap::new();
-    for assignment in &dict.assignments {
-        let assignment = &assignment.value;
-        let Key::Identifier(protocol) = &assignment.key else {
-            return Err(shape());
+impl FromConfig for Accepted {
+    fn accepts() -> ValueType {
+        let leaked = |value| &*Box::leak(Box::new(value));
+        let guarantees: Vec<StrVariant> =
+            comline_catalog::sets::GUARANTEES.iter().map(|id| StrVariant::new(id)).collect();
+        // A hop is a bare path (`shop::orders::Order.blob`), a cause a quoted
+        // string; both are described as text.
+        let chains = ValueType::List(&ValueType::List(&ValueType::Str));
+        let pinned = DictKey { docs: GuaranteeName::DOCS, ..DictKey::new(GuaranteeName::PLACEHOLDER, chains) };
+        let accepted = any_of([
+            ValueType::List(leaked(ValueType::StrEnum(guarantees.leak()))),
+            ValueType::Map(Box::leak(Box::new(pinned))),
+        ]);
+        let protocol = DictKey { docs: ProtocolName::DOCS, ..DictKey::new(ProtocolName::PLACEHOLDER, accepted) };
+        ValueType::Map(Box::leak(Box::new(protocol)))
+    }
+
+    fn read(written: &Written) -> Read<Self> {
+        let shape = || {
+            written.problem(
+                "should be a dictionary of protocol names to the guarantees accepted, like \
+                 { Billing = [\"schema_agreement\"] }, or to each guarantee's chains, like \
+                 { Billing = { schema_agreement = [[\"wire.handshake = none\"]] } }",
+            )
         };
-        let entry = match &assignment.value {
-            Value::List(list) => {
-                let mut set = Vec::new();
-                for item in &list.items {
-                    let Value::String(s) = item else {
-                        return Err(shape());
-                    };
-                    set.push(guarantee_named(
-                        dependency,
-                        &protocol.value,
-                        &strip_quotes(&s.value),
-                    )?);
-                }
+
+        let mut accepted = BTreeMap::new();
+        for (key, protocol) in written.dictionary().ok_or_else(shape)?.iter() {
+            let Key::Identifier(name) = key else {
+                return Err(shape());
+            };
+            let entry = if let Some(guarantees) = protocol.list() {
+                let mut set = guarantees
+                    .iter()
+                    .map(|item| guarantee_named(item, &item.string().ok_or_else(shape)?))
+                    .collect::<Read<Vec<_>>>()?;
                 set.sort();
                 set.dedup();
                 Acceptance::Set(set)
-            }
-            Value::Dictionary(chains) => {
-                Acceptance::Pinned(parse_pins(dependency, &protocol.value, chains)?)
-            }
-            _ => return Err(shape()),
-        };
-        accepted.insert(protocol.value.clone(), entry);
+            } else {
+                Acceptance::Pinned(read_pins(&protocol, &protocol.dictionary().ok_or_else(shape)?)?)
+            };
+            accepted.insert(name.value.clone(), entry);
+        }
+        Ok(Accepted(accepted))
     }
-    Ok(accepted)
 }
 
-fn guarantee_named(dependency: &str, protocol: &str, written: &str) -> Result<Guarantee, String> {
-    Guarantee::from_name(written).ok_or_else(|| {
+fn guarantee_named(written: &Written, name: &str) -> Read<Guarantee> {
+    Guarantee::from_name(name).ok_or_else(|| {
         let known: Vec<&str> = Guarantee::ALL.iter().map(|g| g.name()).collect();
-        format!(
-            "dependency '{dependency}': '{written}' in accept_unverified.{protocol} isn't a \
-             guarantee; expected one of {}",
-            known.join(", ")
-        )
+        written.problem(format!("has '{name}', which isn't a guarantee; expected one of {}", known.join(", ")))
     })
 }
 
@@ -789,77 +774,57 @@ fn guarantee_named(dependency: &str, protocol: &str, written: &str) -> Result<Gu
 /// list of chains for each guarantee, each chain a list of hops (a bare path,
 /// `a::b::C` or `a::b::C.d`, with a short id after the package where two share
 /// a name) or one quoted cause token.
-fn parse_pins(
-    dependency: &str,
-    protocol: &str,
-    dict: &crate::package::config::idl::grammar::Dictionary,
-) -> Result<Pins, String> {
-    use crate::package::config::idl::grammar::{Key, Value};
+fn read_pins(protocol: &Written, entries: &Entries) -> Read<Pins> {
     use crate::schema::ir::unverified::chain::MAX_CHAINS;
 
-    let at = |guarantee: &str| {
-        format!("dependency '{dependency}': accept_unverified.{protocol}.{guarantee}")
-    };
     let mut pins = Pins::new();
-    for assignment in &dict.assignments {
-        let assignment = &assignment.value;
-        let Key::Identifier(key) = &assignment.key else {
-            return Err(format!(
-                "dependency '{dependency}': accept_unverified.{protocol} should name guarantees, \
-                 like {{ bounded_size = [[shop::orders::Order.blob]] }}"
+    for (key, written) in entries.iter() {
+        let Key::Identifier(name) = key else {
+            return Err(protocol.problem(
+                "should name guarantees, like { bounded_size = [[shop::orders::Order.blob]] }",
             ));
         };
-        let guarantee = guarantee_named(dependency, protocol, &key.value)?;
+        let guarantee = guarantee_named(protocol, &name.value)?;
         let shape = || {
-            format!(
-                "{} should be a list of chains, each a list of hops like \
+            written.problem(
+                "should be a list of chains, each a list of hops like \
                  [shop::orders::Order.blob, blobs::api::Blob] or one quoted cause like \
                  [\"wire.handshake = none\"]",
-                at(&key.value)
             )
         };
-        let Value::List(chains) = &assignment.value else {
-            return Err(shape());
-        };
-        if chains.items.is_empty() {
-            return Err(format!(
-                "{} lists no chain; leave the guarantee out instead",
-                at(&key.value)
-            ));
+        let chains = written.list().ok_or_else(shape)?;
+        if chains.is_empty() {
+            return Err(written.problem("lists no chain; leave the guarantee out instead"));
         }
+
         let mut set = std::collections::BTreeSet::new();
-        for chain in &chains.items {
-            let Value::List(items) = chain else {
-                return Err(shape());
-            };
-            let mut hops = Vec::new();
-            let mut token = None;
-            for item in &items.items {
-                match item {
-                    Value::Hop(hop) => hops.push(hop.value.clone()),
-                    Value::Namespaced(path) => hops.push(path.value.clone()),
-                    Value::String(s) if items.items.len() == 1 => {
-                        token = Some(strip_quotes(&s.value))
-                    }
-                    _ => return Err(shape()),
-                }
-            }
-            set.insert(match (hops.is_empty(), token) {
-                (false, None) => ChainPin::Hops(hops),
-                (true, Some(token)) => ChainPin::Cause(token),
-                _ => return Err(format!("{} has an empty chain", at(&key.value))),
+        for chain in &chains {
+            let items = chain.list().ok_or_else(shape)?;
+            set.insert(match items.as_slice() {
+                [] => return Err(written.problem("has an empty chain")),
+                [cause] if cause.string().is_some() => ChainPin::Cause(cause.string().unwrap_or_default()),
+                hops => ChainPin::Hops(
+                    hops.iter()
+                        .map(|item| match item.value {
+                            Value::Hop(hop) => Ok(hop.value.clone()),
+                            Value::Namespaced(path) => Ok(path.value.clone()),
+                            _ => Err(shape()),
+                        })
+                        .collect::<Read<_>>()?,
+                ),
             });
         }
         if pins.insert(guarantee, set).is_some() {
-            return Err(format!("{} is listed twice", at(&key.value)));
+            return Err(entries.repeated(&name.value, &written));
         }
     }
+
     let total: usize = pins.values().map(|set| set.len()).sum();
     if total > MAX_CHAINS {
-        return Err(format!(
-            "dependency '{dependency}': accept_unverified.{protocol} pins {total} chains, more than \
-             the {MAX_CHAINS} a protocol can have; no protocol gives up that many"
-        ));
+        return Err(protocol.problem(format!(
+            "pins {total} chains, more than the {MAX_CHAINS} a protocol can have; no protocol \
+             gives up that many"
+        )));
     }
     Ok(pins)
 }

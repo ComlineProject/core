@@ -1230,7 +1230,7 @@ mod tests {
         );
 
         let err = parse("accept_unverified = { Billing = [\"schema\"] }").unwrap_err();
-        assert!(err.contains("'schema' in accept_unverified.Billing isn't a guarantee"), "{err}");
+        assert!(err.contains("accept_unverified.Billing' has 'schema', which isn't a guarantee"), "{err}");
     }
 
     /// `a`'s `Blob` holds a string without a maximum that only `a`'s own

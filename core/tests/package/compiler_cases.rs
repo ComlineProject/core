@@ -47,7 +47,17 @@ use serde_json::Value;
 /// Cases where core's behaviour breaks the rule the case states, and the
 /// case is right: id, and what is wrong. The runner holds each to still
 /// disagreeing.
-const CORE_DISAGREES: &[(&str, &str)] = &[];
+///
+/// Or cases waiting for the specification to say what core now does: they state
+/// an error with no code, which has one since the manifest is read into types.
+const CORE_DISAGREES: &[(&str, &str)] = &[
+    ("imports/dependency-named-std", RESERVED),
+    ("imports/dependency-named-package", RESERVED),
+    ("imports/dependency-named-parent", RESERVED),
+    ("imports/dependency-named-self", RESERVED),
+];
+
+const RESERVED: &str = "the case should list `config::reserved-dependency-name`";
 
 fn cases_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/spec/cases")

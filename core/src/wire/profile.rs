@@ -115,6 +115,14 @@ impl ProfileKind {
         !matches!(self, ProfileKind::Handshake)
     }
 
+    /// `a` or `an`, as goes before its name.
+    pub fn article(self) -> &'static str {
+        match self {
+            ProfileKind::Envelope => "an",
+            ProfileKind::Format | ProfileKind::Handshake => "a",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         self.catalog_kind().as_str()
     }

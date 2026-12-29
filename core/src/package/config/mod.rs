@@ -1,9 +1,12 @@
 // Relative Modules
 pub mod idl;
 pub mod ir;
+#[cfg(feature = "compiler")]
 pub mod keys;
 #[cfg(feature = "compiler")]
 pub mod dependency;  // NEW: Dependency configuration
+#[cfg(feature = "compiler")]
+pub mod manifest;  // What `config.idp` says, as Rust types
 #[cfg(feature = "compiler")]
 pub mod edit;  // Editing `dependencies` as text, every other byte as written
 

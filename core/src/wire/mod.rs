@@ -189,8 +189,6 @@ use crate::diagnostics::DiagnosticCode;
 
 /// A wire entry's name is malformed, reserved, or declared twice.
 pub const WIRE_DECLARATION_NAME: DiagnosticCode = DiagnosticCode::error("config::wire-declaration-name");
-/// A wire entry's entry is malformed (its `kind` or `map`).
-pub const WIRE_DECLARATION: DiagnosticCode = DiagnosticCode::error("config::wire-declaration");
 /// A wire entry's profile is missing, malformed, or of another kind.
 pub const WIRE_DECLARATION_PROFILE: DiagnosticCode = DiagnosticCode::error("config::wire-declaration-profile");
 /// A wire entry's vectors file is malformed, or couldn't prove its profile.

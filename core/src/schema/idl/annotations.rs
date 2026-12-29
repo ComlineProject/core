@@ -173,12 +173,11 @@ const METHOD_NAME_STRINGS: &[StrVariant] = &[StrVariant::new("bare"), StrVariant
 fn envelope_value() -> ValueType {
     let envelopes = ValueType::StrEnum(official::variants(WireKind::Envelope));
     let keys: &'static [DictKey] = Box::leak(Box::new([
-        DictKey { key: "name", value: envelopes, required: true },
-        DictKey {
-            key: "method_names",
-            value: ValueType::AnyOf(&[ValueType::Keyword(METHOD_NAMES), ValueType::StrEnum(METHOD_NAME_STRINGS)]),
-            required: false,
-        },
+        DictKey { required: true, ..DictKey::new("name", envelopes) },
+        DictKey::new(
+            "method_names",
+            ValueType::AnyOf(&[ValueType::Keyword(METHOD_NAMES), ValueType::StrEnum(METHOD_NAME_STRINGS)]),
+        ),
     ]));
     ValueType::AnyOf(Box::leak(Box::new([envelopes, ValueType::Dict(keys)])))
 }
@@ -342,24 +341,37 @@ pub fn check_handshake_params<'a>(
 /// [`check_handshake_params`]'s.
 fn handshake_value() -> ValueType {
     let handshakes = ValueType::StrEnum(official::variants(WireKind::Handshake));
-    let mut keys = vec![DictKey { key: "name", value: handshakes, required: true }];
+    let mut keys = vec![DictKey { required: true, ..DictKey::new("name", handshakes) }];
     for param in HANDSHAKE2_PARAMS {
-        let strings: Vec<StrVariant> = param.values.iter().map(|v| StrVariant::new(v)).collect();
-        let alternatives = [ValueType::Keyword(param.values), ValueType::StrEnum(Box::leak(strings.into_boxed_slice()))];
-        keys.push(DictKey { key: param.key, value: ValueType::AnyOf(Box::leak(Box::new(alternatives))), required: false });
+        keys.push(handshake_param_key(param));
     }
     let keys: &'static [DictKey] = Box::leak(keys.into_boxed_slice());
     ValueType::AnyOf(Box::leak(Box::new([handshakes, ValueType::Dict(keys)])))
+}
+
+/// A handshake's parameter as a key: one of its values, bare or quoted.
+pub(crate) fn handshake_param_key(param: &'static HandshakeParam) -> DictKey {
+    let strings: Vec<StrVariant> = param.values.iter().map(|v| StrVariant::new(v)).collect();
+    let alternatives = [ValueType::Keyword(param.values), ValueType::StrEnum(Box::leak(strings.into_boxed_slice()))];
+    let sides = if param.wire { "Both ends must agree on it." } else { "Each end applies it on its own." };
+    DictKey {
+        docs: format!("{}.\n\n{} {sides}", param.summary, param.doc).leak(),
+        default: Some(param.values[0]),
+        ..DictKey::new(param.key, ValueType::AnyOf(Box::leak(Box::new(alternatives))))
+    }
 }
 
 /// `@unverified`'s value: one reason, or a dictionary with a reason for each
 /// guarantee given up, keyed by its catalog id. Which keys a protocol has to
 /// write is [`crate::schema::ir::unverified`]'s to say, with its own
 /// diagnostics, so the dictionary's entries aren't checked here.
-fn unverified_value() -> ValueType {
+pub(crate) fn unverified_value() -> ValueType {
     let keys: Vec<DictKey> = comline_catalog::sets::GUARANTEES
         .iter()
-        .map(|id| DictKey { key: *id, value: ValueType::Str, required: false })
+        .map(|id| DictKey {
+            docs: "Why this guarantee is given up.",
+            ..DictKey::new(id, ValueType::Str)
+        })
         .collect();
     let keys: &'static [DictKey] = Box::leak(keys.into_boxed_slice());
     ValueType::AnyOf(Box::leak(Box::new([ValueType::Str, ValueType::Dict(keys)])))

@@ -107,8 +107,8 @@ fn wire_entries_are_checked() {
     for (wire, expected) in [
         ("{ format = \"packed\" }", "wire format `packed` isn't known"),
         ("{ envelope = \"comline.call@4\" }", "envelope `comline.call@4` isn't known"),
-        ("{ codec = \"json@1\" }", "'codec' is not allowed in 'wire'"),
-        ("{ format = \"json@1\" format = \"comline.packed@1\" }", "'wire.format' is set twice"),
+        ("{ codec = \"json@1\" }", "`codec` isn't allowed in 'wire'"),
+        ("{ format = \"json@1\" format = \"comline.packed@1\" }", "`format` is set twice in 'wire'"),
         ("\"comline.packed@1\"", "'wire' should be a dictionary"),
     ] {
         let err = format!("{:?}", compile(Some(wire), SCHEMA).unwrap_err());
