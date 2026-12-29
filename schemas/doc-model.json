@@ -1156,6 +1156,13 @@
             "string",
             "null"
           ]
+        },
+        "unproven": {
+          "description": "What it's held on trust for, one entry each ([`unverified::unproven`]):\na custom format or envelope ships vectors, and no run of an\nimplementation against them is recorded. Absent when there's nothing,\nand when it's given up.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
