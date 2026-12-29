@@ -1,1 +1,15 @@
-[]
+{
+  "feature": "cbor",
+  "cases": [
+    {
+      "id": "cbor/reject-truncated",
+      "op": "decode",
+      "input": {
+        "format": "com.acme.cbor@1",
+        "type": "u32"
+      },
+      "bytes": "1a0000",
+      "expect": "reject"
+    }
+  ]
+}

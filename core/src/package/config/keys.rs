@@ -307,7 +307,8 @@ pub fn keys() -> Vec<ConfigKey> {
                     "The profile's path, inside the package",
                     "The path of the wire entry's profile (JSON), relative to the package and inside \
                      it. Its kind and name must be this entry's. Conformance vectors sit beside \
-                     it: `profiles/x.json`'s are `profiles/x.vectors.json`."
+                     it: `profiles/x.json`'s are `profiles/x.vectors.json`, with every case the \
+                     profile names."
                         .into(),
                     ConfigShape::String,
                 )

@@ -532,8 +532,25 @@ fn interpret_wire_declares(
         // (the runtime's corpus).
         let has_vectors = match root {
             ProfileRoot::Official => true,
-            ProfileRoot::Dir(dir) => dir.join(vectors_path(profile_path)).is_file(),
+            ProfileRoot::Dir(dir) => {
+                let path = vectors_path(profile_path);
+                let refuse = |m: String| {
+                    let message = format!("declaration `{name}`: its vectors `{}` {m}", path.display());
+                    fail(wire::WIRE_DECLARATION_VECTORS, message, span)
+                };
+
+                match std::fs::read(dir.join(&path)) {
+                    Ok(bytes) => {
+                        wire::vectors::check(&bytes, &parsed)
+                            .map_err(|m| refuse(format!("can't prove its profile: {m}")))?;
+                        true
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(e) => return Err(refuse(format!("can't be read: {e}"))),
+                }
+            }
         };
+
         units.push(FrozenUnit::WireDeclaration {
             name,
             kind,

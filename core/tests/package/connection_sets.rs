@@ -7,6 +7,8 @@ use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
 
+use crate::utils::vectors::vectors;
+
 fn write(dir: &std::path::Path, config: &str, schema: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
@@ -129,7 +131,8 @@ fn a_declared_handshake_is_judged_by_what_it_states() {
             let own = if protocol.is_empty() { String::new() } else { format!("@{protocol}\n") };
             write(tmp.path(), &config, &format!("@connection = admin\n{own}protocol Ops {{\n    function restart();\n}}\n"));
             std::fs::write(tmp.path().join("hello.json"), &profile).unwrap();
-            std::fs::write(tmp.path().join("hello.vectors.json"), "{}").unwrap();
+            let cases = vectors("handshake", "com.acme.hello@1", &["hello/checks"]);
+            std::fs::write(tmp.path().join("hello.vectors.json"), cases).unwrap();
             let error = compile_package(tmp.path()).err().map(|e| format!("{e:?}")).unwrap_or_default();
             let at = format!("{stated:?} as {package}, {set:?} and {protocol:?}: {error}");
             if fine {
@@ -221,7 +224,8 @@ fn write_envelope(dir: &std::path::Path, name: &str, directions: &str) {
     }} }}"#
     );
     std::fs::write(dir.join(format!("{name}.json")), profile).unwrap();
-    std::fs::write(dir.join(format!("{name}.vectors.json")), "{}").unwrap();
+    let cases = vectors("envelope", &format!("com.acme.{name}@1"), &[&format!("{name}/all")]);
+    std::fs::write(dir.join(format!("{name}.vectors.json")), cases).unwrap();
 }
 
 /// What a protocol writes of its own has to be something a set can have, and

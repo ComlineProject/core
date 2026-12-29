@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use crate::utils::vectors::vectors;
+
 use comline_core::wire::{WireKind, WireMapping};
 use comline_core::package::build::{compile_package, PackageSources};
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
@@ -79,14 +81,16 @@ fn error_of(config: &str, schema: &str, files: &[(&str, &str)]) -> String {
 
 const PLAIN: &str = "struct S {\n    a: u32\n}\n";
 
-/// A vectors file, as `comline conformance` reads it; core only looks for
-/// it beside the profile.
-const VECTORS: &str = r#"{ "feature": "lines", "cases": [] }"#;
+/// Vectors with every case [`ENVELOPE_PROFILE`] names.
+fn lines_vectors() -> String {
+    vectors("envelope", "com.acme.lines@1", &["lines/request", "lines/error", "lines/request-binary"])
+}
 
 #[test]
 fn a_package_declares_a_envelope_and_uses_it() {
     let schema = "@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
-    let files = [("profiles/lines.json", ENVELOPE_PROFILE), ("profiles/lines.vectors.json", VECTORS)];
+    let vectors = lines_vectors();
+    let files = [("profiles/lines.json", ENVELOPE_PROFILE), ("profiles/lines.vectors.json", vectors.as_str())];
     let config = compile_one(LINES, schema, &files).unwrap();
 
     let wire_entry = config.iter().find(|u| matches!(u, ConfigUnit::WireDeclaration { .. })).unwrap();
@@ -427,7 +431,8 @@ fn an_wire_without_vectors_gives_up_wire_conformance() {
     assert_eq!(warnings, ["unverified::wire-conformance"]);
 
     // With vectors beside the profile, nothing is given up.
-    let with_vectors = [profile, ("profiles/lines.vectors.json", VECTORS)];
+    let lines = lines_vectors();
+    let with_vectors = [profile, ("profiles/lines.vectors.json", lines.as_str())];
     let (set, warnings) = compile_protocol(LINES, unmarked, &with_vectors).unwrap();
     assert!(set.is_empty());
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -444,12 +449,37 @@ fn an_wire_without_vectors_gives_up_wire_conformance() {
     let cbor = "wire = { declares = {\n    \"com.acme.cbor@1\" = { kind = \"format\" profile = \"profiles/cbor.json\" }\n} format = \"com.acme.cbor@1\" }\n";
     let err = format!("{:?}", compile_protocol(cbor, bare, &[("profiles/cbor.json", FORMAT_PROFILE)]).unwrap_err());
     assert!(err.contains("format `com.acme.cbor@1` ships no conformance vectors"), "{err}");
+    let vectors = vectors("format", "com.acme.cbor@1", &["cbor/all"]);
     compile_protocol(
         cbor,
         bare,
-        &[("profiles/cbor.json", FORMAT_PROFILE), ("profiles/cbor.vectors.json", VECTORS)],
+        &[("profiles/cbor.json", FORMAT_PROFILE), ("profiles/cbor.vectors.json", &vectors)],
     )
     .unwrap();
+}
+
+/// A vectors file that couldn't prove its profile kept wire conformance by
+/// being there (core#430). What's checked is `comline_core::wire::vectors`'.
+#[test]
+fn vectors_that_prove_nothing_are_refused() {
+    let empty = r#"{ "feature": "lines", "cases": [] }"#.to_string();
+    let missing = vectors("envelope", "com.acme.lines@1", &["lines/request", "lines/request-binary"]);
+    let of_another = vectors("envelope", "jsonrpc@1", &["lines/request", "lines/error", "lines/request-binary"]);
+    for (text, expected) in [
+        (empty, "it has no cases"),
+        (missing, "it has no case `lines/error`, which the profile's `errors` is proven by"),
+        (of_another, "its case `lines/request` is for the envelope `jsonrpc@1`, not `com.acme.lines@1`"),
+        ("{}".to_string(), "it isn't a vectors file"),
+    ] {
+        // Whether or not a protocol uses it: a dependent might.
+        let err = error_of(LINES, PLAIN, &[("profiles/lines.json", ENVELOPE_PROFILE), ("profiles/lines.vectors.json", &text)]);
+        let expected = format!(
+            "declaration `com.acme.lines@1`: its vectors `profiles/lines.vectors.json` can't prove its profile: {expected}"
+        );
+        assert!(err.contains(&expected), "{err}");
+        assert!(err.contains("config::wire-declaration-vectors"), "{err}");
+        assert!(err.contains("config.idp"), "{err}");
+    }
 }
 
 /// What an envelope needs of a format, by their facts. Nothing here names an

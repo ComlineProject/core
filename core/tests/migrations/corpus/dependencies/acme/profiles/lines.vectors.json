@@ -1,1 +1,23 @@
-[]
+{
+  "feature": "lines",
+  "cases": [
+    {
+      "id": "lines/request",
+      "op": "request",
+      "input": {
+        "envelope": "com.acme.lines@1"
+      },
+      "bytes": "",
+      "expect": "reject"
+    },
+    {
+      "id": "lines/error",
+      "op": "response",
+      "input": {
+        "envelope": "com.acme.lines@1"
+      },
+      "bytes": "",
+      "expect": "reject"
+    }
+  ]
+}
