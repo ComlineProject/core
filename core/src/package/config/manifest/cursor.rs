@@ -72,7 +72,8 @@ impl Suggestion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
-    Key,
+    /// A key, whose value is of this type.
+    Key(ValueType),
     Value,
 
     /// The start of an address, for the rest to be typed.
@@ -129,7 +130,7 @@ pub fn suggestions(source: &str, offset: usize) -> Option<(Span, Vec<Suggestion>
             .filter(|key| !is_placeholder(key))
             .map(|key| Suggestion {
                 text: key.key.to_string(),
-                kind: SuggestionKind::Key,
+                kind: SuggestionKind::Key(key.value),
                 summary: key.summary(),
                 docs: key.description(),
                 is_default: false,
