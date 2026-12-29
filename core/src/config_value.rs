@@ -57,6 +57,9 @@ pub enum ValueType {
     Marker,
     Bool,
     Integer,
+    /// An integer from `min` to `max`, both included. A `max` of [`i64::MAX`]
+    /// is no maximum.
+    IntegerIn { min: i64, max: i64 },
     /// Any quoted string.
     Str,
     /// A quoted string from a closed set, with aliases folded to one
@@ -189,6 +192,7 @@ pub fn check(expected: &ValueType, found: ValueForm<'_>) -> Result<(), TypeMisma
         (ValueType::Marker, ValueForm::Marker) => true,
         (ValueType::Bool, ValueForm::Bool(_)) => true,
         (ValueType::Integer, ValueForm::Integer(_)) => true,
+        (ValueType::IntegerIn { min, max }, ValueForm::Integer(n)) => (*min..=*max).contains(&n),
         // An f-string evaluates to a string, so it satisfies `Str`
         // wherever a string is wanted. Not folded into `ValueForm::Str`
         // itself, because a closed `StrEnum` genuinely cannot accept one:
@@ -223,6 +227,8 @@ pub fn describe(ty: &ValueType) -> String {
         ValueType::Marker => "a bare marker with no `= value`".to_string(),
         ValueType::Bool => "a boolean (`true` or `false`)".to_string(),
         ValueType::Integer => "an integer".to_string(),
+        ValueType::IntegerIn { min, max: i64::MAX } => format!("an integer of at least {min}"),
+        ValueType::IntegerIn { min, max } => format!("an integer from {min} to {max}"),
         ValueType::Str => "a string".to_string(),
         ValueType::StrEnum(variants) => {
             let spellings: Vec<String> =
