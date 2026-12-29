@@ -8,6 +8,8 @@ use std::path::Path;
 use comline_core::package::config::dependency::{DependencyConfig, DependencySource};
 use comline_core::package::deps::resolve;
 
+use crate::utils::vectors::vectors as vectors_of;
+
 const ENVELOPE: &str = r#"{
   "name": "com.acme.lines@1",
   "kind": "envelope",
@@ -80,7 +82,8 @@ fn write(dir: &Path, config: &Config, handshake: &str, vectors: bool) {
     std::fs::write(dir.join("profiles/hello.json"), handshake).unwrap();
     let vectors_file = dir.join("profiles/lines.vectors.json");
     if vectors {
-        std::fs::write(vectors_file, "[]").unwrap();
+        let cases = ["lines/request", "lines/error", "lines/request-binary"];
+        std::fs::write(vectors_file, vectors_of("envelope", "com.acme.lines@1", &cases)).unwrap();
     } else {
         let _ = std::fs::remove_file(vectors_file);
     }

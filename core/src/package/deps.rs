@@ -1922,7 +1922,10 @@ mod tests {
             std::fs::write(dir.join("src/api.ids"), "struct Thing {\n    id: u64\n}\n").unwrap();
             std::fs::write(dir.join("profiles/lines.json"), profile).unwrap();
             if vectors {
-                std::fs::write(dir.join("profiles/lines.vectors.json"), "[]").unwrap();
+                let vectors = r#"{ "feature": "lines", "cases": [{
+                    "id": "lines/a", "op": "request", "input": { "envelope": "com.acme.lines@1" }, "bytes": "00"
+                }] }"#;
+                std::fs::write(dir.join("profiles/lines.vectors.json"), vectors).unwrap();
             }
             let context = crate::package::build::compile_package(dir).unwrap();
             (

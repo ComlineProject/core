@@ -11,6 +11,7 @@
 pub mod frozen;
 pub mod official;
 pub mod profile;
+pub mod vectors;
 
 // Standard Uses
 use std::collections::BTreeMap;
@@ -192,3 +193,5 @@ pub const WIRE_DECLARATION_NAME: DiagnosticCode = DiagnosticCode::error("config:
 pub const WIRE_DECLARATION: DiagnosticCode = DiagnosticCode::error("config::wire-declaration");
 /// A wire entry's profile is missing, malformed, or of another kind.
 pub const WIRE_DECLARATION_PROFILE: DiagnosticCode = DiagnosticCode::error("config::wire-declaration-profile");
+/// A wire entry's vectors file is malformed, or couldn't prove its profile.
+pub const WIRE_DECLARATION_VECTORS: DiagnosticCode = DiagnosticCode::error("config::wire-declaration-vectors");

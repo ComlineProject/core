@@ -20,6 +20,8 @@ use comline_core::schema::ir::diff::{BreakingChange, NewFeature, WireFacts};
 use comline_core::schema::ir::unverified::WireEntries;
 use tempfile::TempDir;
 
+use crate::utils::vectors::vectors;
+
 /// An envelope whose payload is JSON, so a package on it with no `wire.format`
 /// gets `json@1`.
 fn lines_profile(errors: &str) -> String {
@@ -74,7 +76,10 @@ fn write_acme(root: &Path, errors: &str, extra: &str) {
     );
     write(&dir.join("src/api.ids"), "struct Thing {\n    id: u64\n}\n");
     write(&dir.join("profiles/lines.json"), &lines_profile(errors));
-    write(&dir.join("profiles/lines.vectors.json"), "[]");
+    write(
+        &dir.join("profiles/lines.vectors.json"),
+        &vectors("envelope", "com.acme.lines@1", &["lines/request", "lines/error"]),
+    );
 }
 
 /// `base`, a dependency of `acme`'s, which declares a format.
@@ -89,7 +94,7 @@ fn write_base(root: &Path) {
     );
     write(&dir.join("src/api.ids"), "struct Base {\n    id: u64\n}\n");
     write(&dir.join("profiles/cbor.json"), CBOR_PROFILE);
-    write(&dir.join("profiles/cbor.vectors.json"), "[]");
+    write(&dir.join("profiles/cbor.vectors.json"), &vectors("format", "com.acme.cbor@1", &["cbor/all"]));
 }
 
 const BEFORE: &str = "struct S {\n    a: u32\n}\n\nprotocol P {\n    function get() -> S;\n}\n";
