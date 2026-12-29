@@ -6,14 +6,12 @@
 //! "Per-call settings" section), not because core itself acts on every
 //! entry.
 //!
-//! `@key=value` is an open namespace: any key parses and freezes
-//! regardless of whether it's listed here ([`FrozenUnit::Property`]'s
-//! `expression` happily carries an unrecognised one). This table is
-//! deliberately a curated, known-good subset — the keys a real generator
-//! or core's own validation pass actually reads today — not an exhaustive
-//! or enforced list. An unrecognised key is not an error.
-//!
-//! [`FrozenUnit::Property`]: crate::schema::ir::frozen::unit::FrozenUnit::Property
+//! This is the whole list: core refuses a key that isn't here, and one
+//! written where it doesn't go, when it compiles a schema
+//! (`ir::compiler::annotation_forms`, core#171). An annotation can be a
+//! promise, so a misspelled one that compiled would promise nothing. Only
+//! compiling a source refuses it: a frozen schema that already holds another
+//! key still reads.
 //!
 //! This is a static table, not a distributed registry `comline-rust`/
 //! `comline-typescript` contribute their own entries into. Deliberate:
@@ -57,6 +55,15 @@ pub enum AnnotationScope {
     /// every [`for_scope`] query regardless of which specific scope is
     /// asked for (`@settings` is the only entry using this today).
     Universal,
+}
+
+/// The declarations [`AnnotationScope::Leading`] covers. An editor can't tell
+/// them apart before the keyword is written; a compiled schema can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeadingKind {
+    Struct,
+    Error,
+    Protocol,
 }
 
 /// Who actually reads an annotation. Distinct from `consumed_by` (the
@@ -541,6 +548,9 @@ pub struct AnnotationInfo {
     pub key: &'static str,
     /// Every scope it's valid in.
     pub scopes: &'static [AnnotationScope],
+    /// Which declarations it goes on, of those [`AnnotationScope::Leading`]
+    /// covers. Empty when `scopes` doesn't hold it.
+    pub leading: &'static [LeadingKind],
     pub authority: AnnotationAuthority,
     /// One-line summary of what it does.
     pub description: &'static str,
@@ -567,6 +577,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "validators",
         scopes: &[AnnotationScope::Field, AnnotationScope::TypeAlias],
+        leading: &[],
         authority: AnnotationAuthority::Core,
         description: "Attaches one or more named validators to this field, or to this \
                        type alias (checked wherever the alias is used).",
@@ -577,6 +588,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "max_depth",
         scopes: &[AnnotationScope::Leading, AnnotationScope::TypeAlias],
+        leading: &[LeadingKind::Struct],
         authority: AnnotationAuthority::Core,
         description: "How deeply a type that can contain itself nests: a decoder refuses a \
                        value nested deeper (core#98). Overrides `bounds.depth.max`.",
@@ -587,12 +599,13 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "id",
         scopes: &[AnnotationScope::Leading, AnnotationScope::Function],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "This protocol's or function's wire number, written out (a `u16`, unique \
                        among the package's protocols or the protocol's functions). Optional: \
                        every protocol and function gets a number in the version's facts, bound \
                        at `comline package release`. An id that history shows belonged to another item \
-                       is refused. No effect on a struct.",
+                       is refused.",
         default: "the number assigned in the version's facts",
         value: ValueType::Integer,
         consumed_by: &["`comline package build`'s numbering (`comline_core::compat`)"],
@@ -600,6 +613,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "timeout_ms",
         scopes: &[AnnotationScope::Function],
+        leading: &[],
         authority: AnnotationAuthority::Target,
         description: "How long, in milliseconds, the client waits for the response before \
                        timing out. Request/response calls only — a one-way call has nothing \
@@ -611,6 +625,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "idempotent",
         scopes: &[AnnotationScope::Function],
+        leading: &[],
         authority: AnnotationAuthority::Advisory,
         description: "Marks that calling this function twice has the same effect as calling \
                        it once — safe to retry.",
@@ -621,12 +636,12 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "envelope",
         scopes: &[AnnotationScope::Leading],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Target,
         description: "The wire envelope the generated client/server use for this protocol: \
                        its name, or `{ name = \"jsonrpc\", method_names = qualified }` to set \
                        how JSON-RPC names calls (`bare`, the default: `send`; `qualified`: \
-                       `chat.Chat/send`, which several protocols on one connection may need). \
-                       No effect on a struct.",
+                       `chat.Chat/send`, which several protocols on one connection may need).",
         default: "the package's `wire.envelope`, else `comline.call@3` — Comline's compact binary \
                   envelope on a connection, calls addressed by wire number (`comline.call@2`: by \
                   position, the default before; `comline.call@1`: one protocol per transport)",
@@ -636,12 +651,13 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "provider",
         scopes: &[AnnotationScope::Leading],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "Which side implements this protocol: `Server` (the side that accepted the \
                        connection), `Client` (the side that dialled; the server calls it) or \
                        `Multiple` (both, so calls go either way). Calls to a `Client` or \
                        `Multiple` protocol need an envelope that tells requests from replies \
-                       (`@envelope = \"comline.call@3\"`, the default, or `\"jsonrpc\"`). No effect on a struct.",
+                       (`@envelope = \"comline.call@3\"`, the default, or `\"jsonrpc\"`).",
         default: "Server",
         value: ValueType::Keyword(SIDES),
         consumed_by: &["core's validation pass", "comline-rust's generator", "comline-typescript's generator"],
@@ -649,6 +665,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "consumer",
         scopes: &[AnnotationScope::Leading],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "Which side calls this protocol: the counterpart of `@provider`, which it \
                        follows from. Writing both is allowed, but they have to agree.",
@@ -659,13 +676,14 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "handshake",
         scopes: &[AnnotationScope::Leading],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Target,
         description: "What runs on a connection before the first call: `comline.handshake@1` checks that \
                        both ends share the schema, format and envelope; `comline.handshake@2` checks \
                        compatibility by each protocol's line, and takes parameters: \
                        `{ name = \"comline.handshake@2\", scope = package }` (`scope`, `newer_consumer`, \
                        `same_version_differs`, `exchange`); `none` sends and checks nothing. \
-                       Overrides the package's `handshake` in `config.idp`. No effect on a struct.",
+                       Overrides the package's `handshake` in `config.idp`.",
         default: "the package's `handshake`, else `comline.handshake@2` when all the package's protocols \
                   are on `comline.call@3`, and `comline.handshake@1` otherwise",
         value: handshake_value(),
@@ -674,6 +692,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: CONNECTION,
         scopes: &[AnnotationScope::Leading],
+        leading: &[LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "Puts this protocol in a named set of protocols that runs on a connection of \
                        its own, with its own `Services`, `connect` and `serve` and a Hello that \
@@ -690,7 +709,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        `config.idp`'s `connections`. A member's own `@envelope` and `@handshake` \
                        must agree with its set's. Forbidden with \
                        `annotations.connection.allowed = false`. Not part of the frozen schema \
-                       (core#302). No effect on a struct.",
+                       (core#302).",
         default: "no sets: every protocol that runs on a connection is on the package's one \
                   connection",
         value: ValueType::AnyOf(&[ValueType::Name, ValueType::NameList]),
@@ -705,6 +724,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
             AnnotationScope::Function,
             AnnotationScope::Argument,
         ],
+        leading: &[LeadingKind::Struct, LeadingKind::Error, LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "Gives up guarantees Comline otherwise gives this protocol's peers, with \
                        the reason why. Core works out which (a `none` handshake gives up schema \
@@ -729,6 +749,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     AnnotationInfo {
         key: "settings",
         scopes: &[AnnotationScope::Universal],
+        leading: &[LeadingKind::Struct, LeadingKind::Error, LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
         description: "Opts a declaration into a named `settings NAME { ... }` preset declared \
                        in this schema, merged onto whatever settings already apply to it.",
@@ -738,13 +759,19 @@ fn known_annotations() -> Vec<AnnotationInfo> {
     },
     AnnotationInfo {
         key: "deprecated",
-        scopes: &[AnnotationScope::Leading, AnnotationScope::TypeAlias],
+        scopes: &[
+            AnnotationScope::Leading,
+            AnnotationScope::TypeAlias,
+            AnnotationScope::Field,
+            AnnotationScope::Function,
+        ],
+        leading: &[LeadingKind::Struct, LeadingKind::Error, LeadingKind::Protocol],
         authority: AnnotationAuthority::Core,
-        description: "Marks a struct or a type alias as deprecated. Referencing it from a field, a function \
-                       argument/return, or a type alias target is a warning, naming this \
-                       declaration and (if given) the message. Parses on an error, a protocol, \
-                       a field, or a function too, but nothing warns on those yet - none of \
-                       them have a usage site this check can reach.",
+        description: "Marks what it is written on as deprecated, in the generated documentation. \
+                       Referencing a deprecated struct or type alias from a field, a function \
+                       argument/return, or a type alias target is a warning too, naming this \
+                       declaration and (if given) the message. Nothing warns on the use of a \
+                       deprecated error, protocol, field or function yet.",
         default: "not deprecated",
         value: ValueType::BoolOrStr,
         consumed_by: &["core's own validation pass (`ir::validation::validator`)"],
@@ -780,9 +807,8 @@ pub fn value_spellings(key: &str) -> Vec<&'static str> {
 }
 
 /// Look up a known annotation by its key (the part right after `@`, no
-/// `=value`). `None` for anything not in [`KNOWN_ANNOTATIONS`] — including
-/// a perfectly valid, real annotation this table just doesn't know about
-/// yet (open namespace; see the module doc).
+/// `=value`). `None` for anything not in [`KNOWN_ANNOTATIONS`], which a schema
+/// can't be compiled with (see the module doc).
 pub fn lookup(key: &str) -> Option<&'static AnnotationInfo> {
     KNOWN_ANNOTATIONS.iter().find(|a| a.key == key)
 }
@@ -819,13 +845,21 @@ mod tests {
     }
 
     #[test]
+    fn an_annotation_names_its_declarations_exactly_when_it_goes_on_one() {
+        for a in KNOWN_ANNOTATIONS.iter() {
+            let leads = a.scopes.iter().any(|s| matches!(s, AnnotationScope::Leading | AnnotationScope::Universal));
+            assert_eq!(leads, !a.leading.is_empty(), "{}", a.key);
+        }
+    }
+
+    #[test]
     fn lookup_and_for_scope_agree_with_the_table() {
         assert!(lookup("validators").is_some());
         assert!(lookup("deprecated").is_some());
         assert!(lookup("nope").is_none());
-        // id, timeout_ms, idempotent, unverified (all Function), plus settings
-        // (Universal).
-        assert_eq!(for_scope(AnnotationScope::Function).count(), 5);
+        // id, timeout_ms, idempotent, unverified, deprecated (all Function), plus
+        // settings (Universal).
+        assert_eq!(for_scope(AnnotationScope::Function).count(), 6);
         // unverified, plus settings (Universal).
         let mut argument: Vec<_> = for_scope(AnnotationScope::Argument).map(|a| a.key).collect();
         argument.sort();

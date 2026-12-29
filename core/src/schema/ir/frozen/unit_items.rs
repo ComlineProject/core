@@ -121,8 +121,8 @@ pub struct Function {
     
     // `@key = value` function annotations (per-call settings: `@timeout_ms`,
     // `@idempotent`, ...) as `Property { name, value }`, same shape as
-    // `Protocol` / `Struct` carry. Open namespace - a consumer acts on the
-    // keys it knows and ignores the rest.
+    // `Protocol` / `Struct` carry. A consumer acts on the keys it knows and
+    // ignores the rest: a schema frozen by another core may hold others.
     pub parameters: Vec<FrozenUnit>,
 
     pub name: String,

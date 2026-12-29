@@ -520,7 +520,7 @@ fn a_protocol_with_its_own_handshake_is_not_covered() {
          @unverified_package = {\n    schema_agreement = \"mine\",\n    wire_agreement = \"mine\"\n}\n\
          protocol Q {\n    function g();\n}\n";
     let err = format!("{:?}", compile(&without_handshake(PACKAGE_KEYED), forged).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("there is no annotation `@unverified_package`"), "{err}");
 }
 
 #[test]

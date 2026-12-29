@@ -513,13 +513,10 @@ fn the_scope_record_roundtrips_and_is_read_in_order() {
 }
 
 #[test]
-fn a_scope_record_a_schema_writes_itself_is_dropped() {
-    let (units, _) = built(&format!(
+fn a_scope_record_a_schema_writes_itself_is_refused() {
+    let err = error(&format!(
         "@unverified_scopes = {{ bounded_size = \"forged\" }}\n\
          protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") a: string);\n}}\n"
     ));
-    assert_eq!(
-        at(&units, "P"),
-        [(Scope::Argument, "P.f(a)".to_string(), WHY.to_string())]
-    );
+    assert!(err.contains("there is no annotation `@unverified_scopes`"), "{err}");
 }

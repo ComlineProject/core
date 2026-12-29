@@ -125,7 +125,7 @@ Attach `@key=value` metadata above a struct, a field, a protocol, or a
 function - one annotation per line, stacked if there's more than one:
 
 ```idl
-@indexed=true
+@deprecated="use Item"
 struct Product {
     @deprecated=true
     legacy_sku: string
@@ -158,11 +158,17 @@ protocol Billing {
 }
 ```
 
+Any name parses, but a build only takes the annotations core knows
+(`KNOWN_ANNOTATIONS` in `schema/idl/annotations.rs`), each where it goes:
+
+- **A name core doesn't know** is an error, `annotations::unknown`, with the
+  name it was likely meant to be.
+- **A known one in the wrong place,** such as `@timeout_ms` on a struct, is an
+  error, `annotations::misplaced`, saying where it goes.
+
 Annotations are captured into the IR (as `FrozenUnit::Property` on the
-declaration, list values normalised to text) but nothing acts on them yet -
-they don't affect validation or generated code. `@validators` in particular is
-recorded, not enforced (see the validators design note), but the validators it
-names, and their arguments, are checked.
+declaration). `@validators` is recorded, not enforced (see the validators
+design note), but the validators it names, and their arguments, are checked.
 
 ### 7. Docstrings
 
