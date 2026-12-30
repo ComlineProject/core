@@ -74,15 +74,21 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     // in the frozen IR (core#302).
     let connection_table = package_connections(project_context)?;
     check_connection_wire_declared(project_context, &connection_table)?;
-    let connection_findings = connection_sets::check(
-        &own_protocols,
-        &connection_sets::Package {
-            wire: &wire,
-            table: &connection_table,
-            schemas: &own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect::<Vec<_>>(),
-            wire_entries: &crate::schema::ir::unverified::WireEntries::of(project_context),
-        },
-    );
+    let own_namespaces_in_order: Vec<Vec<String>> = own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect();
+    let wire_entries = crate::schema::ir::unverified::WireEntries::of(project_context);
+    let connection_package = connection_sets::Package {
+        wire: &wire,
+        table: &connection_table,
+        schemas: &own_namespaces_in_order,
+        wire_entries: &wire_entries,
+    };
+    let connection_findings = connection_sets::check(&own_protocols, &connection_package);
+    // A finding fails the build below; without one, they're what generated
+    // code has a connection for.
+    if connection_findings.is_empty() {
+        let sets = connection_sets::resolve(&own_protocols, &connection_package, own_format.as_deref());
+        *project_context.connection_sets.borrow_mut() = Some(sets);
+    }
     for (schema, findings) in connection_findings_by_schema(&connection_findings) {
         match schema {
             Some(index) => {
