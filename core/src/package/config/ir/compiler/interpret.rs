@@ -137,8 +137,9 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     // Imported schemas first: a schema using another's types reads what
     // that one's compile found unbounded.
     for schema_context in compile_order(project_context, &imports).iter() {
-        // A dependency's schemas arrive compiled by its own package (its
-        // settings, its default handshake); they're only resolved against.
+        // A dependency's schemas, and std's, arrive compiled by their own
+        // package (its settings, its default handshake); they're only resolved
+        // against.
         if schema_context.borrow().compile_state.borrow().complete {
             continue;
         }

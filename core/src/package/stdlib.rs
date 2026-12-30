@@ -1,19 +1,30 @@
 // The standard library: `use std::…` in any package.
 //
-// Its schemas are the `std` package embedded by `comline-core-stdlib`, versioned
-// with the toolchain. A build merges in the std schemas its imports reach,
-// namespaced under `std` the way a dependency is under its declared name - and
-// only those, so a package that doesn't use std compiles, freezes and generates
-// exactly as it would without it. No filesystem and no network: the playground
-// and the language server get the same std as the CLI.
+// The `std` package embedded by `comline-core-stdlib`, versioned with the
+// toolchain, is a dependency every package has: its own package compiles it, and
+// its schemas come in under `std`, as a dependency's do under its declared name.
+// Only those a package reaches do, so one that doesn't use std compiles, freezes
+// and generates exactly as it would without it. No filesystem and no network: the
+// playground and the language server get the same std as the CLI.
 
-// Crate Uses
+// Standard Uses
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
+// Crate Uses
 use crate::config_value::ItemKind;
+use crate::package::build::add_schema_sources;
+use crate::package::config::ir::compiler::interpret::interpret_context;
+use crate::package::config::ir::context::ProjectContext;
+use crate::package::config::ir::interpreter::ProjectInterpreter;
 use crate::schema::idl::grammar::{self, Declaration, Type};
-use crate::schema::ir::compiler::import_resolver::resolve_path;
-use crate::schema::ir::compiler::references::names_written;
+use crate::schema::ir::compiler::import_resolver::{dependency_of, resolve_path};
+use crate::schema::ir::compiler::references::{names_written, Scope};
+use crate::schema::ir::context::SchemaContext;
+use crate::schema::ir::provenance::Provenance;
+
+// External Uses
+use eyre::Result;
 
 /// The namespace every std schema lives under.
 pub const NAMESPACE: &str = "std";
@@ -83,79 +94,144 @@ fn declared_items((namespace, source): (Vec<String>, &'static str)) -> Vec<Item>
     items.collect()
 }
 
-/// The std schemas `sources` import, directly or through each other, as
-/// `(namespace, source)` pairs ready to merge in after them.
-pub(crate) fn used_by(sources: &[(Vec<String>, String)]) -> Vec<(Vec<String>, String)> {
-    let catalog: Vec<(Vec<String>, &str)> = schemas().collect();
-    let mut wanted = vec![false; catalog.len()];
-    let mut pending: Vec<Vec<String>> = sources
-        .iter()
-        .flat_map(|(namespace, source)| std_imports(namespace, source))
-        .collect();
+/// std, compiled as the package it is: under its own settings and edition, with its
+/// schemas under the names they have there (`http`).
+pub fn compile() -> Result<ProjectContext> {
+    let sources: Vec<(Vec<String>, String)> =
+        schemas().map(|(namespace, source)| (namespace[1..].to_vec(), source.to_string())).collect();
 
-    while let Some(target) = pending.pop() {
-        if let Some(index) = schema_for(&catalog, &target) {
-            if !wanted[index] {
-                wanted[index] = true;
-                pending.extend(std_imports(&catalog[index].0, catalog[index].1));
-            }
+    let mut package = ProjectInterpreter::from_config_source(manifest())?;
+    ProjectInterpreter::freeze(manifest(), &mut package, None)?;
+    add_schema_sources(&mut package, &sources)?;
+    interpret_context(&package)?;
+
+    Ok(package)
+}
+
+/// The schemas of std that `project`'s reach, directly or through each other, as
+/// std's own package compiled them (once a thread). Panics if it doesn't compile,
+/// which a test proves it does.
+pub(crate) fn used_by(project: &ProjectContext) -> Vec<SchemaContext> {
+    thread_local!(static COMPILED: ProjectContext = compile().expect("std should compile"));
+
+    // From std's own root: `std::http::Request` is `http::Request` there.
+    let in_std = |path: Vec<String>| match path.as_slice() {
+        [first, path @ ..] if first == NAMESPACE => Some(path.to_vec()),
+        _ => None,
+    };
+    let schemas = project.schema_contexts.iter();
+    let paths: Vec<_> = schemas.flat_map(|schema| paths_in(project, &schema.borrow())).filter_map(in_std).collect();
+    if paths.is_empty() { return vec![]; }
+
+    COMPILED.with(|std| reached(std, paths))
+}
+
+/// The schemas of the compiled `std` that `paths` lead to, and those they reach in
+/// turn, in the order std has them.
+fn reached(std: &ProjectContext, mut paths: Vec<Vec<String>>) -> Vec<SchemaContext> {
+    let mut namespaces = HashSet::new();
+    while let Some(path) = paths.pop() {
+        let Some((schema, _)) = std.find_schema_by_import_namespace_parts(&path) else { continue };
+
+        let schema = schema.borrow();
+        if namespaces.insert(schema.namespace.clone()) {
+            paths.extend(paths_in(std, &schema));
         }
     }
 
-    catalog
-        .into_iter()
-        .zip(wanted)
-        .filter(|(_, wanted)| *wanted)
-        .map(|((namespace, source), _)| (namespace, source.to_string()))
-        .collect()
+    let schemas = std.schema_contexts.iter().map(|schema| schema.borrow());
+    let used = schemas.filter(|schema| namespaces.contains(&schema.namespace));
+    used.map(|schema| schema.rehomed(Provenance::Std)).collect()
 }
 
-/// The std namespaces the `use`s in `source` (a schema at `namespace`) point
-/// at. A schema that doesn't parse has none; it reports its own parse error.
-fn std_imports(namespace: &[String], source: &str) -> Vec<Vec<String>> {
-    let Ok(document) = crate::schema::idl::parse::parse_schema(source) else {
-        return vec![];
-    };
-    let mut targets: Vec<Vec<String>> = document
-        .0
-        .iter()
-        .filter_map(|decl| match &decl.value {
-            Declaration::Use(use_stmt) => Some(resolve_path(&use_stmt.path, namespace, None).absolute_namespace),
-            _ => None,
-        })
-        .filter(|target| target.first().map(String::as_str) == Some(NAMESPACE))
-        .collect();
-    // A full path needs no `use`, whatever it names: `std::http::Request`,
-    // `[std::validators::MinChars(min = 1)]` (core#290, core#298).
-    targets.extend(
-        names_written(&document.0)
-            .into_iter()
-            .filter(|written| written.name.starts_with("std::"))
-            .map(|written| written.name.split("::").map(String::from).collect::<Vec<String>>()),
-    );
-    targets
-}
+/// Every path in `schema`, one of `project`'s, from the root: what it `use`s, and what
+/// it names in full, which needs no `use` (core#290, core#298).
+fn paths_in(project: &ProjectContext, schema: &SchemaContext) -> Vec<Vec<String>> {
+    let package = dependency_of(project, &schema.namespace);
+    let used = schema.declarations.iter().filter_map(|declaration| match &declaration.value {
+        Declaration::Use(import) => {
+            Some(resolve_path(&import.path, &schema.namespace, package.as_deref()).absolute_namespace)
+        }
+        _ => None,
+    });
 
-/// The schema a `use` of `target` resolves to, the way the build matches it:
-/// the longest namespace that prefixes it (`std::http::Request` → `std::http`).
-fn schema_for(catalog: &[(Vec<String>, &str)], target: &[String]) -> Option<usize> {
-    (0..catalog.len())
-        .filter(|&i| target.starts_with(&catalog[i].0))
-        .max_by_key(|&i| catalog[i].0.len())
+    let scope = Scope::new(&schema.declarations, &schema.namespace, project);
+    let named = names_written(&schema.declarations).into_iter().filter_map(|written| {
+        let resolved = scope.resolve(&written.name).ok()?;
+        Some(resolved.frozen.split("::").map(String::from).collect())
+    });
+
+    used.chain(named).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn namespaces(sources: &[(Vec<String>, String)]) -> Vec<String> {
-        let mut names: Vec<String> = used_by(sources).into_iter().map(|(ns, _)| ns.join("::")).collect();
-        names.sort();
-        names
+    const CONFIG: &str = "congregation test\nspecification_version = 1\n";
+
+    /// A package of `schemas`, parsed and not compiled.
+    fn package(config: &str, schemas: &[(Vec<String>, String)]) -> ProjectContext {
+        let mut package = ProjectInterpreter::from_config_source(config).unwrap();
+        ProjectInterpreter::freeze(config, &mut package, None).unwrap();
+        add_schema_sources(&mut package, schemas).unwrap();
+        package
+    }
+
+    fn names(schemas: &[SchemaContext]) -> Vec<String> {
+        schemas.iter().map(SchemaContext::namespace_joined).collect()
+    }
+
+    fn namespaces(schemas: &[(Vec<String>, String)]) -> Vec<String> {
+        names(&used_by(&package(CONFIG, schemas)))
     }
 
     fn schema(namespace: &[&str], source: &str) -> (Vec<String>, String) {
         (namespace.iter().map(|s| s.to_string()).collect(), source.to_string())
+    }
+
+    /// A package in std's place, whose schemas use one another in each way there is.
+    fn stand_in() -> ProjectContext {
+        let config = "congregation std\nspecification_version = 1\nsettings = { bounds = { string = { max = 900 } } }\n";
+        let std = package(
+            config,
+            &[
+                schema(&["alone"], "struct Alone {\n    id: u64\n}\n"),
+                schema(&["imported"], "struct Imported {\n    text: string\n}\n"),
+                schema(&["named"], "struct Named {\n    id: u64\n}\n"),
+                schema(
+                    &["using"],
+                    "use package::imported::Imported\n\nstruct Using {\n    a: Imported\n    b: package::named::Named\n}\n",
+                ),
+            ],
+        );
+        interpret_context(&std).unwrap();
+        std
+    }
+
+    #[test]
+    fn what_a_std_schema_uses_of_std_comes_with_it() {
+        let path = ["using", "Using"].map(String::from).to_vec();
+        assert_eq!(names(&reached(&stand_in(), vec![path])), ["std::imported", "std::named", "std::using"]);
+    }
+
+    /// As with a dependency: the settings of the package that uses it don't reach it.
+    #[test]
+    fn std_is_compiled_under_its_own_settings() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let config = format!("{CONFIG}settings = {{ bounds = {{ string = {{ max = 5 }} }} }}\n");
+        let own = "struct Own {\n    text: string\n    std: std::imported::Imported\n}\n";
+        let mut project = package(&config, &[schema(&["api"], own)]);
+        for schema in reached(&stand_in(), vec![vec!["imported".to_string()]]) {
+            project.add_schema_context(Rc::new(RefCell::new(schema)));
+        }
+        interpret_context(&project).unwrap();
+
+        for (schema, max) in project.schema_contexts.iter().zip(["max: Some(5)", "max: Some(900)"]) {
+            let units = format!("{:?}", schema.borrow().frozen_schema.borrow());
+            assert!(units.contains(max), "{max}: {units}");
+        }
     }
 
     #[test]
@@ -177,12 +253,17 @@ mod tests {
         assert_eq!(namespaces(&sources), ["std::http"]);
         // A name that only looks like one isn't.
         assert!(namespaces(&[schema(&["api"], "struct Call {\n    request: stdlib::http::Request\n}\n")]).is_empty());
+        // One that starts with another name for std is.
+        let sources = [schema(&["api"], "use std as s\n\nstruct Call {\n    request: s::http::Request\n}\n")];
+        assert_eq!(namespaces(&sources), ["std::http"]);
     }
 
     #[test]
     fn an_unknown_std_path_merges_nothing() {
         // `check_imports` then reports it, with a suggestion from std.
         assert!(namespaces(&[schema(&["api"], "use std::htp::Request\n")]).is_empty());
+        // The path of the package's own root is empty.
+        assert!(namespaces(&[schema(&["api"], "use package::*\n")]).is_empty());
     }
 
     #[test]

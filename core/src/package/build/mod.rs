@@ -21,7 +21,7 @@ use crate::package::deps::Graph;
 #[cfg(feature = "compiler")]
 use crate::schema::idl::constants::SCHEMA_EXTENSION;
 #[cfg(feature = "compiler")]
-use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges, provenance::Provenance};
+use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges};
 
 // External Uses
 #[cfg(feature = "compiler")]
@@ -170,10 +170,8 @@ impl PackageSources {
         let mut context = ProjectInterpreter::from_config_source(&config)?;
         ProjectInterpreter::freeze(&config, &mut context, None)?;
 
-        // `std` is allowed here: the std package's own schemas are compiled
-        // from sources too (see `stdlib::schemas`).
-        reject_shadowing_namespaces(&context, &self.schemas, true)?;
-        interpret_schema_sources(&mut context, &with_std(self.schemas))?;
+        reject_shadowing_namespaces(&context, &self.schemas)?;
+        interpret_schema_sources(&mut context, &self.schemas, vec![])?;
         Ok(context)
     }
 }
@@ -285,9 +283,8 @@ fn glob_schema_sources(package_path: &Path) -> Result<Vec<(Vec<String>, String)>
 /// Local schemas, plus — behind `feature = "deps"` — every declared
 /// dependency's own schemas as its own compile froze them, namespaced under
 /// the dependency's name (`shared_types = { path = "../shared-types" }`'s
-/// `foo.ids` becomes `shared_types::foo` here), plus the std schemas any of
-/// them import (see [`with_std`]). Local schemas are interpreted; a
-/// dependency's are already compiled and only resolved against, so
+/// `foo.ids` becomes `shared_types::foo` here). Local schemas are interpreted;
+/// a dependency's are already compiled and only resolved against, so
 /// cross-package `use` works normally.
 #[cfg(feature = "deps")]
 fn interpret_schemas(
@@ -296,57 +293,48 @@ fn interpret_schemas(
     graph: &mut Graph,
 ) -> Result<()> {
     let local = glob_schema_sources(package_path)?;
-    reject_shadowing_namespaces(context, &local, false)?;
+    reject_shadowing_namespaces(context, &local)?;
     let dependencies =
         crate::package::deps::resolve_dependency_schemas(context, package_path, graph)?;
-
-    let mut all = local.clone();
-    all.extend(dependencies.iter().filter_map(|schema| {
-        Some((schema.namespace.clone(), schema.codemap.files().first()?.contents().to_string()))
-    }));
-    let std = crate::package::stdlib::used_by(&all);
-
     reject_shadowing_transitive(context, &local, &dependencies)?;
-
-    // Same order as before: local, dependencies, std.
-    add_schema_sources(context, &local)?;
-    for schema in dependencies {
-        context.add_schema_context(Rc::new(RefCell::new(schema)));
-    }
-    add_schema_sources(context, &std)?;
-    compiler::interpret::interpret_context(context)
+    interpret_schema_sources(context, &local, dependencies)
 }
 
 #[cfg(feature = "compiler")]
 #[cfg(not(feature = "deps"))]
 fn interpret_schemas(context: &mut ProjectContext, package_path: &Path) -> Result<()> {
     let sources = glob_schema_sources(package_path)?;
-    reject_shadowing_namespaces(context, &sources, false)?;
-    interpret_schema_sources(context, &with_std(sources))
+    reject_shadowing_namespaces(context, &sources)?;
+    interpret_schema_sources(context, &sources, vec![])
 }
 
 #[cfg(feature = "compiler")]
-/// `sources`, then the std schemas they import (`use std::…`), directly or
-/// through each other, under the `std` namespace. Appended after them, so a
-/// package's own schemas keep their order (and their CAS entry names).
-fn with_std(mut sources: Vec<(Vec<String>, String)>) -> Vec<(Vec<String>, String)> {
-    let std = crate::package::stdlib::used_by(&sources);
-    sources.extend(std);
-    sources
-}
-
-#[cfg(feature = "compiler")]
-/// Parse each `(namespace segments, source)`, register a `SchemaContext` on
-/// `context`, then run the project-aware interpretation + validation pass.
-/// Filesystem-free; shared by [`compile_package`] and [`PackageSources`].
+/// Parse each `(namespace segments, source)` of the package's own, register a
+/// `SchemaContext` on `context`, then run the project-aware interpretation +
+/// validation pass. Filesystem-free; shared by [`compile_package`] and
+/// [`PackageSources`].
+///
+/// The schemas of its `dependencies` go in after them, then those of std that any of
+/// these reach, each as its own package compiled it. So the package's own keep their
+/// order (and their CAS entry names).
 fn interpret_schema_sources(
     context: &mut ProjectContext,
-    schemas: &[(Vec<String>, String)],
+    own: &[(Vec<String>, String)],
+    dependencies: Vec<SchemaContext>,
 ) -> Result<()> {
     #[cfg(not(feature = "deps"))]
     reject_unresolvable_dependencies(context)?;
-    add_schema_sources(context, schemas)?;
+    add_schema_sources(context, own)?;
+    add_compiled(context, dependencies);
+    add_compiled(context, crate::package::stdlib::used_by(context));
     compiler::interpret::interpret_context(context)
+}
+
+#[cfg(feature = "compiler")]
+fn add_compiled(context: &mut ProjectContext, schemas: Vec<SchemaContext>) {
+    for schema in schemas {
+        context.add_schema_context(Rc::new(RefCell::new(schema)));
+    }
 }
 
 #[cfg(feature = "compiler")]
@@ -383,22 +371,20 @@ fn reject_unresolvable_dependencies(context: &ProjectContext) -> Result<()> {
 
 #[cfg(feature = "compiler")]
 /// Refuses a package's own schema whose namespace starts with the name of a
-/// dependency it declares, or with `std` (unless `allow_std`). Such a
-/// schema would pass for the dependency's or std's own: its imports are never
-/// checked, and its protocols are filed under the dependency's name instead
-/// of the package's. `own` are the package's schemas only, not yet merged
-/// with a dependency's or std's.
+/// dependency it declares, or with `std`. Such a schema would pass for the
+/// dependency's or std's own: its imports are never checked, and its protocols
+/// are filed under the dependency's name instead of the package's. `own` are
+/// the package's schemas only, not yet merged with a dependency's or std's.
 fn reject_shadowing_namespaces(
     context: &ProjectContext,
     own: &[(Vec<String>, String)],
-    allow_std: bool,
 ) -> Result<()> {
     let declared = declared_dependencies(context)?;
     for (namespace, _) in own {
         let Some(first) = namespace.first() else { continue };
         let what = if declared.contains(first) {
             format!("the dependency '{first}'")
-        } else if !allow_std && first == crate::package::stdlib::NAMESPACE {
+        } else if first == crate::package::stdlib::NAMESPACE {
             "the standard library".to_string()
         } else {
             continue;
@@ -440,9 +426,9 @@ fn reject_shadowing_transitive(
 }
 
 #[cfg(feature = "compiler")]
-/// Parse each `(namespace segments, source)` and register a `SchemaContext`
-/// for it on `context`, uninterpreted.
-fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, String)]) -> Result<()> {
+/// Parse each `(namespace segments, source)` of the package's own and register a
+/// `SchemaContext` for it on `context`, uninterpreted.
+pub(crate) fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, String)]) -> Result<()> {
     for (namespace, source) in schemas {
         let name = format!("{}.{}", namespace.join("/"), SCHEMA_EXTENSION);
 
@@ -467,13 +453,8 @@ fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<String>, Str
 
         match crate::schema::idl::parse::parse_schema(source) {
             Ok(document) => {
-                let mut schema_ctx =
+                let schema_ctx =
                     SchemaContext::with_declarations(document.0, namespace.clone(), codemap);
-                // The package's own, or `std`'s: a dependency's are brought in
-                // already compiled, with theirs. The shadowing guard is what
-                // keeps `std` out of the package's own sources.
-                schema_ctx.provenance =
-                    Provenance::of_namespace(&namespace.join("::"), &Default::default());
                 context.add_schema_context(Rc::new(RefCell::new(schema_ctx)));
             }
             Err(diagnostics) => {

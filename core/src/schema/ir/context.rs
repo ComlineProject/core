@@ -78,6 +78,32 @@ impl SchemaContext {
         }
     }
 
+    /// Where it is in its own package: its namespace, without the name another
+    /// package has here.
+    pub(crate) fn path_in_package(&self) -> &[String] {
+        &self.namespace[usize::from(self.provenance.is_other_package())..]
+    }
+
+    /// This schema, as its own package compiled it, in a package that uses that one:
+    /// under the name `provenance` gives it there (`http` is `std::http`). Of its
+    /// units only the `Namespace` changes. Its warnings are its authors' to act on.
+    pub(crate) fn rehomed(&self, provenance: Provenance) -> Self {
+        let mut schema = self.clone();
+        schema.namespace = provenance.package().map(String::from).into_iter().collect();
+        schema.namespace.extend_from_slice(self.path_in_package());
+        schema.provenance = provenance;
+        schema.warnings.get_mut().clear();
+
+        let joined = schema.namespace_joined();
+        for unit in schema.frozen_schema.get_mut().iter_mut().flatten() {
+            if let FrozenUnit::Namespace(name) = unit {
+                *name = joined.clone();
+            }
+        }
+
+        schema
+    }
+
     pub fn namespace_snake(&self) -> String { self.namespace.join("_") }
     /// The canonical form of the namespace: its segments joined by `::`, as
     /// the frozen IR and the facts have it. A path (`/`) is made from the
