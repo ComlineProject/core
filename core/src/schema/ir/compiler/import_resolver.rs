@@ -98,7 +98,6 @@ pub(crate) fn own_path(
     namespace: &[String],
     path: Vec<String>,
 ) -> Vec<String> {
-    let in_std = |path: &[String]| path.first().is_some_and(|first| first == stdlib::NAMESPACE);
     let leads_to = |schema: &[String]| path.starts_with(schema) || schema.starts_with(&path);
     let leads_to_one = |another: bool| {
         project_context.schema_contexts.iter().any(|schema| {
@@ -106,8 +105,7 @@ pub(crate) fn own_path(
             schema.provenance.is_other_package() == another && leads_to(&schema.namespace)
         })
     };
-    // `std`'s schemas are written against `std`.
-    if path.is_empty() || in_std(namespace) || leads_to(namespace) || leads_to_one(false) {
+    if path.is_empty() || leads_to(namespace) || leads_to_one(false) {
         return path;
     }
     // A dependency the project holds no schemas of is one by its name.
@@ -115,7 +113,7 @@ pub(crate) fn own_path(
         DependencyConfig::parse_dependencies(&project_context.config.assignments)
             .is_ok_and(|dependencies| dependencies.contains_key(&path[0]))
     };
-    if in_std(&path) || leads_to_one(true) || named() {
+    if path[0] == stdlib::NAMESPACE || leads_to_one(true) || named() {
         return [vec![PACKAGE.to_string()], path].concat();
     }
     path
@@ -168,10 +166,10 @@ pub fn resolve_use_to_schema(
 }
 
 /// The dependency a schema of `namespace` belongs to (its first segment, as
-/// `interpret_schemas` namespaces them), or `None` for the project's own
-/// schemas. By the schema's provenance, which also names a package one of
-/// the dependencies depends on (core#345); by the declared dependencies for
-/// a namespace no schema has.
+/// `interpret_schemas` namespaces them), `std` being one, or `None` for the
+/// project's own schemas. By the schema's provenance, which also names a
+/// package one of the dependencies depends on (core#345); by the declared
+/// dependencies for a namespace no schema has.
 pub(crate) fn dependency_of(
     project_context: &ProjectContext,
     namespace: &[String],
@@ -182,10 +180,7 @@ pub(crate) fn dependency_of(
         .iter()
         .find(|schema| schema.borrow().namespace == namespace);
     if let Some(schema) = schema {
-        return match &schema.borrow().provenance {
-            crate::schema::ir::provenance::Provenance::Dependency(package) => Some(package.clone()),
-            _ => None,
-        };
+        return schema.borrow().provenance.package().map(String::from);
     }
     let dependencies =
         DependencyConfig::parse_dependencies(&project_context.config.assignments).ok()?;
@@ -670,9 +665,9 @@ fn own_path_fix(
 /// dependency's own schemas (`current_namespace` under a dependency's name).
 /// Those resolve against the dependency itself, and were checked when it was
 /// compiled on its own during resolution. The same goes for std's own
-/// schemas, which core's tests compile. A package's own schema can't be named
-/// like a dependency or `std`, so this namespace is never one of its own (the
-/// build rejects that before it gets here).
+/// schemas. A package's own schema can't be named like a dependency or `std`,
+/// so this namespace is never one of its own (the build rejects that before it
+/// gets here).
 pub fn check_imports(
     declarations: &[rust_sitter::Spanned<Declaration>],
     current_namespace: &[String],

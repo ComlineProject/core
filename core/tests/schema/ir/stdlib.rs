@@ -44,6 +44,59 @@ fn a_package_without_std_gets_none_of_it() {
 }
 
 #[test]
+fn std_can_go_by_another_name() {
+    let source = "use std as s\n\nstruct A {\n    @validators = [s::validators::MinChars(min = 1)]\n    uri: char[max 8]\n    r: s::http::Request\n}\n";
+    let context = compile(&[(&["api"], source)]).expect("`s` is `std`");
+    assert_eq!(namespaces(&context), ["api", "std::http", "std::validators"]);
+}
+
+/// A package has std as its own package compiled it, but for where it is.
+#[test]
+fn std_is_what_its_own_package_compiled() {
+    use comline_core::schema::ir::frozen::unit::FrozenUnit;
+
+    let own = stdlib::compile().expect("std should compile");
+    let using = compile(&[(&["api"], "use std::http\nuse std::validators\n")]).unwrap();
+    let units = |context: &ProjectContext| -> Vec<Vec<FrozenUnit>> {
+        let of = |unit: &FrozenUnit| !matches!(unit, FrozenUnit::Namespace(_));
+        let schemas = context.schema_contexts.iter().map(|schema| schema.borrow().frozen_schema.borrow().clone().unwrap());
+        schemas.map(|units| units.into_iter().filter(of).collect()).collect()
+    };
+    assert_eq!(namespaces(&own), ["http", "validators"]);
+    assert_eq!(namespaces(&using), ["api", "std::http", "std::validators"]);
+    assert_eq!(units(&own), units(&using)[1..]);
+}
+
+/// Its schemas can't be given to a build under std's name: they'd be a second std.
+#[test]
+fn a_schema_in_memory_cannot_be_named_like_std() {
+    let error = compile(&[(&["std", "http"], "struct Request {\n    id: u64\n}\n")])
+        .expect_err("`std` is taken")
+        .to_string();
+    assert!(error.contains("schema 'std/http.ids' is named like the standard library"), "{error}");
+}
+
+/// What the package's own config gives rise to is said on a schema of its own.
+#[test]
+fn a_warning_about_the_config_is_not_on_std() {
+    let context = PackageSources::new()
+        .config(
+            "congregation test\nspecification_version = 1\nunverified = { version_honesty = \"none does\" }\n\
+             settings = { annotations = { unverified = { allowed = true } } }\n",
+        )
+        .schema(["api"], "use std::http::Request\n\nstruct A {\n    r: Request\n}\n")
+        .compile()
+        .unwrap();
+    let warned: Vec<String> = context
+        .schema_contexts
+        .iter()
+        .filter(|schema| !schema.borrow().warnings.borrow().is_empty())
+        .map(|schema| schema.borrow().namespace_joined())
+        .collect();
+    assert_eq!(warned, ["api"]);
+}
+
+#[test]
 fn a_typo_in_a_std_path_is_rejected_with_a_suggestion() {
     let error = compile(&[(&["api"], "use std::htp::Request\n\nstruct A {\n    r: Request\n}\n")])
         .expect_err("an unknown std path should fail")

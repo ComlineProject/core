@@ -25,7 +25,6 @@ use crate::package::config::idl::PACKAGE_CONFIG_FILENAME;
 use crate::package::config::dependency::{folded, DependencyConfig, DependencySource};
 use crate::package::config::ir::context::{DependencyPackage, ProjectContext};
 use crate::schema::ir::context::SchemaContext;
-use crate::schema::ir::frozen::unit::FrozenUnit;
 
 // External Uses
 use eyre::{bail, eyre, Result};
@@ -443,15 +442,11 @@ pub(crate) fn resolve_dependency_schemas(
             }
         }
 
-        // Where each of its schemas is in its own package, and what the paths
-        // there begin with.
-        let path = |schema: &SchemaContext| {
-            schema.namespace[usize::from(schema.provenance.is_other_package())..].to_vec()
-        };
+        // What the paths of each package's own schemas begin with.
         let mut first: BTreeMap<Provenance, BTreeSet<String>> = BTreeMap::new();
         for schema in &resolved.context.schema_contexts {
             let schema = schema.borrow();
-            first.entry(schema.provenance.clone()).or_default().extend(path(&schema).first().cloned());
+            first.entry(schema.provenance.clone()).or_default().extend(schema.path_in_package().first().cloned());
         }
 
         // Its own schemas, then those of the packages it depends on, as its
@@ -471,9 +466,11 @@ pub(crate) fn resolve_dependency_schemas(
                 }
                 Provenance::Std => continue,
             };
-            let mut namespace = vec![package.clone()];
-            namespace.extend(path(&compiled));
-            schemas.push(rehome(&compiled, &namespace, &package, &first[&compiled.provenance], &renames)?);
+            let mut schema = compiled.rehomed(Provenance::Dependency(package.clone()));
+            if let Some(units) = schema.frozen_schema.get_mut() {
+                inline::rename_packages(units, &package, &first[&compiled.provenance], &renames)?;
+            }
+            schemas.push(schema);
         }
         brought.extend(bringing);
     }
@@ -481,33 +478,6 @@ pub(crate) fn resolve_dependency_schemas(
     context.dependency_packages = packages;
     context.dependencies = resolved_all;
     Ok(schemas)
-}
-
-/// `compiled`, a schema of package `package` (as this package names it),
-/// moved to `namespace`, with the paths that name other packages renamed by
-/// `renames` (`own`: the first segments of the package's own namespaces).
-fn rehome(
-    compiled: &SchemaContext,
-    namespace: &[String],
-    package: &str,
-    own: &std::collections::BTreeSet<String>,
-    renames: &std::collections::BTreeMap<String, String>,
-) -> Result<SchemaContext> {
-    let mut schema = compiled.clone();
-    let joined = namespace.join("::");
-    if let Some(units) = schema.frozen_schema.get_mut() {
-        for unit in units.iter_mut() {
-            if let FrozenUnit::Namespace(name) = unit {
-                *name = joined.clone();
-            }
-        }
-        inline::rename_packages(units, package, own, renames)?;
-    }
-    // Its warnings are its authors' to act on.
-    schema.warnings.get_mut().clear();
-    schema.namespace = namespace.to_vec();
-    schema.provenance = crate::schema::ir::provenance::Provenance::Dependency(package.to_string());
-    Ok(schema)
 }
 
 /// One name stands for one package anywhere in a dependency graph
@@ -1682,6 +1652,8 @@ mod tests {
     const USES_POINT: &str = "use shared::geo::Point\n\nstruct Shape {\n    p: Point\n}\n";
 
     fn imports_of(context: &ProjectContext, namespace: &str) -> Vec<String> {
+        use crate::schema::ir::frozen::unit::FrozenUnit;
+
         let schema = context
             .schema_contexts
             .iter()
