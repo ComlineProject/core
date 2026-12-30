@@ -302,6 +302,12 @@ impl Keyed<'_> {
 /// up for the protocols that take them (`covered`), else every guarantee the
 /// catalog gives package scope that a protocol can inherit.
 pub fn check_package_keyed(package: &ConfigValue, covered: &[Guarantee]) -> Option<Diagnostic> {
+    check_config_keyed("unverified", package, covered)
+}
+
+/// [`check_package_keyed`] for reasons written at `key` in `config.idp`: the
+/// package's `unverified`, or a connection set's.
+pub(crate) fn check_config_keyed(key: &str, package: &ConfigValue, covered: &[Guarantee]) -> Option<Diagnostic> {
     let ConfigValue::Str(reason) = package else {
         return None;
     };
@@ -323,7 +329,7 @@ pub fn check_package_keyed(package: &ConfigValue, covered: &[Guarantee]) -> Opti
         Diagnostic::new(
             STRICT_KEYED,
             format!(
-                "config.idp's `unverified` is a plain reason, and `annotations.unverified.strict` requires the keyed form: {help}"
+                "config.idp's `{key}` is a plain reason, and `annotations.unverified.strict` requires the keyed form: {help}"
             ),
         )
         .with_help(help),
