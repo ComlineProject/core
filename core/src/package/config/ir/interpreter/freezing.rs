@@ -185,8 +185,8 @@ fn interpret_assignment_handshake(
     Ok(units)
 }
 
-/// What `connections` states for one set: each part is `None` where the set
-/// leaves it to the package's `wire`.
+/// What `connections` states for one set: each part of its wire is `None` where
+/// the set leaves it to the package's `wire`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SetWire {
     /// `wire.format`, canonical, as `wire` takes it.
@@ -195,10 +195,13 @@ pub struct SetWire {
     pub envelope: Option<String>,
     /// `wire.handshake`: its name, canonical, and the parameters written with it.
     pub handshake: Option<(String, std::collections::BTreeMap<String, String>)>,
+    /// `unverified`, beside `wire`: why the set gives up what its own wire
+    /// does, a reason or a dictionary of them, as written.
+    pub unverified: Option<ConfigValue>,
 }
 
-/// `connections = { <set> = { wire = { ... } } }`: the wire each set states,
-/// in the order written, its `wire` read as the package's own is (without
+/// `connections = { <set> = { wire = { ... } unverified = ... } }`: what each set
+/// states, in the order written, its `wire` read as the package's own is (without
 /// `declares`, which only the package has). An entry the set leaves out is the
 /// package's.
 pub fn connections_table(
@@ -218,14 +221,27 @@ pub fn connections_table(
             return Err(format!("'connections.{set}' is set twice").into());
         }
         let mut set_wire = SetWire::default();
-        let mut wire_seen = false;
+        let mut seen: Vec<String> = vec![];
         for field in &fields.assignments {
             let key = field.value.key.text();
-            if key != "wire" {
-                return Err(format!("'{key}' is not allowed in 'connections.{set}': expected `wire`").into());
+            if seen.contains(&key) {
+                return Err(format!("'connections.{set}.{key}' is set twice").into());
             }
-            if std::mem::replace(&mut wire_seen, true) {
-                return Err(format!("'connections.{set}.wire' is set twice").into());
+            seen.push(key.clone());
+            match key.as_str() {
+                "wire" => {}
+                "unverified" => {
+                    let reasons = interpret_assignment_unverified(&field.value.value)
+                        .map_err(|e| format!("in 'connections.{set}': {e}"))?;
+                    set_wire.unverified = Some(reasons);
+                    continue;
+                }
+                _ => {
+                    return Err(format!(
+                        "'{key}' is not allowed in 'connections.{set}': expected `wire` or `unverified`"
+                    )
+                    .into())
+                }
             }
             let at = format!("connections.{set}.wire");
             let Value::Dictionary(wire) = &field.value.value else {

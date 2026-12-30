@@ -420,6 +420,41 @@ pub fn keys() -> Vec<ConfigKey> {
     wire_fields.push(declares);
     let wire = dictionary_entry("wire", "The format, envelope and handshake both ends speak", &wire_doc, wire_fields);
 
+    let guarantees: Vec<ConfigKey> = comline_catalog::sets::GUARANTEES
+        .iter()
+        .map(|id| {
+            ConfigKey::new(
+                id,
+                "Why the package gives this guarantee up",
+                format!("The reason the package gives up `{id}`, for the protocols that take it from the package."),
+                ConfigShape::String,
+            )
+        })
+        .collect();
+    let set_guarantees: Vec<ConfigKey> = comline_catalog::sets::GUARANTEES
+        .iter()
+        .map(|id| {
+            ConfigKey::new(
+                id,
+                "Why the set gives this guarantee up",
+                format!("The reason the set's own `wire` gives up `{id}`."),
+                ConfigShape::String,
+            )
+        })
+        .collect();
+    let set_unverified = ConfigKey::new(
+        "unverified",
+        "Guarantees the set's wire gives up, with a reason",
+        "Acknowledges the guarantees the set's own `wire` gives up: one reason, or a reason for \
+         each guarantee, `unverified = { version_honesty = \"...\" }`. What the set takes from the \
+         package's `wire` is the package's to acknowledge."
+            .into(),
+        ConfigShape::OneOf(vec![
+            ConfigShape::String,
+            ConfigShape::Dictionary(set_guarantees),
+        ]),
+    );
+
     let connections = ConfigKey::new(
         "connections",
         "The wire of each named connection set",
@@ -433,22 +468,12 @@ pub fn keys() -> Vec<ConfigKey> {
         ConfigShape::Map(Box::new(dictionary_entry(
             "<set name>",
             "One set's own wire",
-            "The set's `wire`, which replaces the package's for what it states.",
-            vec![set_wire],
+            "The set's `wire`, which replaces the package's for what it states, and why it gives \
+             up what that does.",
+            vec![set_wire, set_unverified],
         ))),
     );
 
-    let guarantees: Vec<ConfigKey> = comline_catalog::sets::GUARANTEES
-        .iter()
-        .map(|id| {
-            ConfigKey::new(
-                id,
-                "Why the package gives this guarantee up",
-                format!("The reason the package gives up `{id}`, for the protocols that take it from the package."),
-                ConfigShape::String,
-            )
-        })
-        .collect();
     let unverified = ConfigKey::new(
         "unverified",
         "Guarantees the package gives up, with a reason",
@@ -850,7 +875,7 @@ mod reader_tests {
             let mut found = vec![];
             dictionaries(&key.key, &key.value, &mut found);
             for path in found {
-                if path == "unverified" {
+                if path.rsplit('.').next() == Some("unverified") {
                     continue;
                 }
                 closed += 1;

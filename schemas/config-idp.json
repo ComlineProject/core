@@ -307,7 +307,7 @@
       "summary": "The wire of each named connection set",
       "value": {
         "entry": {
-          "description": "The set's `wire`, which replaces the package's for what it states.",
+          "description": "The set's `wire`, which replaces the package's for what it states, and why it gives up what that does.",
           "key": "<set name>",
           "summary": "One set's own wire",
           "value": {
@@ -442,6 +442,64 @@
                     }
                   ],
                   "kind": "dictionary"
+                }
+              },
+              {
+                "description": "Acknowledges the guarantees the set's own `wire` gives up: one reason, or a reason for each guarantee, `unverified = { version_honesty = \"...\" }`. What the set takes from the package's `wire` is the package's to acknowledge.",
+                "key": "unverified",
+                "summary": "Guarantees the set's wire gives up, with a reason",
+                "value": {
+                  "alternatives": [
+                    {
+                      "kind": "string"
+                    },
+                    {
+                      "fields": [
+                        {
+                          "description": "The reason the set's own `wire` gives up `schema_agreement`.",
+                          "key": "schema_agreement",
+                          "summary": "Why the set gives this guarantee up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "The reason the set's own `wire` gives up `wire_agreement`.",
+                          "key": "wire_agreement",
+                          "summary": "Why the set gives this guarantee up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "The reason the set's own `wire` gives up `wire_conformance`.",
+                          "key": "wire_conformance",
+                          "summary": "Why the set gives this guarantee up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "The reason the set's own `wire` gives up `version_honesty`.",
+                          "key": "version_honesty",
+                          "summary": "Why the set gives this guarantee up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "The reason the set's own `wire` gives up `bounded_size`.",
+                          "key": "bounded_size",
+                          "summary": "Why the set gives this guarantee up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        }
+                      ],
+                      "kind": "dictionary"
+                    }
+                  ],
+                  "kind": "oneOf"
                 }
               }
             ],
