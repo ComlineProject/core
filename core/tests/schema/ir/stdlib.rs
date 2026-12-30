@@ -111,6 +111,17 @@ fn a_typo_in_a_std_path_is_rejected_with_a_suggestion() {
     assert!(error.contains("schema 'std::http' doesn't declare 'Reqest' - did you mean 'Request'?"), "{error}");
 }
 
+/// Whether or not the package uses std elsewhere.
+#[test]
+fn a_typo_of_std_itself_is_rejected_with_a_suggestion() {
+    for other in ["", "use std::validators\n"] {
+        let error = compile(&[(&["api"], &format!("{other}use sdt::http::Request\n\nstruct A {{\n    id: u64\n}}\n"))])
+            .expect_err("nothing is called `sdt`")
+            .to_string();
+        assert!(error.contains("matches 'sdt::http::Request' - did you mean 'std'?"), "{other:?}: {error}");
+    }
+}
+
 /// Its directory is a package like any other: the docs site renders std's pages by
 /// running `comline doc` on it.
 #[test]
