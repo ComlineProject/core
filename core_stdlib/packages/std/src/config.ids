@@ -1,0 +1,13 @@
+//! The types of the items a package's `config.idp` can name.
+//!
+//! They configure a package and are never sent, so a schema can't use them.
+
+/// Where a package can be published.
+///
+/// `config.idp` takes one in `publish_registries`, by the path of a constant of
+/// this type.
+struct Registry {
+    /// Its address: `https://...` for a server, `local://...` for a directory.
+    /// Without one, the registry isn't running yet.
+    optional uri: string
+}

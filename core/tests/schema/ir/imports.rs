@@ -168,6 +168,26 @@ fn test_std_import_without_std_merged_is_an_error_not_a_panic() {
 }
 
 #[test]
+fn what_config_idp_names_is_not_for_schemas() {
+    use comline_core::package::build::PackageSources;
+
+    let error = |schema: &str| {
+        let Err(error) = PackageSources::new().schema(["api"], schema).compile() else { panic!("{schema} compiles") };
+        error.to_string()
+    };
+
+    let imported = error("use std::publish::MAINSTREAM_REGISTRY\n\nstruct A {\n    id: u64\n}\n");
+    assert!(imported.contains("'std::publish::MAINSTREAM_REGISTRY' is for `config.idp` to name"), "{imported}");
+
+    let a_field = error("struct A {\n    registry: std::config::Registry\n}\n");
+    assert!(a_field.contains("std::config::Registry"), "{a_field}");
+
+    // A package can't declare one yet.
+    let declared = error("const INTERNAL: Registry = { uri = \"https://r.test\" }\n");
+    assert!(declared.contains("constant::item-outside-std"), "{declared}");
+}
+
+#[test]
 fn test_same_package_symbol_not_found_is_rejected() {
     let mut project = build_project();
     add_schema(&mut project, &["types"], "struct User {\n    id: u64\n}\n");

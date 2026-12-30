@@ -535,7 +535,7 @@ impl FromConfig for Registry {
 /// Its `uri` is the path itself, for what publishes to look up: the address is the
 /// toolchain's to know and to change, not a frozen version's.
 fn named_registry(written: &Written, path: &str) -> Read<Registry> {
-    if !stdlib::registries().any(|(known, _)| known == path) {
+    if !stdlib::items(ItemKind::Registry).any(|item| item.path == path) {
         return Err(unknown_registry(written, path));
     }
 
@@ -543,7 +543,7 @@ fn named_registry(written: &Written, path: &str) -> Read<Registry> {
 }
 
 fn unknown_registry(written: &Written, name: &str) -> Diagnostic {
-    let known: Vec<String> = stdlib::registries().map(|(path, _)| format!("`{path}`")).collect();
+    let known: Vec<String> = stdlib::items(ItemKind::Registry).map(|item| format!("`{}`", item.path)).collect();
     written.problem(format!(
         "is `{name}`, which names no registry: write one std has ({}), or an address, \
          \"https://...\" or \"local://...\"",

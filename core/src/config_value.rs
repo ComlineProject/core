@@ -119,6 +119,14 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// The type its constants have in `std::config`.
+    pub fn type_name(self) -> &'static str {
+        match self {
+            ItemKind::Registry => "Registry",
+            ItemKind::Settings => "Settings",
+        }
+    }
+
     /// `a registry`, for a message.
     pub fn describe(self) -> &'static str {
         match self {

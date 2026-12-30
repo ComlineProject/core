@@ -7,20 +7,20 @@
 /// itself (see `comline_core::schema::idl::module_docs`).
 pub const MANIFEST: &str = include_str!("../packages/std/config.idp");
 
-/// Every schema of the `std` package: its path under `src/` without the
+/// The schemas of the `std` package a schema can `use`: each one's path under `src/` without the
 /// extension (`/`-separated when nested), and its source.
 pub const SCHEMAS: &[(&str, &str)] = &[
     ("http", include_str!("../packages/std/src/http.ids")),
     ("validators", include_str!("../packages/std/src/validators.ids")),
 ];
 
-/// The registries std names, for a package's `publish_registries`: each one's
-/// path under `std`, and what it is. A name and not an address: a package
-/// freezes the name, and what publishes it knows where that is.
-pub const REGISTRIES: &[(&str, &str)] = &[(
-    "publish::MAINSTREAM_REGISTRY",
-    "Comline's official package registry. It isn't running yet, so nothing can be published to it.",
-)];
+/// The schemas of the `std` package a `config.idp` names things from, listed as
+/// [`SCHEMAS`] are. They hold no type to send, so no schema can `use` them and no
+/// build merges them.
+pub const CONFIG_SCHEMAS: &[(&str, &str)] = &[
+    ("config", include_str!("../packages/std/src/config.ids")),
+    ("publish", include_str!("../packages/std/src/publish.ids")),
+];
 
 /// The official wire entries package (`packages/comline`): its manifest, which
 /// declares `comline.packed@1`, `comline.call@2` and the rest under `wire.declares`. Every
