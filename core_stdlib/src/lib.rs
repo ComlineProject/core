@@ -17,9 +17,13 @@ pub const SCHEMAS: &[(&str, &str)] = &[
 /// The schemas of the `std` package a `config.idp` names things from, listed as
 /// [`SCHEMAS`] are. They hold no type to send, so no schema can `use` them and no
 /// build merges them.
+///
+/// They're in `config/`, not in `src/` with the others: a build refuses them, and
+/// std's directory has to compile like any package's (the docs site's pages are
+/// `comline doc` run on it).
 pub const CONFIG_SCHEMAS: &[(&str, &str)] = &[
-    ("config", include_str!("../packages/std/src/config.ids")),
-    ("publish", include_str!("../packages/std/src/publish.ids")),
+    ("config", include_str!("../packages/std/config/config.ids")),
+    ("publish", include_str!("../packages/std/config/publish.ids")),
 ];
 
 /// The official wire entries package (`packages/comline`): its manifest, which
