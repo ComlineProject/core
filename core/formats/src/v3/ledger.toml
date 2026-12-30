@@ -205,3 +205,10 @@ commit = "core#426"
 date = "2026-12-27"
 added = "`CodeGeneration.generator`: the generator a declared language was proven with, its `name`, `version` and `hash`"
 absent = "unknown: the package doesn't say what it was proven with, if anything"
+
+[[row]]
+id = "3.28"
+commit = "core#386"
+date = "2026-12-29"
+added = "no field: a `PublishRegistry` holds the address as written, without its quotes, and the `kind` its scheme says (`local://` is `LocalStorage`, `https://` is `RegistryServer`). One that std names is a `RegistryServer` whose `uri` is its path, `std::publish::MAINSTREAM_REGISTRY`. Anything else is an error"
+absent = "`kind` is always `LocalStorage`, whatever the address. A `uri` that was written as a dictionary's has its quote characters, and one written as a string, a name or a path is `none`: what was written isn't known"

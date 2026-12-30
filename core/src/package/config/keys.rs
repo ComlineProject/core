@@ -506,16 +506,19 @@ pub fn keys() -> Vec<ConfigKey> {
         "Named publish destinations for this package, keyed by a name you choose.".into(),
         ConfigShape::Map(Box::new(ConfigKey::new(
             "<registry name>",
-            "A publish registry reference",
-            "A string, identifier, or namespaced reference to a registry, or a dictionary with a \
-             `uri`."
+            "A publish registry: its address, or one std names",
+            "A registry's address, as a string or as a dictionary with a `uri`: `https://...` for \
+             a server, `local://...` for a directory. Or a registry the standard library names: \
+             `std::publish::MAINSTREAM_REGISTRY`, Comline's official one."
                 .into(),
             ConfigShape::OneOf(vec![
                 ConfigShape::String,
                 ConfigShape::Dictionary(vec![ConfigKey::new(
                     "uri",
-                    "The registry URI",
-                    "The registry URI.".into(),
+                    "The registry's address",
+                    "The registry's address: `https://...` for a server, `local://...` for a \
+                     directory."
+                        .into(),
                     ConfigShape::String,
                 )]),
             ]),
@@ -749,6 +752,9 @@ mod reader_tests {
                 "code_generation.languages.<language>#<version>.generator.version" => "\"0.3.0\"".into(),
                 "code_generation.languages.<language>#<version>.generator.hash" => {
                     format!("\"blake3:{}\"", "0123456789abcdef".repeat(4))
+                }
+                "publish_registries.<registry name>" | "publish_registries.<registry name>.uri" => {
+                    "\"https://example.com/registry\"".into()
                 }
                 _ => "\"text\"".into(),
             }],
