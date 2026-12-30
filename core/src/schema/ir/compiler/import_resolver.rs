@@ -2,7 +2,7 @@
 // Handles resolving imports from same package, stdlib, and external dependencies
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::package::config::dependency::DependencyConfig;
@@ -62,8 +62,20 @@ pub fn resolve_path(
 /// The root of the package a schema is in.
 pub(crate) const PACKAGE: &str = "package";
 
+/// What an absolute path can start with in the project's own schemas: the name of
+/// each package they can use, which is `std` and every dependency its config
+/// declares. None of the project's own schemas is named like one (the build refuses
+/// it).
+pub(crate) fn roots(project_context: &ProjectContext) -> BTreeSet<String> {
+    let dependencies = DependencyConfig::parse_dependencies(&project_context.config.assignments);
+
+    let mut roots: BTreeSet<String> = dependencies.map(|named| named.into_keys().collect()).unwrap_or_default();
+    roots.insert(STD.name.to_string());
+    roots
+}
+
 /// Whether `segment` starts a path that is relative to the schema that writes
-/// it. The first of any other is `std` or a dependency.
+/// it. The first of any other is one of the [`roots`].
 pub(crate) fn is_prefix(segment: &str) -> bool {
     matches!(segment, "self" | "parent" | "package")
 }
@@ -108,12 +120,8 @@ pub(crate) fn own_path(
     if path.is_empty() || leads_to(namespace) || leads_to_one(false) {
         return path;
     }
-    // A dependency the project holds no schemas of is one by its name.
-    let named = || {
-        DependencyConfig::parse_dependencies(&project_context.config.assignments)
-            .is_ok_and(|dependencies| dependencies.contains_key(&path[0]))
-    };
-    if path[0] == STD.name || leads_to_one(true) || named() {
+    // A package the project holds no schemas of is one by its name.
+    if leads_to_one(true) || roots(project_context).contains(&path[0]) {
         return [vec![PACKAGE.to_string()], path].concat();
     }
     path
@@ -168,8 +176,8 @@ pub fn resolve_use_to_schema(
 /// The dependency a schema of `namespace` belongs to (its first segment, as
 /// `interpret_schemas` namespaces them), `std` being one, or `None` for the
 /// project's own schemas. By the schema's provenance, which also names a
-/// package one of the dependencies depends on (core#345); by the declared
-/// dependencies for a namespace no schema has.
+/// package one of the dependencies depends on (core#345); by the [`roots`] for a
+/// namespace no schema has.
 pub(crate) fn dependency_of(
     project_context: &ProjectContext,
     namespace: &[String],
@@ -182,9 +190,7 @@ pub(crate) fn dependency_of(
     if let Some(schema) = schema {
         return schema.borrow().provenance.package().map(String::from);
     }
-    let dependencies =
-        DependencyConfig::parse_dependencies(&project_context.config.assignments).ok()?;
-    dependencies.contains_key(first).then(|| first.clone())
+    roots(project_context).take(first)
 }
 
 /// What a size that names a constant comes to ([`size_constant`]), for the
@@ -509,16 +515,16 @@ pub fn absolute_first_segment(use_path: &UsePath) -> Option<&str> {
     (!is_prefix(first)).then_some(first)
 }
 
-/// Whether `parts` is a namespace that has no schema of its own: a
-/// dependency's name or `std` on its own, or a directory of the project's
-/// schemas (`billing`, with `billing::api` a schema).
+/// Whether `parts` is a namespace that has no schema of its own: one of the
+/// [`roots`] on its own, or a directory of the project's schemas (`billing`, with
+/// `billing::api` a schema).
 pub(crate) fn is_namespace(
     project_context: &ProjectContext,
-    dependencies: &HashSet<String>,
+    roots: &BTreeSet<String>,
     parts: &[String],
 ) -> bool {
     if let [only] = parts {
-        if only == STD.name || dependencies.contains(only) {
+        if roots.contains(only) {
             return true;
         }
     }
@@ -579,7 +585,7 @@ fn bare_own_schema_path(
 /// [`bare_own_schema_path`].
 fn path_out_of_the_package(
     project_context: &ProjectContext,
-    dependencies: &HashSet<String>,
+    roots: &BTreeSet<String>,
     use_path: &UsePath,
     there: &[String],
     span: (usize, usize),
@@ -591,8 +597,8 @@ fn path_out_of_the_package(
             "no schema in this package matches '{PACKAGE}::{path}'"
         ))
         .with_span(span);
-    let named = there[0] == STD.name || dependencies.contains(&there[0]);
-    let found = is_namespace(project_context, dependencies, there)
+    let named = roots.contains(&there[0]);
+    let found = is_namespace(project_context, roots, there)
         || project_context
             .find_schema_by_import_namespace_parts(there)
             .is_some();
@@ -674,17 +680,8 @@ pub fn check_imports(
     current_namespace: &[String],
     project_context: &ProjectContext,
 ) -> Result<(), Vec<Diagnostic>> {
-    let dependencies: HashSet<String> =
-        DependencyConfig::parse_dependencies(&project_context.config.assignments)
-            .map(|deps| deps.into_keys().collect())
-            .unwrap_or_default();
-
-    if current_namespace
-        .first()
-        .is_some_and(|first| dependencies.contains(first) || first == STD.name)
-    {
-        return Ok(());
-    }
+    let roots = roots(project_context);
+    if current_namespace.first().is_some_and(|first| roots.contains(first)) { return Ok(()); }
 
     // The first namespace segment of every schema in the project.
     let top_level: BTreeSet<String> = project_context
@@ -722,7 +719,7 @@ pub fn check_imports(
             if first == PACKAGE {
                 errors.push(path_out_of_the_package(
                     project_context,
-                    &dependencies,
+                    &roots,
                     &use_stmt.path,
                     &target.resolved.absolute_namespace[1..],
                     decl.span,
@@ -731,22 +728,15 @@ pub fn check_imports(
                 continue;
             }
 
-            // Only a build that can't merge dependencies at all has nothing
-            // to check this against; with `deps`, a dependency with no
-            // schemas here is an unresolved import like any other.
-            if !cfg!(feature = "deps") && dependencies.contains(first) && !top_level.contains(first) {
-                continue;
-            }
-
             // A namespace with no schema of its own brings its name into
             // scope, to qualify with (core#290): a dependency's name or `std`
             // on its own, or a directory of schemas (`use package::billing`).
             // A directory reached by a bare path is the same error as a schema.
             if target.resolved.symbols.is_empty()
-                && is_namespace(project_context, &dependencies, &target.resolved.absolute_namespace)
+                && is_namespace(project_context, &roots, &target.resolved.absolute_namespace)
             {
                 if let Some(written) = absolute_first_segment(&use_stmt.path) {
-                    if written != STD.name && !dependencies.contains(written) {
+                    if !roots.contains(written) {
                         errors.push(bare_own_schema_path(&use_stmt.path, written, decl.span, source.as_deref()));
                     }
                 }
@@ -758,20 +748,26 @@ pub fn check_imports(
                 continue;
             }
 
+            // Only a build that can't merge dependencies at all has nothing
+            // to check this against; with `deps`, a dependency with no
+            // schemas here is an unresolved import like any other.
+            if !cfg!(feature = "deps") && roots.contains(first) && !top_level.contains(first) {
+                continue;
+            }
+
             let mut context = format!(
                 "no schema in this package or its dependencies matches '{}'",
                 target.resolved.absolute_namespace.join("::")
             );
             let mut fix = None;
-            if !top_level.contains(first) && !dependencies.contains(first) {
-                let known = top_level.iter().chain(&dependencies).map(String::as_str);
+            if !top_level.contains(first) && !roots.contains(first) {
+                let known = top_level.iter().chain(&roots).map(String::as_str);
                 if let Some(suggestion) = closest(first, known) {
                     // One of the package's own schemas is reached through
                     // `package::`, so that is what is suggested (core#286); a
                     // dependency's name and `std` are absolute as they are.
                     let own = top_level.contains(&suggestion)
-                        && !dependencies.contains(&suggestion)
-                        && suggestion != STD.name
+                        && !roots.contains(&suggestion)
                         && absolute_first_segment(&use_stmt.path) == Some(first);
                     if own {
                         let written = written_path(&use_stmt.path);
@@ -799,7 +795,7 @@ pub fn check_imports(
         // A package one of the dependencies depends on, which this package
         // doesn't declare (core#345): its schemas are here for theirs.
         let transitive = match &schema.borrow().provenance {
-            crate::schema::ir::provenance::Provenance::Dependency(package) if !dependencies.contains(package) => {
+            crate::schema::ir::provenance::Provenance::Dependency(package) if !roots.contains(package) => {
                 Some(package.clone())
             }
             _ => None,
@@ -817,7 +813,7 @@ pub fn check_imports(
         // reaches one of the package's own schemas: those are only reached
         // through `package::`, `parent::` or `self::`.
         if let Some(written) = absolute_first_segment(&use_stmt.path) {
-            if written != STD.name && !dependencies.contains(written) {
+            if !roots.contains(written) {
                 errors.push(bare_own_schema_path(&use_stmt.path, written, decl.span, source.as_deref()));
                 continue;
             }

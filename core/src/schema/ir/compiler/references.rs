@@ -47,11 +47,10 @@
 //! lookups) read a name that is already resolved: see `schema::ir::resolve`.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
-use crate::package::config::dependency::DependencyConfig;
 use crate::package::config::ir::context::ProjectContext;
 use crate::package::embedded::STD;
 use crate::schema::idl::annotations;
@@ -61,7 +60,7 @@ use crate::schema::idl::grammar::{
 };
 use crate::schema::ir::compiler::import_resolver::{
     dependency_of, from_root, importable_names, is_namespace, is_prefix, own_path,
-    resolve_use_to_schema, PACKAGE,
+    resolve_use_to_schema, roots, PACKAGE,
 };
 use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::frozen::types::{Literal, PrimitiveType, TypeRef};
@@ -492,8 +491,8 @@ pub struct Scope<'p> {
     /// The dependency the schema is one of, where it is one: what it writes is
     /// against its own package, which is this name here.
     dependency: Option<String>,
-    /// `std` and the dependencies' names.
-    roots: HashSet<String>,
+    /// The [`roots`] of `project`.
+    roots: BTreeSet<String>,
     /// What the schema declares, with where.
     locals: Vec<(String, (usize, usize))>,
     bindings: Vec<Binding>,
@@ -512,17 +511,12 @@ impl<'p> Scope<'p> {
         namespace: &[String],
         project: &'p ProjectContext,
     ) -> Self {
-        let mut roots: HashSet<String> =
-            DependencyConfig::parse_dependencies(&project.config.assignments)
-                .map(|deps| deps.into_keys().collect())
-                .unwrap_or_default();
-        roots.insert(STD.name.to_string());
         let mut scope = Scope {
             declarations,
             namespace: namespace.to_vec(),
             project,
             dependency: dependency_of(project, namespace),
-            roots,
+            roots: roots(project),
             locals: vec![],
             bindings: vec![],
             opaque_glob: false,
