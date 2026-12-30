@@ -168,10 +168,7 @@ impl PackageSources {
         let config = self.config.unwrap_or_else(default_congregation);
 
         let mut context = ProjectInterpreter::from_config_source(&config)?;
-        context.config_frozen = Some(
-            crate::package::config::ir::interpreter::interpret::interpret_context(&context, None)
-                .map_err(|e| eyre!("{}", e))?,
-        );
+        ProjectInterpreter::freeze(&config, &mut context, None)?;
 
         // `std` is allowed here: the std package's own schemas are compiled
         // from sources too (see `stdlib::schemas`).

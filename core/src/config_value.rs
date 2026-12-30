@@ -25,6 +25,9 @@
 
 use std::fmt;
 
+use crate::schema::idl::annotations;
+use crate::wire::WireKind;
+
 /// The most levels of nested dictionaries a configuration value may have: a
 /// `settings` dictionary in `config.idp`, an `unverified` one, or a dotted
 /// `settings` key in a schema (`a.b.c = 1` is three levels). Both parsers
@@ -87,6 +90,42 @@ pub enum ValueType {
     /// `{ key = value, ... }` with these keys. [`check`] answers only that a
     /// dictionary was written; [`check_entries`] checks what's in it.
     Dict(&'static [DictKey]),
+    /// An integer that is one of these.
+    IntegerOf(&'static [i64]),
+    /// A quoted string that starts with one of these schemes (`https://`).
+    Address(&'static [&'static str]),
+    /// The quoted name of a wire entry: an official one, or a namespaced one a
+    /// package declares.
+    WireEntry(WireKind),
+    /// The path of a declared item of this kind (`std::publish::...`).
+    Ref(ItemKind),
+    /// `[ item, ... ]`, each of this type. [`check`] answers only that a list
+    /// was written.
+    List(&'static ValueType),
+    /// `{ name = value, ... }` with names the user chooses. The key is what
+    /// stands for the name (`<registry name>`) and what each value is.
+    Map(&'static DictKey),
+    /// A dictionary of settings keys ([`crate::settings::keys`]).
+    Settings,
+}
+
+/// What a declared item is, for a reference to say which it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ItemKind {
+    /// Where a package can be published.
+    Registry,
+    /// A named `settings` block.
+    Settings,
+}
+
+impl ItemKind {
+    /// `a registry`, for a message.
+    pub fn describe(self) -> &'static str {
+        match self {
+            ItemKind::Registry => "a registry",
+            ItemKind::Settings => "a settings block",
+        }
+    }
 }
 
 /// One key a [`ValueType::Dict`] accepts.
@@ -95,6 +134,47 @@ pub struct DictKey {
     pub key: &'static str,
     pub value: ValueType,
     pub required: bool,
+    /// What it's for, as its doc comment is written. The first paragraph stands
+    /// on its own ([`DictKey::summary`]).
+    pub docs: &'static str,
+    /// What leaving it out means, where that is a value of its own.
+    pub default: Option<&'static str>,
+}
+
+impl DictKey {
+    /// An optional key, with nothing said about it.
+    pub const fn new(key: &'static str, value: ValueType) -> Self {
+        DictKey { key, value, required: false, docs: "", default: None }
+    }
+
+    /// Its docs as Markdown, each paragraph on one line, and its default.
+    pub fn description(&self) -> String {
+        let mut paragraphs = vec![String::new()];
+        for line in self.docs.lines().map(str::trim) {
+            let last = paragraphs.last_mut().expect("starts with one");
+            match (line.is_empty(), last.is_empty()) {
+                (true, true) => {}
+                (true, false) => paragraphs.push(String::new()),
+                (false, true) => last.push_str(line),
+                (false, false) => {
+                    last.push(' ');
+                    last.push_str(line);
+                }
+            }
+        }
+        if let Some(default) = self.default {
+            paragraphs.push(format!("Left out, it is `{default}`."));
+        }
+        paragraphs.retain(|paragraph| !paragraph.is_empty());
+        paragraphs.join("\n\n")
+    }
+
+    /// Its docs' first paragraph, as plain text.
+    pub fn summary(&self) -> String {
+        let description = self.description();
+        let first = description.split("\n\n").next().unwrap_or_default();
+        first.trim_end_matches('.').replace('`', "")
+    }
 }
 
 /// One member of a [`ValueType::StrEnum`]: the spelling to emit, plus every
@@ -206,7 +286,12 @@ pub fn check(expected: &ValueType, found: ValueForm<'_>) -> Result<(), TypeMisma
         (ValueType::BoolOrStr, ValueForm::Bool(_) | ValueForm::Str(_)) => true,
         (ValueType::ValidatorList | ValueType::NameList, ValueForm::List) => true,
         (ValueType::AnyOf(types), found) => types.iter().any(|ty| check(ty, found).is_ok()),
-        (ValueType::Dict(_), ValueForm::Dict) => true,
+        (ValueType::Dict(_) | ValueType::Map(_) | ValueType::Settings, ValueForm::Dict) => true,
+        (ValueType::IntegerOf(allowed), ValueForm::Integer(n)) => allowed.contains(&n),
+        (ValueType::Address(schemes), ValueForm::Str(s)) => has_scheme(schemes, s),
+        (ValueType::WireEntry(_), ValueForm::Str(_)) => true,
+        (ValueType::Ref(_), ValueForm::Path(_)) => true,
+        (ValueType::List(_), ValueForm::List) => true,
         _ => false,
     };
 
@@ -215,6 +300,11 @@ pub fn check(expected: &ValueType, found: ValueForm<'_>) -> Result<(), TypeMisma
     } else {
         Err(TypeMismatch { expected: describe(expected), found: found.to_string() })
     }
+}
+
+/// Whether `text` is one of `schemes` with something after it.
+pub fn has_scheme(schemes: &[&str], text: &str) -> bool {
+    schemes.iter().any(|scheme| text.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty()))
 }
 
 /// The human sentence for what a key accepts, used both in diagnostics and
@@ -256,6 +346,29 @@ pub fn describe(ty: &ValueType) -> String {
                 .collect();
             format!("a dictionary of {}", join_and(&keys))
         }
+        ValueType::IntegerOf(allowed) => {
+            let numbers: Vec<String> = allowed.iter().map(|n| format!("`{n}`")).collect();
+            match numbers.as_slice() {
+                [one] => format!("the number {one}"),
+                all => format!("one of the numbers {}", join_or(all)),
+            }
+        }
+        ValueType::Address(schemes) => {
+            let schemes: Vec<String> = schemes.iter().map(|s| format!("`\"{s}...\"`")).collect();
+            format!("an address, {}", join_or(&schemes))
+        }
+        ValueType::WireEntry(kind) => {
+            let example = match kind {
+                WireKind::Format => annotations::DEFAULT_FORMAT,
+                WireKind::Envelope => annotations::DEFAULT_ENVELOPE,
+                WireKind::Handshake => annotations::DEFAULT_HANDSHAKE,
+            };
+            format!("the quoted name of {} {}, like `\"{example}\"`", kind.article(), kind.as_str())
+        }
+        ValueType::Ref(kind) => format!("the path of {}", kind.describe()),
+        ValueType::List(_) => "a list".to_string(),
+        ValueType::Map(entry) => format!("a dictionary, like `{{ {} = ... }}`", entry.key),
+        ValueType::Settings => "a dictionary of settings".to_string(),
     }
 }
 
@@ -339,7 +452,7 @@ pub fn canonicalize(ty: &ValueType, text: &str) -> Option<&'static str> {
 
 /// `a`, `b` or `c` - Oxford-comma-free, matching the existing diagnostic
 /// prose style.
-fn join_or(items: &[String]) -> String {
+pub(crate) fn join_or(items: &[String]) -> String {
     join_with(items, "or")
 }
 
@@ -455,8 +568,8 @@ mod tests {
 
     const MODES: ValueType = ValueType::Keyword(&["bare", "qualified"]);
     const KEYS: &[DictKey] = &[
-        DictKey { key: "name", value: ValueType::StrEnum(ENVELOPE), required: true },
-        DictKey { key: "mode", value: MODES, required: false },
+        DictKey { required: true, ..DictKey::new("name", ValueType::StrEnum(ENVELOPE)) },
+        DictKey::new("mode", MODES),
     ];
     const NAME_OR_DICT: ValueType = ValueType::AnyOf(&[ValueType::StrEnum(ENVELOPE), ValueType::Dict(KEYS)]);
 

@@ -66,7 +66,8 @@ pub use checks::*;
 mod checks {
     use super::Edition;
     use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
-    use crate::package::config::idl::grammar::{Congregation, Key, Value};
+    use crate::package::config::idl::grammar::{Congregation, Value};
+    use crate::package::config::manifest::read::{Entries, Written};
     use crate::schema::idl::vocabulary::Deprecation;
 
     pub const MISSING: DiagnosticCode = DiagnosticCode::error("edition::missing");
@@ -80,30 +81,23 @@ mod checks {
     /// way the diagnostic carries a fix, to add the line or to name the
     /// newest edition.
     pub fn check_config(source: &str, config: &Congregation) -> Result<Edition, Diagnostic> {
-        let declared = config.assignments.iter().find(|a| {
-            matches!(&a.value.key, Key::Identifier(i) if i.value == "specification_version")
-        });
-        let Some(assignment) = declared else {
-            return Err(missing(source));
-        };
-        let span = (assignment.span.0, assignment.span.1);
-        let written = &source[span.0..span.1];
-        let value_span = match written.find('=') {
-            Some(eq) => {
-                let after = &written[eq + 1..];
-                let start = span.0 + eq + 1 + (after.len() - after.trim_start().len());
-                (start, span.0 + written.trim_end().len())
-            }
-            None => span,
-        };
-        let number = match &assignment.value.value {
+        let declared = Entries::root(config).iter().find(|(key, _)| key.text() == "specification_version");
+        match declared {
+            Some((_, written)) => read(&written),
+            None => Err(missing(source)),
+        }
+    }
+
+    /// The edition `written` names.
+    pub(crate) fn read(written: &Written) -> Result<Edition, Diagnostic> {
+        let number = match written.value {
             Value::Number(n) => n.value.parse::<u64>().ok(),
             _ => None,
         };
-        match number.and_then(|n| u8::try_from(n).ok()).and_then(Edition::from_number) {
-            Some(edition) => Ok(edition),
-            None => Err(unknown(&source[value_span.0..value_span.1], number, value_span)),
-        }
+        number
+            .and_then(|n| u8::try_from(n).ok())
+            .and_then(Edition::from_number)
+            .ok_or_else(|| unknown(&written.form().to_string(), number, written.span))
     }
 
     fn missing(source: &str) -> Diagnostic {

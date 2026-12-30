@@ -173,7 +173,7 @@ fn a_publish_registry_without_a_uri_is_rejected_not_panicked() {
     .expect_err("a publish registry with no uri is an error");
 
     let text = err.to_string();
-    assert!(text.contains("publish registry 'local' needs a 'uri'"), "got: {text}");
+    assert!(text.contains("'publish_registries.local' needs a `uri`"), "got: {text}");
 }
 
 /// What a `publish_registries` with the one entry `main = <value>` freezes.
@@ -227,7 +227,7 @@ fn a_registry_std_names_freezes_as_its_name() {
 fn a_publish_registry_that_names_nothing_is_an_error() {
     for reference in ["somewhere", "std::publish::MAINSTREAM", "acme::publish::MAINSTREAM_REGISTRY"] {
         let error = frozen_registry(reference).expect_err("it names no registry");
-        assert!(error.contains("'main'"), "says which registry: {error}");
+        assert!(error.contains("'publish_registries.main"), "says which registry: {error}");
         assert!(error.contains(&format!("`{reference}`")), "says what it names: {error}");
         assert!(error.contains("std::publish::MAINSTREAM_REGISTRY"), "says what std has: {error}");
     }
@@ -238,7 +238,7 @@ fn a_publish_registry_address_of_another_kind_is_an_error() {
     for uri in ["http://r.test", "ssh://r.test", "r.test", "/srv/registry", "https://", "local://", ""] {
         for value in [format!("\"{uri}\""), format!("{{ uri = \"{uri}\" }}")] {
             let error = frozen_registry(&value).expect_err("not an address a registry can have");
-            assert!(error.contains("'main'"), "says which registry: {error}");
+            assert!(error.contains("'publish_registries.main"), "says which registry: {error}");
             assert!(error.contains(&format!("\"{uri}\"")), "says the address: {error}");
         }
     }
@@ -383,7 +383,7 @@ fn a_bad_manifest_is_an_error_rather_than_a_panic() {
         ("code_generation = 3\n", "code_generation"),
         ("code_generation = {\n    languages = 3\n}\n", "languages"),
         ("settings = 3\n", "settings"),
-        ("not_a_real_key = 3\n", "not a recognised"),
+        ("not_a_real_key = 3\n", "`not_a_real_key` isn't allowed"),
     ];
 
     for (fragment, expected) in cases {
@@ -427,12 +427,12 @@ fn a_language_takes_the_generator_it_was_proven_with_and_nothing_else() {
     }
 
     for (entry, expected) in [
-        ("{ output = \"gen\" }".to_string(), "takes only `generator` (got `output`)"),
+        ("{ output = \"gen\" }".to_string(), "`output` isn't allowed in"),
         ("{ generator = \"comline/rust\" }".into(), "should be a dictionary"),
         ("{ generator = { name = \"comline/rust\" version = \"0.3.0\" } }".into(), "needs a `hash`"),
-        ("{ generator = { name = \"a/b\" url = \"x\" } }".into(), "has a `url`"),
-        ("{ generator = { name = \"a/b\" name = \"a/c\" } }".into(), "has `name` twice"),
-        ("{ generator = { name = 3 } }".into(), "`name` that isn't a string"),
+        ("{ generator = { name = \"a/b\" url = \"x\" } }".into(), "`url` isn't allowed in"),
+        ("{ generator = { name = \"a/b\" name = \"a/c\" } }".into(), "`name` is set twice"),
+        ("{ generator = { name = 3 } }".into(), "generator.name' should be a string"),
         (generator("rust", "0.3.0", &hash), "`name` like `comline/rust`"),
         (generator("Comline/rust", "0.3.0", &hash), "`name` like `comline/rust`"),
         (generator("comline/rust", "0.3", &hash), "exact `version`"),

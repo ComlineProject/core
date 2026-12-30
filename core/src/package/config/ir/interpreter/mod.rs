@@ -66,40 +66,48 @@ impl ProjectInterpreter {
         graph: &mut crate::package::deps::Graph,
     ) -> Result<ProjectContext> {
         let project_root = origin.parent().unwrap_or_else(|| Path::new("."));
-        let mut context = Self::read_and_parse(origin)?;
+        let (source, mut context) = Self::read_and_parse(origin)?;
 
-        let cross_package_override =
-            interpret::resolve_cross_package_settings(&context, project_root, graph)
-                .map_err(|e| eyre::eyre!("{}", e))?;
-
-        context.config_frozen = Some(
-            interpret::interpret_context(&context, cross_package_override.as_ref())
-                .map_err(|e| eyre::eyre!("{}", e))?,
-        );
-
+        let adopted = interpret::resolve_cross_package_settings(&context, project_root, graph)
+            .map_err(|d| rendered(&d, &source))?;
+        Self::freeze(&source, &mut context, adopted.as_ref())?;
         Ok(context)
     }
 
     #[cfg(not(feature = "deps"))]
     fn from_origin_inner(origin: &Path) -> Result<ProjectContext> {
-        let mut context = Self::read_and_parse(origin)?;
-        context.config_frozen = Some(
-            interpret::interpret_context(&context, None).map_err(|e| eyre::eyre!("{}", e))?,
-        );
+        let (source, mut context) = Self::read_and_parse(origin)?;
+        Self::freeze(&source, &mut context, None)?;
         Ok(context)
     }
 
-    /// Read `origin` and parse it into a [`ProjectContext`] with its
-    /// `origin`/`config` set — not yet interpreted (`config_frozen` is
+    /// Set the `config_frozen` of a `context` read from `source`.
+    pub(crate) fn freeze(
+        source: &str,
+        context: &mut ProjectContext,
+        adopted: Option<&crate::settings::SettingsDict>,
+    ) -> Result<()> {
+        let units = interpret::interpret_context(context, adopted).map_err(|d| rendered(&d, source))?;
+        context.config_frozen = Some(units);
+        Ok(())
+    }
+
+    /// Read `origin` and parse it into its source and a [`ProjectContext`] with
+    /// its `origin`/`config` set — not yet interpreted (`config_frozen` is
     /// still `None`).
-    fn read_and_parse(origin: &Path) -> Result<ProjectContext> {
+    fn read_and_parse(origin: &Path) -> Result<(String, ProjectContext)> {
         let source = std::fs::read_to_string(origin)
             .map_err(|e| eyre::eyre!("Failed to read file {:?}: {}", origin, e))?;
 
         let mut context = Self::from_config_source(&source)?;
         // Update origin since from_config_source sets generic Virtual origin
         context.origin = crate::package::config::ir::context::Origin::Disk(origin.to_path_buf());
-        Ok(context)
+        Ok((source, context))
     }
+}
+
+/// An error in `config.idp`, shown on its `source`.
+fn rendered(diagnostic: &crate::diagnostics::Diagnostic, source: &str) -> eyre::Report {
+    eyre::eyre!("{}", crate::diagnostics::render(diagnostic, "config.idp", source))
 }
 

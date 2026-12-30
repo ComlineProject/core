@@ -32,11 +32,11 @@ const SCHEMA: &str = "struct Thing {\n    id: u64\n}\n";
 const SETTINGS: &str =
     "settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }\n";
 
+/// The start of a `wire`, for a test to say its format and close.
 const ENCODINGS: &str = r#"wire = { declares = {
     "com.acme.lines@1" = { kind = "envelope" profile = "profiles/lines.json" }
     "com.acme.hello@1" = { kind = "handshake" profile = "profiles/hello.json" }
-} }
-"#;
+}"#;
 
 /// What a dependency's `config.idp` says besides its header, the parts a
 /// test varies.
@@ -64,7 +64,7 @@ impl Config {
             .unwrap_or_default();
         format!(
             "congregation acme\nspecification_version = 1\n{noise}\n\
-             {SETTINGS}{noise}{ENCODINGS}wire = {{ format = \"{format}\" }}\n{unverified}",
+             {SETTINGS}{noise}{ENCODINGS} format = \"{format}\" }}\n{unverified}",
             noise = self.noise,
             format = self.wire_format,
         )
@@ -233,8 +233,8 @@ fn whitespace_comments_and_key_order_in_config_dont_change_the_hash() {
 
     // The same entries, in another order.
     let reordered = format!(
-        "congregation acme\nspecification_version = 1\nwire = {{ format = \"json@1\" }}\n\
-         {ENCODINGS}{SETTINGS}"
+        "congregation acme\nspecification_version = 1\n{}{SETTINGS}",
+        ENCODINGS.replace("wire = { ", "wire = { format = \"json@1\" ") + " }\n"
     );
     std::fs::write(dir.join("config.idp"), reordered).unwrap();
     resolve_pinned(tmp.path(), "acme", &pin).expect("keys in another order");

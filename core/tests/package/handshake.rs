@@ -191,7 +191,7 @@ fn unknown_parameters_and_values_are_refused() {
     let err = format!("{:?}", compile_written("{ name = \"comline.handshake@2\" scope = \"package\" scope = \"protocol\" }", ONE).unwrap_err());
     assert!(err.contains("`scope` is set twice"), "{err}");
     let err = format!("{:?}", compile_written("7", ONE).unwrap_err());
-    assert!(err.contains("'wire.handshake' should be a string"), "{err}");
+    assert!(err.contains("'wire.handshake' should be the quoted name of a handshake"), "{err}");
     let schema = "@handshake = { name = \"comline@9\" }\nprotocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile(None, schema).unwrap_err());
     assert!(err.contains("handshake `comline@9` isn't known"), "{err}");

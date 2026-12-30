@@ -68,23 +68,19 @@ pub const SNAPSHOT: &str = include_str!("official_units.json");
 #[cfg(feature = "compiler")]
 fn freeze() -> Vec<FrozenUnit> {
     use crate::package::config::ir::context::Origin;
+    use crate::package::config::ir::interpreter::freezing;
+    use crate::package::config::manifest::Manifest;
 
     let mut context = crate::package::config::ir::interpreter::ProjectInterpreter::from_config_source(
         comline_core_stdlib::OFFICIAL_MANIFEST,
     )
     .unwrap_or_else(|e| panic!("the official wire entries package doesn't parse: {e}"));
     context.origin = Origin::Official;
-    // Only `wire` (its `declares`): the rest of the manifest names the package.
-    context
-        .config
-        .assignments
-        .iter()
-        .filter(|assignment| assignment.key.text() == "wire")
-        .flat_map(|assignment| {
-            crate::package::config::ir::interpreter::freezing::interpret_assignment(&context, assignment, None)
-                .unwrap_or_else(|e| panic!("the official wire entries package doesn't freeze: {e}"))
-        })
-        .collect()
+    // Only what it declares: the rest of the manifest names the package.
+    let units = Manifest::of(&context.config)
+        .and_then(|manifest| freezing::freeze(&context, manifest, None))
+        .unwrap_or_else(|e| panic!("the official wire entries package doesn't freeze: {e}"));
+    units.into_iter().filter(|unit| matches!(unit, FrozenUnit::WireDeclaration { .. })).collect()
 }
 
 #[cfg(not(feature = "compiler"))]

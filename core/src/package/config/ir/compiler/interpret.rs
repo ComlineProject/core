@@ -430,20 +430,16 @@ fn check_package_wire(
 fn package_connections(
     project_context: &ProjectContext,
 ) -> Result<Vec<(String, crate::package::config::ir::interpreter::freezing::SetWire)>> {
-    use crate::package::config::idl::grammar::Value;
+    use crate::package::config::manifest::read::Entries;
 
-    let Some(assignment) = project_context
-        .config
-        .assignments
+    let Some(sets) = Entries::root(&project_context.config)
         .iter()
-        .find(|assignment| assignment.value.key.text() == "connections")
+        .find(|(key, _)| key.text() == "connections")
+        .and_then(|(_, written)| written.dictionary())
     else {
         return Ok(vec![]);
     };
-    let Value::Dictionary(items) = &assignment.value.value else {
-        return Ok(vec![]);
-    };
-    crate::package::config::ir::interpreter::freezing::connections_table(&items.assignments)
+    crate::package::config::ir::interpreter::freezing::connections_table(sets.items)
         .map_err(|e| eyre::eyre!("config.idp's `connections`: {e}"))
 }
 
