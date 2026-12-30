@@ -4,6 +4,8 @@
 //! which part of a wire entry a set can't have.
 
 use comline_core::package::build::compile_package;
+use comline_core::schema::idl::annotations::HandshakeValue;
+use comline_core::schema::ir::compiler::connection_sets::ConnectionSet;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
 
@@ -307,4 +309,98 @@ fn a_protocols_own_declared_envelope_says_whether_it_runs_on_a_connection() {
         assert_eq!(said, errors, "{own} on {package}: {error}");
         assert_eq!(error.is_empty(), errors.is_empty() && !own.contains("nothing"), "{own} on {package}: {error}");
     }
+}
+
+/// The sets a compiled package says it has: each one's name, members and wire,
+/// a member written `schema::Protocol`.
+fn sets_of(config: &str, schemas: &[(&str, &str)]) -> Vec<ConnectionSet> {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), config, "");
+    std::fs::remove_file(tmp.path().join("src/api.ids")).unwrap();
+    for (path, schema) in schemas {
+        let path = tmp.path().join("src").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, schema).unwrap();
+    }
+    let context = compile_package(tmp.path()).unwrap();
+    let sets = context.connection_sets.borrow().clone();
+    sets.expect("a compiled package says its sets")
+}
+
+fn members(set: &ConnectionSet) -> Vec<String> {
+    set.members.iter().map(|m| format!("{}::{}", m.namespace.join("::"), m.name)).collect()
+}
+
+const OPS_HEALTH_CHAT: &str = "@connection = [public, admin]\nprotocol Health {\n    function ping();\n}\n\n\
+                               @connection = public\nprotocol Chat {\n    function send();\n}\n\n\
+                               @connection = admin\nprotocol Ops {\n    function restart();\n}\n";
+
+/// Two sets that share a protocol, and state no wire: both run on the package's.
+#[test]
+fn a_compiled_package_says_who_is_in_each_set() {
+    let sets = sets_of("", &[("api.ids", OPS_HEALTH_CHAT)]);
+    let [admin, public] = sets.as_slice() else { panic!("{sets:?}") };
+    assert_eq!((admin.name.as_str(), public.name.as_str()), ("admin", "public"));
+    assert_eq!(members(admin), ["api::Health", "api::Ops"]);
+    assert_eq!(members(public), ["api::Health", "api::Chat"]);
+    for set in [admin, public] {
+        assert_eq!(set.format, "comline.packed@1");
+        assert_eq!(set.envelope, "comline.call@3");
+        assert_eq!(set.handshake, HandshakeValue::named("comline.handshake@2"));
+    }
+}
+
+#[test]
+fn protocols_of_one_name_in_two_schemas_are_two_members() {
+    let ops = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
+    let sets = sets_of("", &[("api.ids", ops), ("shop/api.ids", ops)]);
+    assert_eq!(sets.len(), 1);
+    let mut members = members(&sets[0]);
+    members.sort();
+    assert_eq!(members, ["api::Ops", "shop::api::Ops"]);
+}
+
+/// What a set states is its own, part by part, and the rest is the package's.
+#[test]
+fn a_set_takes_from_the_package_what_it_does_not_state() {
+    let config = "wire = { format = \"msgpack@1\" handshake = \"comline.handshake@2\" }\n\
+                  connections = { admin = { wire = { format = \"json@1\" \
+                  handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } } } }\n";
+    let sets = sets_of(config, &[("api.ids", OPS_HEALTH_CHAT)]);
+    let [admin, public] = sets.as_slice() else { panic!("{sets:?}") };
+    assert_eq!((admin.format.as_str(), public.format.as_str()), ("json@1", "msgpack@1"));
+    assert_eq!((admin.envelope.as_str(), public.envelope.as_str()), ("comline.call@3", "comline.call@3"));
+    assert_eq!(admin.handshake.params.get("exchange").map(String::as_str), Some("symmetric"));
+    assert!(public.handshake.params.is_empty());
+    // A protocol in both runs each set's.
+    for set in [admin, public] {
+        assert!(set.members.iter().all(|m| m.handshake == set.handshake), "{set:?}");
+    }
+}
+
+/// The package's own wire may be one no set can have, once every set states its
+/// own.
+#[test]
+fn a_sets_own_wire_is_not_the_packages() {
+    let config = "wire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\n\
+                  connections = { admin = { wire = { envelope = \"comline.call@3\" handshake = \"comline.handshake@2\" } } }\n";
+    let sets = sets_of(config, &[("api.ids", "@connection = admin\nprotocol Ops {\n    function restart();\n}\n")]);
+    assert_eq!(sets[0].envelope, "comline.call@3");
+    assert_eq!(sets[0].handshake.name, "comline.handshake@2");
+}
+
+#[test]
+fn a_member_keeps_the_policies_it_writes() {
+    let schema = "@connection = admin\n@handshake = { name = \"comline.handshake@2\", scope = \"protocol\" }\n\
+                  protocol Ops {\n    function restart();\n}\n\n\
+                  @connection = admin\nprotocol Health {\n    function ping();\n}\n";
+    let sets = sets_of("", &[("api.ids", schema)]);
+    let [ops, health] = sets[0].members.as_slice() else { panic!("{sets:?}") };
+    assert_eq!(ops.handshake.param("scope"), Some("protocol"));
+    assert_eq!(health.handshake, sets[0].handshake);
+}
+
+#[test]
+fn a_package_without_sets_says_it_has_none() {
+    assert_eq!(sets_of("", &[("api.ids", "protocol Ops {\n    function restart();\n}\n")]), []);
 }
