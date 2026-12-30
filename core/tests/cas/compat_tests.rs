@@ -1691,3 +1691,169 @@ fn a_changed_tree_is_numbered_as_its_next_build_would_be() {
     assert_eq!(number(&f, "Admin"), 2);
     assert_eq!(fnumber(&f, "Users", "list"), 1);
 }
+
+// ---------- connection sets (core#300) ----------
+
+/// A package whose own wire has this `format`, with these `connections`.
+fn sets(dir: &Path, format: &str, connections: &str) {
+    let wire = format!("wire = {{ format = \"{format}\" envelope = \"comline.call@3\" handshake = \"comline.handshake@2\" }}\n");
+    config(dir, &format!("{wire}{connections}"));
+}
+
+/// `source` with every protocol in the sets `names`.
+fn in_sets(source: &str, names: &str) -> String {
+    source.replace("protocol ", &format!("@connection = [{names}]\nprotocol "))
+}
+
+fn set<'a>(facts: &'a PackageFacts, name: &str) -> &'a compat::ConnectionSetFacts {
+    facts.connection_sets.iter().find(|s| s.name == name).unwrap()
+}
+
+/// The facts of a set as if they were a package's.
+fn as_package(facts: &PackageFacts, name: &str) -> PackageFacts {
+    let set = set(facts, name).clone();
+    PackageFacts { protocols: set.protocols, wire_entries: set.wire_entries, connection_sets: vec![], ..facts.clone() }
+}
+
+/// A package on the wire `format`, released with the source `released` and then
+/// changed to `now`: the facts of the release, and of the working tree.
+fn released_then(format: &str, connections: &str, released: &str, now: &str) -> (PackageFacts, PackageFacts) {
+    let dir = package(released);
+    sets(dir.path(), format, connections);
+    build(dir.path()).unwrap();
+    release(dir.path(), &ReleaseRequest::default()).unwrap();
+    let first = working(dir.path());
+    schema(dir.path(), now);
+    (first, working(dir.path()))
+}
+
+const JSON: &str = "json@1";
+const PACKED: &str = "comline.packed@1";
+const OWN_PACKED: &str = "connections = { admin = { wire = { format = \"comline.packed@1\" } } }\n";
+const OWN_JSON: &str = "connections = { admin = { wire = { format = \"json@1\" } } }\n";
+
+#[test]
+fn a_set_without_a_wire_of_its_own_has_the_packages_facts() {
+    let source = V1.replace("protocol Users", "@connection = [public, admin]\nprotocol Users");
+    let source = source.replace("protocol Health", "@connection = public\nprotocol Health");
+    let (_, f) = released_then(PACKED, "", &source, &source.replace("ping()", "ping(at: u64)"));
+    let names: Vec<_> = f.connection_sets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["admin", "public"]);
+    assert_eq!(set(&f, "public").protocols, f.protocols);
+    assert_eq!(set(&f, "admin").protocols, f.protocols[..1], "only `Users` is in it");
+    assert_eq!(set(&f, "public").wire_entries, f.wire_entries);
+    assert_eq!(set(&f, "admin").wire_entries, f.wire_entries);
+}
+
+#[test]
+fn a_package_without_sets_says_nothing_of_them() {
+    let dir = package(V1);
+    let f = working(dir.path());
+    assert!(f.connection_sets.is_empty());
+    assert!(!serde_json::to_string(&f).unwrap().contains("connection_sets"));
+}
+
+/// A build doesn't store its sets, so they're the working tree's, also where it
+/// is what was built.
+#[test]
+fn only_a_compiled_package_says_its_sets() {
+    let dir = package(&in_sets(V1, "admin"));
+    sets(dir.path(), JSON, OWN_PACKED);
+    let first = working(dir.path());
+    build(dir.path()).unwrap();
+    assert!(facts(dir.path()).connection_sets.is_empty());
+    assert_eq!(working(dir.path()), first);
+    assert_eq!(PackageFacts { connection_sets: vec![], ..first.clone() }, facts(dir.path()));
+
+    let context = comline_core::package::build::compile_package(dir.path()).unwrap();
+    let without_history = compat::facts_of_context(&context, "0.1.0");
+    assert_eq!(without_history.connection_sets, first.connection_sets);
+}
+
+/// The hashes on a set's wire are those a package on that wire has: a peer
+/// that has the same calls under it agrees.
+#[test]
+fn a_sets_own_wire_gives_the_hashes_of_a_package_on_it() {
+    let more = walls("Red Green Blue", "Wet", &PAINT.replace("Color);", "Color) ! Closed;"));
+    for (released, now) in [(V1.to_string(), V1.to_string()), (walls("Red Green", "Wet", PAINT), more)] {
+        let (released, now) = (in_sets(&released, "admin"), in_sets(&now, "admin"));
+        let (first, then) = released_then(PACKED, OWN_JSON, &released, &now);
+        let (first_alone, then_alone) = released_then(JSON, "", &released, &now);
+        for (own, alone) in [(first, first_alone), (then, then_alone)] {
+            assert_eq!(as_package(&own, "admin"), PackageFacts { connection_sets: vec![], ..alone });
+            let (package, admin) = (&own.protocols[0], &set(&own, "admin").protocols[0]);
+            assert_ne!(package.shape_hash, admin.shape_hash);
+            assert_eq!((&package.line, package.number, &package.identity), (&admin.line, admin.number, &admin.identity));
+        }
+    }
+}
+
+/// Variants go by name in JSON, so one more is listed on the package's wire
+/// only, and the function is still the released one on both.
+#[test]
+fn a_set_lists_what_its_own_format_numbers() {
+    let with = |colors: &str| in_sets(&walls(colors, "Wet", PAINT), "admin");
+    let (first, then) = released_then(PACKED, OWN_JSON, &with("Red Green"), &with("Red Green Blue"));
+    assert_eq!(additions(&then), ["ping::Color (paint): 2 Blue"]);
+    let (first, then) = (as_package(&first, "admin"), as_package(&then, "admin"));
+    assert_eq!(additions(&then), [""; 0]);
+    assert_eq!(line(&then, "Walls"), "0.1.0");
+    assert_eq!(fidentity(&then, "Walls", "paint"), fidentity(&first, "Walls", "paint"));
+}
+
+/// What JSON tolerates and packed doesn't leaves the line where it was, so on
+/// the set's wire the line can't say that a function is the released one.
+#[test]
+fn a_change_that_breaks_only_a_sets_wire_makes_its_functions_others() {
+    let field = V1.replace("    id: u64\n", "    id: u64\n    optional name: string\n");
+    let reordered = walls("Green Red", "Wet", PAINT);
+    for (released, now, protocol, changed, same) in [
+        (V1.to_string(), field, "Users", "get", None),
+        (walls("Red Green", "Wet", PAINT), reordered, "Walls", "paint", Some("strip")),
+    ] {
+        let (released, now) = (in_sets(&released, "admin"), in_sets(&now, "admin"));
+        let (first, then) = released_then(JSON, OWN_PACKED, &released, &now);
+        assert_eq!(line(&then, protocol), "0.1.0", "JSON tolerates it");
+        assert_eq!(fidentity(&then, protocol, changed), fidentity(&first, protocol, changed));
+
+        let (first, then) = (as_package(&first, "admin"), as_package(&then, "admin"));
+        assert_eq!(line(&then, protocol), "0.1.0");
+        assert_ne!(fidentity(&then, protocol, changed), fidentity(&first, protocol, changed), "misread in packed");
+        if let Some(same) = same {
+            assert_eq!(fidentity(&then, protocol, same), fidentity(&first, protocol, same));
+        }
+        // On packed as the package's wire, it's a break.
+        let (_, alone) = released_then(PACKED, "", &released, &now);
+        assert_eq!(line(&alone, protocol), "0.2.0");
+    }
+}
+
+#[test]
+fn a_renamed_protocol_is_the_released_one_in_a_set() {
+    let source = in_sets(V1, "admin");
+    for (format, connections) in [(PACKED, OWN_JSON), (JSON, OWN_PACKED)] {
+        let (first, then) =
+            released_then(format, connections, &source, &source.replace("protocol Health", "protocol Status"));
+        let (first, then) = (as_package(&first, "admin"), as_package(&then, "admin"));
+        assert_eq!(identity(&then, "Status"), identity(&first, "Health"));
+        assert_eq!(fidentity(&then, "Status", "ping"), fidentity(&first, "Health", "ping"));
+    }
+}
+
+/// A policy is each end's own: it's in no hash. The set's own envelope and
+/// handshake are its wire entries whatever the package's are.
+#[test]
+fn a_sets_wire_entries_are_its_own() {
+    let dir = package(&in_sets(V1, "admin"));
+    let own = "connections = { admin = { wire = { envelope = \"comline.call@3\" handshake = \"comline.handshake@2\" } } }\n";
+    config(dir.path(), &format!("wire = {{ envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }}\n{own}"));
+    let f = working(dir.path());
+    let names = |entries: &[compat::WireEntryFacts]| {
+        entries.iter().map(|e| (e.kind.clone(), e.name.clone())).collect::<Vec<_>>()
+    };
+    assert_ne!(names(&f.wire_entries), names(&set(&f, "admin").wire_entries));
+    for (kind, name) in [("envelope", "comline.call@3"), ("handshake", "comline.handshake@2")] {
+        assert!(names(&set(&f, "admin").wire_entries).contains(&(kind.to_string(), name.to_string())));
+    }
+    assert_eq!(set(&f, "admin").wire_entries.len(), 3);
+}

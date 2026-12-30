@@ -15,6 +15,13 @@
 //!
 //! What no release has fixed yet is identified by what the version declares.
 //!
+//! A protocol in a connection set has these on the set's wire too. A release
+//! doesn't say which wire a set had, so its calls are read on the one the set has
+//! now: a peer whose set had another is refused for that. Where the line doesn't
+//! see all that breaks on the set's wire ([`line_sees`](super::line_sees)), no
+//! release is relied on there, and what the version declares identifies each
+//! function. Then a compatible change makes it another one, and none is misread.
+//!
 //! None of it is stored: it's worked out from the releases when the facts are
 //! read, and only those that fixed something are loaded. The hashes must never
 //! change, as the shape hash must not: peers compare them, whichever core made
@@ -25,9 +32,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 // Crate Uses
 use super::{
-    functions_of, history, protocol_path, release_of, stored_or, wire_entries_of, AddedFacts, AdditionFacts, Builder,
-    Declared, Function, FunctionHistory, History, Index, Loaded, Order, PackageFacts, ProtocolFacts, ProtocolHistory,
-    Ty, WireEntryFacts,
+    functions_of, history, line_sees, protocol_path, release_of, stored_or, wire_entries_of, AddedFacts, AdditionFacts,
+    Builder, Declared, Function, FunctionHistory, History, Index, Loaded, Order, PackageFacts, ProtocolFacts,
+    ProtocolHistory, Ty, WireEntryFacts,
 };
 use crate::package::build::cas::build::last_release;
 use crate::package::build::cas::object_store::ObjectStore;
@@ -53,9 +60,22 @@ pub(super) fn identify(
 ) -> Result<()> {
     let index = Index::of(now);
     let mut protocols = vec![];
+    let mut add = |facts, set: Option<&[WireEntryFacts]>| -> Result<()> {
+        let facts: &mut ProtocolFacts = facts;
+        let Some(history) = numbers.protocols.iter().find(|p| p.path == facts.path) else { return Ok(()) };
+        let declared = Declaration::of(now, history)?;
+        let fixed = set.map_or(true, |set| line_sees(&declared.wire_entries, set));
+        let order = set.map(Order::of);
+        protocols.push(Protocol::new(facts, declared.calls(&index, order), order, fixed));
+        Ok(())
+    };
     for facts in &mut facts.protocols {
-        let Some(history) = numbers.protocols.iter().find(|p| p.path == facts.path) else { continue };
-        protocols.push(Protocol::new(facts, Calls::of(now, &index, history)?));
+        add(facts, None)?;
+    }
+    for set in &mut facts.connection_sets {
+        for facts in &mut set.protocols {
+            add(facts, Some(&set.wire_entries))?;
+        }
     }
     for Release { history, tree } in releases(store, before)? {
         let mut learning = vec![];
@@ -66,7 +86,7 @@ pub(super) fn identify(
             }
             // A break moves the line, and what an older line fixed says nothing
             // about the new one.
-            if was.line == protocol.facts.line && protocol.learns_from(was) {
+            if protocol.fixed && was.line == protocol.facts.line && protocol.learns_from(was) {
                 learning.push((protocol, was));
             }
         }
@@ -76,7 +96,8 @@ pub(super) fn identify(
         let loaded = Loaded::of(store, &tree)?;
         let index = Index::of(&loaded);
         for (protocol, was) in learning {
-            protocol.learn(was, &Calls::of(&loaded, &index, was)?);
+            let then = Declaration::of(&loaded, was)?.calls(&index, protocol.order);
+            protocol.learn(was, &then);
         }
     }
     for protocol in protocols {
@@ -112,11 +133,15 @@ fn releases(store: &ObjectStore, from: Hash) -> Result<Vec<Release>> {
     Ok(releases)
 }
 
-/// One of the version's protocols, and what the releases read so far, the oldest
-/// first, fixed of it.
+/// One of the version's protocols, on the package's wire or a set's, and what the
+/// releases read so far, the oldest first, fixed of it.
 struct Protocol<'f, 'a, 'i> {
     facts: &'f mut ProtocolFacts,
     now: Calls<'a, 'i>,
+    /// Where order travels on its set's wire. On the package's each release says.
+    order: Option<Order>,
+    /// Whether its line vouches for what a release fixed.
+    fixed: bool,
     /// Whether a release had it.
     released: bool,
     /// Its functions that a release had, by number: the name of each, and the
@@ -131,10 +156,12 @@ struct Protocol<'f, 'a, 'i> {
 }
 
 impl<'f, 'a, 'i> Protocol<'f, 'a, 'i> {
-    fn new(facts: &'f mut ProtocolFacts, now: Calls<'a, 'i>) -> Self {
+    fn new(facts: &'f mut ProtocolFacts, now: Calls<'a, 'i>, order: Option<Order>, fixed: bool) -> Self {
         Protocol {
             facts,
             now,
+            order,
+            fixed,
             released: false,
             functions: BTreeMap::new(),
             enums: HashMap::new(),
@@ -210,6 +237,38 @@ impl<'f, 'a, 'i> Protocol<'f, 'a, 'i> {
     }
 }
 
+/// A protocol as a version declares it.
+struct Declaration<'a> {
+    protocol: &'a FrozenUnit,
+    /// Its schema.
+    namespace: &'a str,
+    /// Those the package gives it.
+    wire_entries: Vec<WireEntryFacts>,
+}
+
+impl<'a> Declaration<'a> {
+    /// The protocol that the version `loaded` has as `history`.
+    fn of(loaded: &'a Loaded, history: &ProtocolHistory) -> Result<Self> {
+        for units in &loaded.own {
+            let namespace = schema_namespace(units).unwrap_or("");
+            for unit in units {
+                let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
+                if protocol_path(namespace, name) == history.path {
+                    let wire_entries = wire_entries_of(Some(history), parameters, &loaded.configs);
+                    return Ok(Declaration { protocol: unit, namespace, wire_entries });
+                }
+            }
+        }
+        bail!("a version records the facts of a protocol `{}` that it doesn't declare", history.path)
+    }
+
+    /// Its calls, with order travelling as `order` says, else as on the
+    /// package's wire.
+    fn calls<'i>(&self, index: &'i Index<'a>, order: Option<Order>) -> Calls<'a, 'i> {
+        Calls::new(self.protocol, self.namespace, index, order.unwrap_or_else(|| Order::of(&self.wire_entries)))
+    }
+}
+
 /// One protocol's calls, as a version declares them.
 pub(super) struct Calls<'a, 'i> {
     index: &'i Index<'a>,
@@ -225,25 +284,10 @@ impl<'a, 'i> Calls<'a, 'i> {
         protocol: &'a FrozenUnit,
         namespace: &'a str,
         index: &'i Index<'a>,
-        wire_entries: &[WireEntryFacts],
+        order: Order,
     ) -> Self {
         let functions = (0..).zip(functions_of(protocol)).map(|(at, f)| (f.name.as_str(), (at, f))).collect();
-        Calls { index, namespace, order: Order::of(wire_entries), functions }
-    }
-
-    /// Those of the protocol that the version `loaded` has as `history`.
-    fn of(loaded: &'a Loaded, index: &'i Index<'a>, history: &ProtocolHistory) -> Result<Self> {
-        for units in &loaded.own {
-            let namespace = schema_namespace(units).unwrap_or("");
-            for unit in units {
-                let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
-                if protocol_path(namespace, name) == history.path {
-                    let wire_entries = wire_entries_of(Some(history), parameters, &loaded.configs);
-                    return Ok(Calls::new(unit, namespace, index, &wire_entries));
-                }
-            }
-        }
-        bail!("a version records the facts of a protocol `{}` that it doesn't declare", history.path)
+        Calls { index, namespace, order, functions }
     }
 
     fn builder(&self) -> Builder<'a, '_> {
