@@ -19,9 +19,11 @@ use crate::package::config::ir::{compiler, context::ProjectContext};
 #[cfg(feature = "deps")]
 use crate::package::deps::Graph;
 #[cfg(feature = "compiler")]
+use crate::package::embedded;
+#[cfg(feature = "compiler")]
 use crate::schema::idl::constants::SCHEMA_EXTENSION;
 #[cfg(feature = "compiler")]
-use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges};
+use crate::schema::ir::{context::SchemaContext, diff::SchemaChanges, provenance::Provenance};
 
 // External Uses
 #[cfg(feature = "compiler")]
@@ -326,7 +328,7 @@ fn interpret_schema_sources(
     reject_unresolvable_dependencies(context)?;
     add_schema_sources(context, own)?;
     add_compiled(context, dependencies);
-    add_compiled(context, crate::package::stdlib::used_by(context));
+    add_compiled(context, embedded::used_by(context, &embedded::STD, Provenance::Std));
     compiler::interpret::interpret_context(context)
 }
 
@@ -384,7 +386,7 @@ fn reject_shadowing_namespaces(
         let Some(first) = namespace.first() else { continue };
         let what = if declared.contains(first) {
             format!("the dependency '{first}'")
-        } else if first == crate::package::stdlib::NAMESPACE {
+        } else if first == embedded::STD.name {
             "the standard library".to_string()
         } else {
             continue;
@@ -407,7 +409,6 @@ fn reject_shadowing_transitive(
     own: &[(Vec<String>, String)],
     dependencies: &[crate::schema::ir::context::SchemaContext],
 ) -> Result<()> {
-    use crate::schema::ir::provenance::Provenance;
     let declared = declared_dependencies(context)?;
     for schema in dependencies {
         let Provenance::Dependency(package) = &schema.provenance else { continue };

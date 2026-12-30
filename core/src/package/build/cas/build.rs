@@ -23,6 +23,7 @@ use crate::package::config::ir::frozen::cas::blob::{self as config_blob, StoredC
 use crate::schema::ir::diff::SchemaChanges;
 use crate::schema::ir::frozen::cas::blob::build_tree_from_schema;
 use crate::schema::ir::frozen::cas::commit::{create_initial_commit, create_version_commit};
+use crate::schema::ir::provenance::Provenance;
 
 // External Uses
 use eyre::Result;
@@ -275,9 +276,9 @@ pub fn working_tree(latest_project: &ProjectContext, store: &ObjectStore) -> Res
     // `dep_<name>` of each that brings it, as before: at the root, a stored
     // version would read it as one of the package's own, since what's stored
     // says which package a schema is of by the declared names.
-    let transitive = |provenance: &crate::schema::ir::provenance::Provenance| match provenance.package() {
-        Some(package) if provenance.is_other_package() && package != crate::schema::ir::provenance::STD => {
-            !latest_project.dependency_packages.iter().any(|dependency| dependency.chain == [package])
+    let transitive = |provenance: &Provenance| match provenance {
+        Provenance::Dependency(package) => {
+            !latest_project.dependency_packages.iter().any(|dependency| dependency.chain == [package.as_str()])
         }
         _ => false,
     };

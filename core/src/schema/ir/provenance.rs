@@ -16,8 +16,7 @@
 
 use std::collections::BTreeSet;
 
-/// The name `std`'s schemas are namespaced under.
-pub const STD: &str = "std";
+use comline_core_stdlib::STD;
 
 /// Which package a compiled schema belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -39,7 +38,7 @@ impl Provenance {
     /// guard (core#256).
     pub fn of_namespace(namespace: &str, dependencies: &BTreeSet<String>) -> Self {
         match namespace.split_once("::") {
-            Some((STD, _)) => Provenance::Std,
+            Some((first, _)) if first == STD.name => Provenance::Std,
             Some((first, _)) if dependencies.contains(first) => {
                 Provenance::Dependency(first.to_string())
             }
@@ -53,7 +52,7 @@ impl Provenance {
         match self {
             Provenance::Own => None,
             Provenance::Dependency(name) => Some(name),
-            Provenance::Std => Some(STD),
+            Provenance::Std => Some(STD.name),
         }
     }
 

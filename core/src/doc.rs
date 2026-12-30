@@ -58,7 +58,7 @@ use crate::schema::ir::diff::{
     analyze_package_changes_with, reached_by, within_reach, BreakingChange, Modification,
     NewFeature, Version, WireFacts,
 };
-use crate::schema::ir::provenance::{Provenance, STD};
+use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{declared_name, Resolver};
 use crate::schema::ir::snippet;
 use crate::schema::ir::frozen::types::TypeRef;
@@ -67,6 +67,7 @@ use crate::schema::ir::frozen::unit::{schema_namespace, DeprecatedValue, FrozenU
 use crate::settings::{SettingsDict, SettingsValue};
 
 // External Uses
+use comline_core_stdlib::STD;
 use schemars::JsonSchema;
 use serde_derive::{Deserialize, Serialize};
 
@@ -686,7 +687,7 @@ pub fn model_frozen(
     dependencies: &[String],
     headers: FrozenDocs,
 ) -> DocModel {
-    let others = dependencies.iter().cloned().chain([STD.to_string()]);
+    let others = dependencies.iter().cloned().chain([STD.name.to_string()]);
     documented(name, version, schemas, others, headers, &[])
 }
 

@@ -1,23 +1,31 @@
 use std::path::{Path, PathBuf};
 
-/// `SCHEMAS` lists every schema of `packages/std/src`, and `CONFIG_SCHEMAS` every one
-/// of `packages/std/config` — a new file can't be left out of the embedded std by
-/// forgetting to list it.
+use comline_core_stdlib::{OFFICIAL, STD};
+
+/// `STD` lists every schema of `packages/std/src` and of `packages/std/config` — a new
+/// file can't be left out of the embedded std by forgetting to list it.
 #[test]
 fn every_std_schema_is_embedded() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/std");
-    let folders = [("src", comline_core_stdlib::SCHEMAS), ("config", comline_core_stdlib::CONFIG_SCHEMAS)];
+    let paths = |(namespace, _): (Vec<String>, _)| namespace[1..].join("/");
+    let folders: [(_, Vec<String>); 2] =
+        [("src", STD.schemas().map(paths).collect()), ("config", STD.config_schemas().map(paths).collect())];
 
-    for (folder, listed) in folders {
+    for (folder, mut embedded) in folders {
         let root = std.join(folder);
         let mut on_disk = Vec::new();
         collect(&root, &root, &mut on_disk);
         on_disk.sort();
 
-        let mut embedded: Vec<String> = listed.iter().map(|(path, _)| path.to_string()).collect();
         embedded.sort();
         assert_eq!(embedded, on_disk, "{folder}");
     }
+}
+
+#[test]
+fn a_schema_is_named_from_its_package() {
+    let named: Vec<String> = STD.schemas().chain(STD.config_schemas()).map(|(name, _)| name.join("::")).collect();
+    assert_eq!(named, ["std::http", "std::validators", "std::config", "std::publish"]);
 }
 
 fn collect(root: &Path, dir: &Path, found: &mut Vec<String>) {
@@ -32,7 +40,7 @@ fn collect(root: &Path, dir: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// `OFFICIAL_PROFILES` lists every profile of `packages/comline/profiles`.
+/// `OFFICIAL` lists every profile of `packages/comline/profiles`.
 #[test]
 fn every_official_profile_is_embedded() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/comline/profiles");
@@ -43,7 +51,7 @@ fn every_official_profile_is_embedded() {
     on_disk.sort();
 
     let mut embedded: Vec<String> =
-        comline_core_stdlib::OFFICIAL_PROFILES.iter().map(|(path, _)| path.to_string()).collect();
+        OFFICIAL.profiles.iter().map(|(path, _)| path.to_string()).collect();
     embedded.sort();
     assert_eq!(embedded, on_disk);
 }

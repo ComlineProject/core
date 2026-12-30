@@ -121,11 +121,11 @@ pub enum DependencySource {
 /// prefix keyword (`use self::...` means "this schema," never "the
 /// dependency named self"), or it's `std`, the embedded standard library's
 /// own reserved name (every package can already `use std::...` with no
-/// `dependencies` entry at all - see `package::stdlib` - so a real
+/// `dependencies` entry at all - see `package::embedded` - so a real
 /// dependency aliased to `std` would silently shadow it instead of adding
 /// a second meaning).
 pub(crate) fn reserved_dependency_name(name: &str) -> Option<&'static str> {
-    if name == crate::package::stdlib::NAMESPACE {
+    if name == crate::package::embedded::STD.name {
         return Some("it's the embedded standard library's own name (every package can already `use std::...`)");
     }
     if crate::schema::idl::vocabulary::keyword(name)

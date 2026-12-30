@@ -7,6 +7,7 @@
 //! [`freezing`](super::ir::interpreter::freezing)'s.
 
 pub mod cursor;
+pub mod items;
 pub mod read;
 
 use std::collections::BTreeMap;
@@ -21,7 +22,6 @@ use crate::edition::{self, Edition};
 use crate::package::config::dependency::{reserved_dependency_name, DependencyEntry};
 use crate::package::config::idl::grammar::{Assignment, BooleanLiteral, Congregation, Key, Value};
 use crate::package::config::ir::frozen::{ProvenGenerator, PublishRegistry, RegistryKind};
-use crate::package::stdlib;
 use crate::schema::idl::annotations::{self, HANDSHAKE2_PARAMS};
 use crate::schema::ir::frozen::unit::ConfigValue;
 use crate::settings::{SettingsDict, SettingsValue};
@@ -536,7 +536,7 @@ impl FromConfig for Registry {
 /// Its `uri` is the path itself, for what publishes to look up: the address is the
 /// toolchain's to know and to change, not a frozen version's.
 fn named_registry(written: &Written, path: &str) -> Read<Registry> {
-    if !stdlib::items(ItemKind::Registry).any(|item| item.path == path) {
+    if !items::of_kind(ItemKind::Registry).any(|item| item.path == path) {
         return Err(unknown_registry(written, path));
     }
 
@@ -544,7 +544,7 @@ fn named_registry(written: &Written, path: &str) -> Read<Registry> {
 }
 
 fn unknown_registry(written: &Written, name: &str) -> Diagnostic {
-    let known: Vec<String> = stdlib::items(ItemKind::Registry).map(|item| format!("`{}`", item.path)).collect();
+    let known: Vec<String> = items::of_kind(ItemKind::Registry).map(|item| format!("`{}`", item.path)).collect();
     written.problem(format!(
         "is `{name}`, which names no registry: write one std has ({}), or an address, \
          \"https://...\" or \"local://...\"",

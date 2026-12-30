@@ -5,7 +5,7 @@ use std::path::Path;
 
 use comline_core::package::build::{compile_package, PackageSources};
 use comline_core::package::config::ir::context::ProjectContext;
-use comline_core::package::stdlib;
+use comline_core::package::embedded::{self, STD};
 
 fn namespaces(context: &ProjectContext) -> Vec<String> {
     context.schema_contexts.iter().map(|schema| schema.borrow().namespace_joined()).collect()
@@ -57,7 +57,7 @@ fn std_can_go_by_another_name() {
 fn std_is_what_its_own_package_compiled() {
     use comline_core::schema::ir::frozen::unit::FrozenUnit;
 
-    let own = stdlib::compile().expect("std should compile");
+    let own = embedded::compile(&STD).expect("std should compile");
     let using = compile(&[(&["api"], "use std::http\nuse std::validators\n")]).unwrap();
     let units = |context: &ProjectContext| -> Vec<Vec<FrozenUnit>> {
         let of = |unit: &FrozenUnit| !matches!(unit, FrozenUnit::Namespace(_));
@@ -111,15 +111,6 @@ fn a_typo_in_a_std_path_is_rejected_with_a_suggestion() {
     assert!(error.contains("schema 'std::http' doesn't declare 'Reqest' - did you mean 'Request'?"), "{error}");
 }
 
-#[test]
-fn every_std_schema_compiles() {
-    let mut sources = PackageSources::new().config(stdlib::manifest());
-    for (namespace, source) in stdlib::schemas() {
-        sources = sources.schema(namespace[1..].to_vec(), source);
-    }
-    sources.compile().expect("the std package should compile on its own");
-}
-
 /// Its directory is a package like any other: the docs site renders std's pages by
 /// running `comline doc` on it.
 #[test]
@@ -129,7 +120,7 @@ fn stds_directory_compiles_as_any_package_does() {
 
     let mut on_disk = namespaces(&context);
     on_disk.sort();
-    let mut embedded: Vec<String> = stdlib::schemas().map(|(namespace, _)| namespace[1..].join("::")).collect();
+    let mut embedded: Vec<String> = STD.schemas().map(|(namespace, _)| namespace[1..].join("::")).collect();
     embedded.sort();
     assert_eq!(on_disk, embedded);
 }
@@ -138,8 +129,8 @@ fn stds_directory_compiles_as_any_package_does() {
 fn std_and_each_of_its_modules_document_themselves() {
     use comline_core::schema::idl::module_docs::module_docs;
 
-    assert!(module_docs(stdlib::manifest()).is_some(), "std's config.idp needs a `//!` header");
-    for (namespace, source) in stdlib::schemas() {
+    assert!(module_docs(STD.manifest).is_some(), "std's config.idp needs a `//!` header");
+    for (namespace, source) in STD.schemas() {
         assert!(
             module_docs(source).is_some(),
             "std::{} needs a `//!` module docstring",
