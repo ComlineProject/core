@@ -6,6 +6,7 @@
 //! new key is a new field. What each becomes in a frozen version is
 //! [`freezing`](super::ir::interpreter::freezing)'s.
 
+pub mod cursor;
 pub mod read;
 
 use std::collections::BTreeMap;
