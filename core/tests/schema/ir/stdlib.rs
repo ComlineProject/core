@@ -1,7 +1,9 @@
 // `use std::…`: the embedded standard library, through the real compile path
 // (`PackageSources`, which merges the std schemas a package imports).
 
-use comline_core::package::build::PackageSources;
+use std::path::Path;
+
+use comline_core::package::build::{compile_package, PackageSources};
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::package::stdlib;
 
@@ -63,6 +65,20 @@ fn every_std_schema_compiles() {
         sources = sources.schema(namespace[1..].to_vec(), source);
     }
     sources.compile().expect("the std package should compile on its own");
+}
+
+/// Its directory is a package like any other: the docs site renders std's pages by
+/// running `comline doc` on it.
+#[test]
+fn stds_directory_compiles_as_any_package_does() {
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core_stdlib/packages/std");
+    let context = compile_package(&std).expect("std's directory should compile from disk");
+
+    let mut on_disk = namespaces(&context);
+    on_disk.sort();
+    let mut embedded: Vec<String> = stdlib::schemas().map(|(namespace, _)| namespace[1..].join("::")).collect();
+    embedded.sort();
+    assert_eq!(on_disk, embedded);
 }
 
 #[test]

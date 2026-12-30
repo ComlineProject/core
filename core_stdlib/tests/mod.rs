@@ -1,18 +1,23 @@
 use std::path::{Path, PathBuf};
 
-/// `SCHEMAS` and `CONFIG_SCHEMAS` list every schema of `packages/std/src` — a new
-/// file can't be left out of the embedded std by forgetting to list it.
+/// `SCHEMAS` lists every schema of `packages/std/src`, and `CONFIG_SCHEMAS` every one
+/// of `packages/std/config` — a new file can't be left out of the embedded std by
+/// forgetting to list it.
 #[test]
 fn every_std_schema_is_embedded() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/std/src");
-    let mut on_disk = Vec::new();
-    collect(&src, &src, &mut on_disk);
-    on_disk.sort();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/std");
+    let folders = [("src", comline_core_stdlib::SCHEMAS), ("config", comline_core_stdlib::CONFIG_SCHEMAS)];
 
-    let listed = comline_core_stdlib::SCHEMAS.iter().chain(comline_core_stdlib::CONFIG_SCHEMAS);
-    let mut embedded: Vec<String> = listed.map(|(path, _)| path.to_string()).collect();
-    embedded.sort();
-    assert_eq!(embedded, on_disk);
+    for (folder, listed) in folders {
+        let root = std.join(folder);
+        let mut on_disk = Vec::new();
+        collect(&root, &root, &mut on_disk);
+        on_disk.sort();
+
+        let mut embedded: Vec<String> = listed.iter().map(|(path, _)| path.to_string()).collect();
+        embedded.sort();
+        assert_eq!(embedded, on_disk, "{folder}");
+    }
 }
 
 fn collect(root: &Path, dir: &Path, found: &mut Vec<String>) {
