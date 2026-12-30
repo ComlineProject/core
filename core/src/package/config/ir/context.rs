@@ -6,6 +6,8 @@ use std::path::PathBuf;
 // Crate Uses
 use crate::package::config::idl::grammar::Congregation;
 use crate::package::config::ir::frozen::FrozenUnit;
+#[cfg(feature = "compiler")]
+use crate::schema::ir::compiler::connection_sets::ConnectionSet;
 use crate::schema::ir::context::SchemaContext;
 
 // External Uses
@@ -27,6 +29,12 @@ pub struct ProjectContext {
     pub config: Congregation,
     pub config_frozen: Option<Vec<FrozenUnit>>,
     pub schema_contexts: Vec<Rc<RefCell<SchemaContext>>>,
+    /// The package's named connection sets, resolved: `None` until it is
+    /// compiled, empty for a package without `@connection`. Not in the frozen
+    /// IR (core#302), so only a compiled package says them: a stored version
+    /// can't, and what reads one mustn't take that for having none.
+    #[cfg(feature = "compiler")]
+    pub connection_sets: RefCell<Option<Vec<ConnectionSet>>>,
     /// Every dependency's frozen config, under its declared name: the
     /// direct ones, then theirs. Its schemas arrive in `schema_contexts`,
     /// but what it declares about itself (`code_generation.languages`, say)
@@ -78,6 +86,8 @@ impl ProjectContext {
             #[cfg(feature = "deps")]
             dependencies: vec![],
             schema_contexts: vec![],
+            #[cfg(feature = "compiler")]
+            connection_sets: RefCell::new(None),
         }
     }
 

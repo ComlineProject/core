@@ -207,6 +207,13 @@ config! {
         /// member's own `@handshake` must agree with the set's in name and wire
         /// parameters.
         pub wire: Option<SetWireKeys> = None,
+
+        /// Guarantees the set's wire gives up, with a reason.
+        ///
+        /// Acknowledges the guarantees the set's own `wire` gives up: one reason, or a
+        /// reason for each guarantee, `unverified = { version_honesty = "..." }`. What
+        /// the set takes from the package's `wire` is the package's to acknowledge.
+        pub unverified: Option<Unverified> = None,
     }
 
     /// A set's own `wire`: the package's, without `declares`.
@@ -238,7 +245,10 @@ config_names! {
     /// version it comes from.
     pub struct Language = "<language>";
 
-    /// One set's own wire, which replaces the package's for what it states.
+    /// One set's own wire.
+    ///
+    /// The set's `wire`, which replaces the package's for what it states, and why it
+    /// gives up what that does.
     pub struct SetName = "<set name>";
 
     /// A registry: its address, or the name of one a package declares.

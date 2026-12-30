@@ -1833,7 +1833,7 @@ fn compare_enum_variants(
 }
 
 /// Variant names in declaration order.
-fn variant_names(variants: &[FrozenUnit]) -> Vec<&str> {
+pub(crate) fn variant_names(variants: &[FrozenUnit]) -> Vec<&str> {
     variants
         .iter()
         .filter_map(|v| match v {

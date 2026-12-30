@@ -41,6 +41,13 @@
 //! for it; the latter is frozen with it, restricted to those guarantees
 //! ([`PACKAGE_KEY`]), and the given-up set is still the one core works out.
 //!
+//! **In a connection set.** What a set's own `wire` gives up
+//! (`connections.<set>.wire` in `config.idp`) is acknowledged beside it, by the
+//! set's `unverified`, and nowhere else: the setting is the set's, and a
+//! protocol in two sets couldn't say which it means ([`set_causes`]). What a set
+//! takes from the package's `wire` is judged as the package's. Neither the set
+//! nor its acknowledgement is frozen yet (core#302).
+//!
 //! **At inner scopes.** `bounded_size` comes from types, so a marker for it
 //! can sit lower than the protocol: on a function, an argument, a struct or
 //! error field, or a type declaration. The scopes a guarantee allows are the
@@ -371,6 +378,33 @@ enum CauseSource {
 /// once per cause.
 pub fn causes(parameters: &[FrozenUnit], wire_entries: &WireEntries) -> Vec<(Guarantee, String)> {
     causes_from(parameters, wire_entries, Inherits::default()).into_iter().map(|c| (c.guarantee, c.why)).collect()
+}
+
+/// The guarantees a connection set's own wire gives up, each with why: only
+/// through what `set` states, as the rest is the package's or a protocol's
+/// own, which [`causes`] says for the protocol. Sorted by guarantee.
+#[cfg(feature = "compiler")]
+pub fn set_causes(
+    set: &crate::package::config::ir::interpreter::freezing::SetWire,
+    wire_entries: &WireEntries,
+) -> Vec<(Guarantee, String)> {
+    let property = |name: &str, value: ConfigValue| FrozenUnit::Property { name: name.to_string(), value };
+    // A part the set doesn't state has to give up nothing here: an official one
+    // stands in for it.
+    let (envelope, no_params) = (set.envelope.as_deref().unwrap_or(DEFAULT_ENVELOPE), Default::default());
+    let (handshake, params) =
+        set.handshake.as_ref().map_or((IMPLICIT_HANDSHAKE, &no_params), |(name, params)| (name.as_str(), params));
+    let parameters = [
+        property("envelope", ConfigValue::Str(envelope.to_string())),
+        property("handshake", crate::schema::ir::package_wire::handshake_value(handshake, params)),
+    ];
+    let entries = WireEntries {
+        declared: wire_entries.declared.clone(),
+        format: set.format.as_deref(),
+        envelope: None,
+        complete: wire_entries.complete,
+    };
+    causes(&parameters, &entries)
 }
 
 /// [`causes`], each with whether it comes from a package setting

@@ -356,9 +356,9 @@
       "summary": "The wire of each named connection set",
       "value": {
         "entry": {
-          "description": "One set's own wire, which replaces the package's for what it states.",
+          "description": "One set's own wire.\n\nThe set's `wire`, which replaces the package's for what it states, and why it gives up what that does.",
           "key": "<set name>",
-          "summary": "One set's own wire, which replaces the package's for what it states",
+          "summary": "One set's own wire",
           "value": {
             "fields": [
               {
@@ -537,6 +537,64 @@
                     }
                   ],
                   "kind": "dictionary"
+                }
+              },
+              {
+                "description": "Guarantees the set's wire gives up, with a reason.\n\nAcknowledges the guarantees the set's own `wire` gives up: one reason, or a reason for each guarantee, `unverified = { version_honesty = \"...\" }`. What the set takes from the package's `wire` is the package's to acknowledge.",
+                "key": "unverified",
+                "summary": "Guarantees the set's wire gives up, with a reason",
+                "value": {
+                  "alternatives": [
+                    {
+                      "kind": "string"
+                    },
+                    {
+                      "fields": [
+                        {
+                          "description": "Why this guarantee is given up.",
+                          "key": "schema_agreement",
+                          "summary": "Why this guarantee is given up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "Why this guarantee is given up.",
+                          "key": "wire_agreement",
+                          "summary": "Why this guarantee is given up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "Why this guarantee is given up.",
+                          "key": "wire_conformance",
+                          "summary": "Why this guarantee is given up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "Why this guarantee is given up.",
+                          "key": "version_honesty",
+                          "summary": "Why this guarantee is given up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        },
+                        {
+                          "description": "Why this guarantee is given up.",
+                          "key": "bounded_size",
+                          "summary": "Why this guarantee is given up",
+                          "value": {
+                            "kind": "string"
+                          }
+                        }
+                      ],
+                      "kind": "dictionary"
+                    }
+                  ],
+                  "kind": "oneOf"
                 }
               }
             ],

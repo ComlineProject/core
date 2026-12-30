@@ -630,3 +630,32 @@ fn a_schemas_provenance_is_the_package_it_came_from() {
     }
     assert_eq!(seen, live.len());
 }
+
+/// A connection set can be on a format the package doesn't use, declared by a
+/// dependency: its profile is in the set's facts, and in no other's.
+#[test]
+fn a_connection_sets_format_is_read_from_the_dependency_that_declares_it() {
+    let tmp = TempDir::new().unwrap();
+    write_base(tmp.path());
+    let dir = tmp.path().join("app");
+    write(
+        &dir.join("config.idp"),
+        &format!(
+            "congregation app\nspecification_version = 1\n{SETTINGS}\
+             dependencies = {{\n    base = {{ path = \"../base\" }}\n}}\n\
+             connections = {{ admin = {{ wire = {{ format = \"com.acme.cbor@1\" }} }} }}\n"
+        ),
+    );
+    write(&dir.join("src/api.ids"), &BEFORE.replace("protocol P", "@connection = [admin, public]\nprotocol P"));
+    let facts = compat::facts_of_working_tree(&dir, &compile_package(&dir).unwrap()).unwrap();
+
+    let format = |entries: &[WireEntryFacts]| entries.iter().find(|e| e.kind == "format").unwrap().clone();
+    let [admin, public] = facts.connection_sets.as_slice() else { panic!("two sets: {:?}", facts.connection_sets) };
+    let own = format(&admin.wire_entries);
+    assert_eq!(own.name, "com.acme.cbor@1");
+    let profile = blake3::hash(CBOR_PROFILE.as_bytes()).to_hex().to_string();
+    assert_eq!(own.params.get(PROFILE_PARAM), Some(&profile));
+    assert_eq!(public.wire_entries, facts.wire_entries);
+    assert!(facts.wire_entries.iter().all(|e| e.name != own.name));
+    assert_ne!(admin.protocols[0].shape_hash, public.protocols[0].shape_hash);
+}
