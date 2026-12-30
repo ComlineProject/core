@@ -54,6 +54,13 @@
 //!   the strictest facts, and a comparison against it lists what it
 //!   couldn't see (`Comparison::unseen`) and is at least a patch.
 //!
+//! - **Connection sets:** a named set (core#300) can state a wire of its own, so
+//!   what depends on the wire is worked out once more for each protocol in it
+//!   ([`ConnectionSetFacts`]). Its number and its line are the package's. The line
+//!   only sees what breaks on the package's wire, so where a set's is stricter,
+//!   what a release fixed isn't relied on ([`line_sees`]). Only a compiled
+//!   package says its sets; a stored version doesn't have them until core#302.
+//!
 //! They need history, so each build records them in its root tree, as a
 //! `facts` blob ([`FACTS_ENTRY`]) beside `config` and `docs`; a version
 //! built before that gets them computed when read. The hashes need only
@@ -78,6 +85,8 @@ use crate::package::config::ir::diff::ConfigChange;
 use crate::package::config::ir::frozen::cas::blob::StoredConfigs;
 use crate::schema::ir::frozen::unit_items;
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
+use crate::schema::idl::annotations::HandshakeValue;
+use crate::schema::ir::compiler::connection_sets::{ConnectionSet, Member};
 use crate::schema::ir::diff::{
     concerns_protocol, protocol_reach, variant_names, BreakingChange, Names, WireFacts,
 };
@@ -165,6 +174,25 @@ pub struct PackageFacts {
     /// The package's own protocols, in schema and declaration order.
     pub protocols: Vec<ProtocolFacts>,
     /// Every wire entry the protocols use, by kind then name.
+    pub wire_entries: Vec<WireEntryFacts>,
+    /// The named connection sets of a compiled package, by name. Empty for one
+    /// without `@connection`, and for a stored version, which doesn't record
+    /// them (core#302): there it doesn't mean that it had none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connection_sets: Vec<ConnectionSetFacts>,
+}
+
+/// What a package provides on the connection of one of its sets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionSetFacts {
+    /// Its name in `@connection`.
+    pub name: String,
+    /// The protocols in it, in schema and declaration order, as they are on the
+    /// set's wire. A protocol's path, line, number and identity are those it has
+    /// among the package's, and so are its functions' names, numbers and "since";
+    /// its shape hash, its functions' identities and its additions may not be.
+    pub protocols: Vec<ProtocolFacts>,
+    /// Every wire entry of the set, by kind then name.
     pub wire_entries: Vec<WireEntryFacts>,
 }
 
@@ -893,11 +921,16 @@ pub fn facts(project_path: &Path, version: Option<&str>) -> Result<PackageFacts>
 
 /// The facts of the commit `hash`.
 pub fn facts_of_commit(store: &ObjectStore, hash: &Hash) -> Result<PackageFacts> {
+    facts_of_commit_with(store, hash, &[])
+}
+
+/// [`facts_of_commit`], of a package compiled to the same tree with these `sets`.
+fn facts_of_commit_with(store: &ObjectStore, hash: &Hash, sets: &[ConnectionSet]) -> Result<PackageFacts> {
     let commit = Commit::from_bytes(&store.read(hash)?)?;
     let tree = Tree::from_bytes(&store.read(&commit.tree)?)?;
     let history = history_of_commit(store, hash)?;
     let loaded = Loaded::of(store, &tree)?;
-    let mut facts = assemble(&loaded, &history, &commit.version);
+    let mut facts = assemble(&loaded, &history, &commit.version, sets);
     if let Some(parent) = commit.parents.first() {
         identify(store, *parent, &loaded, &history, &mut facts)?;
     }
@@ -910,18 +943,20 @@ pub fn facts_of_commit(store: &ObjectStore, hash: &Hash) -> Result<PackageFacts>
 /// package retired. Nothing is written. The numbers stay provisional until
 /// a release, as a build's are. Where the working tree is what the head
 /// build froze, they're that build's stored facts; with no build at all,
-/// they're a first build's.
+/// they're a first build's. The connection sets are the working tree's in each
+/// case, as a build doesn't store them.
 pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> Result<PackageFacts> {
     use crate::package::build::cas::build::{first_version, next_build, working_tree, NextBuild};
     use crate::package::build::cas::reconcile::{plan, read_heads, Heads};
 
     ensure_compatible_store(project_path)?;
+    let sets = sets_of(context);
     let store = ObjectStore::scratch(project_path);
     let tree = working_tree(context, &store)?;
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
         let version = first_version().to_string();
         let history = history(&store, None, &tree, &release_of(&version))?;
-        return Ok(assemble(&Loaded::of(&store, &tree)?, &history, &version));
+        return Ok(assemble(&Loaded::of(&store, &tree)?, &history, &version, &sets));
     }
     // After a Git merge, from the head the reconciling build would continue.
     let parent = match read_heads(project_path)? {
@@ -931,11 +966,11 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
     let parent_commit = Commit::from_bytes(&store.read(&parent)?)?;
     let parent_tree = Tree::from_bytes(&store.read(&parent_commit.tree)?)?;
     if tree.hash()? == without_facts(&parent_tree).hash()? {
-        return facts_of_commit(&store, &parent);
+        return facts_of_commit_with(&store, &parent, &sets);
     }
     let NextBuild { version, history, .. } = next_build(&store, parent, &tree)?;
     let loaded = Loaded::of(&store, &tree)?;
-    let mut facts = assemble(&loaded, &history, &version.to_string());
+    let mut facts = assemble(&loaded, &history, &version.to_string(), &sets);
     identify(&store, parent, &loaded, &history, &mut facts)?;
     Ok(facts)
 }
@@ -967,40 +1002,87 @@ pub fn facts_of_context(context: &ProjectContext, version: &str) -> PackageFacts
     // Numbered as a first version is; an `@id` the numbering refuses is
     // the build's to report, so the facts leave the numbers at 0.
     let history = first_history(&loaded, version).unwrap_or_else(|_| unnumbered_history(&loaded, version));
-    assemble(&loaded, &history, version)
+    assemble(&loaded, &history, version, &sets_of(context))
 }
 
-/// The facts of the version `loaded`, whose history is `history`. Its numbers
-/// are identified as a first version's are, by what it declares; [`identify`]
-/// then puts in what the releases before it fixed.
-fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
+/// The connection sets of the compiled project `context`.
+fn sets_of(context: &ProjectContext) -> Vec<ConnectionSet> {
+    context.connection_sets.borrow().clone().unwrap_or_default()
+}
+
+/// The facts of the version `loaded`, whose history is `history`, with its
+/// connection `sets`. Its numbers are identified as a first version's are, by
+/// what it declares; [`identify`] then puts in what the releases before it fixed.
+fn assemble(loaded: &Loaded, history: &History, version: &str, sets: &[ConnectionSet]) -> PackageFacts {
     let index = Index::of(loaded);
-    let mut protocols = vec![];
-    let mut wire_entries: BTreeMap<(String, String, String), WireEntryFacts> = BTreeMap::new();
+    let mut package = OnAWire::default();
+    let mut on_sets: Vec<OnAWire> = sets.iter().map(|_| OnAWire::default()).collect();
     for units in &loaded.own {
         let namespace = schema_namespace(units).unwrap_or("");
         for unit in units {
             let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
             let path = protocol_path(namespace, name);
             let h = history.protocols.iter().find(|p| p.path == path);
-            let in_play = wire_entries_of(h, parameters, &loaded.configs);
-            // Ordered by their stored spellings, so the facts list them in
-            // the order they had before the rename (`crate::wire::frozen`).
-            for e in &in_play {
-                use crate::wire::frozen::{freeze_kind, freeze_name};
-                let key = (freeze_kind(&e.kind).to_string(), freeze_name(&e.name).to_string(), e.param_hash.clone());
-                wire_entries.insert(key, e.clone());
+            package.add(unit, namespace, &index, h, wire_entries_of(h, parameters, &loaded.configs));
+            for (set, on_set) in sets.iter().zip(&mut on_sets) {
+                let Some(member) = set.members.iter().find(|m| m.name == *name && m.namespace.join("::") == namespace)
+                else {
+                    continue;
+                };
+                on_set.add(unit, namespace, &index, h, wire_of_member(set, member, parameters, &loaded.configs));
             }
-            let Some(h) = h else { continue };
-            let calls = Calls::new(unit, namespace, &index, &in_play);
-            protocols.push(ProtocolFacts {
-                identity: protocol_identity(&path),
-                path,
+        }
+    }
+    let connection_sets = sets
+        .iter()
+        .zip(on_sets)
+        .map(|(set, on_set)| ConnectionSetFacts {
+            name: set.name.clone(),
+            protocols: on_set.protocols,
+            wire_entries: on_set.wire_entries.into_values().collect(),
+        })
+        .collect();
+    PackageFacts {
+        id: crate::package::config::ir::frozen::package_id(&loaded.configs.own).map(str::to_string),
+        version: version.to_string(),
+        protocols: package.protocols,
+        wire_entries: package.wire_entries.into_values().collect(),
+        connection_sets,
+    }
+}
+
+/// The facts of the protocols on the package's wire, or on one of its sets'.
+#[derive(Default)]
+struct OnAWire {
+    protocols: Vec<ProtocolFacts>,
+    /// Ordered by their stored spellings, so the facts list them in the order
+    /// they had before the rename (`crate::wire::frozen`).
+    wire_entries: BTreeMap<(String, String, String), WireEntryFacts>,
+}
+
+impl OnAWire {
+    /// Add `protocol`, of the schema `namespace`, with the wire entries
+    /// `in_play`. Only those, where the version has no history of it.
+    fn add(
+        &mut self,
+        protocol: &FrozenUnit,
+        namespace: &str,
+        index: &Index,
+        history: Option<&ProtocolHistory>,
+        in_play: Vec<WireEntryFacts>,
+    ) {
+        use crate::wire::frozen::{freeze_kind, freeze_name};
+
+        if let (Some(h), FrozenUnit::Protocol(unit_items::Protocol { name, .. })) = (history, protocol) {
+            let calls = Calls::new(protocol, namespace, index, Order::of(&in_play));
+            self.protocols.push(ProtocolFacts {
+                identity: protocol_identity(&h.path),
+                path: h.path.clone(),
                 namespace: namespace.to_string(),
                 name: name.clone(),
                 line: h.line.clone(),
                 number: h.number,
-                shape_hash: shape_hash(unit, namespace, &index, &in_play, h),
+                shape_hash: shape_hash(protocol, namespace, index, &in_play, h),
                 functions: h
                     .functions
                     .iter()
@@ -1014,12 +1096,10 @@ fn assemble(loaded: &Loaded, history: &History, version: &str) -> PackageFacts {
                 additions: vec![],
             });
         }
-    }
-    PackageFacts {
-        id: crate::package::config::ir::frozen::package_id(&loaded.configs.own).map(str::to_string),
-        version: version.to_string(),
-        protocols,
-        wire_entries: wire_entries.into_values().collect(),
+        for e in in_play {
+            let key = (freeze_kind(&e.kind).to_string(), freeze_name(&e.name).to_string(), e.param_hash.clone());
+            self.wire_entries.insert(key, e);
+        }
     }
 }
 
@@ -1045,22 +1125,12 @@ fn wire_entries_of(
 /// `comline.handshake@1`), so a version built before core's defaults moved reads as
 /// it was built.
 fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireEntryFacts> {
-    use crate::wire::{official, WireKind};
-    use crate::schema::idl::annotations::{canonical_value, HandshakeValue, MethodNames, IMPLICIT_ENVELOPE};
+    use crate::schema::idl::annotations::IMPLICIT_ENVELOPE;
     use crate::schema::ir::unverified::default_format_known;
     let wire_entries = configs.wire_entries();
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
-    let (envelope, envelope_params) = match property(parameters, "envelope") {
-        Some(value) => {
-            let (name, mut params) = crate::inspect::split(value);
-            // A default written out hashes as leaving it out, as a handshake's does.
-            if MethodNames::of(value) == Some(MethodNames::default()) {
-                params.remove("method_names");
-            }
-            (canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params)
-        }
-        None => (wire_envelope.unwrap_or(IMPLICIT_ENVELOPE).to_string(), BTreeMap::new()),
-    };
+    let (envelope, envelope_params) = frozen_envelope(parameters)
+        .unwrap_or_else(|| (wire_envelope.unwrap_or(IMPLICIT_ENVELOPE).to_string(), BTreeMap::new()));
     // Where the envelope may be declared out of sight, the format it implies
     // isn't known either: core's default stands in for the name, and the
     // fact says it's a guess.
@@ -1071,12 +1141,52 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
             None => (crate::schema::ir::unverified::default_format(&envelope, &wire_entries).to_string(), true),
         },
     };
-    let handshake = HandshakeValue::of_protocol(parameters);
-    let (handshake, handshake_params) = (handshake.name.clone(), handshake.wire_params());
+    wire_entry_facts((format, format_guessed), (envelope, envelope_params), &HandshakeValue::of_protocol(parameters), &wire_entries)
+}
+
+/// The envelope a protocol's frozen parameters have, and its parameters.
+fn frozen_envelope(parameters: &[FrozenUnit]) -> Option<(String, BTreeMap<String, String>)> {
+    use crate::schema::idl::annotations::{canonical_value, MethodNames};
+
+    let value = property(parameters, "envelope")?;
+    let (name, mut params) = crate::inspect::split(value);
+    // A default written out hashes as leaving it out, as a handshake's does.
+    if MethodNames::of(value) == Some(MethodNames::default()) {
+        params.remove("method_names");
+    }
+    Some((canonical_value("envelope", &name).map(str::to_string).unwrap_or(name), params))
+}
+
+/// The format, envelope and handshake `member` uses in `set`, given the
+/// protocol's frozen `parameters`: what they say of the envelope counts where
+/// it's the set's.
+fn wire_of_member(
+    set: &ConnectionSet,
+    member: &Member,
+    parameters: &[FrozenUnit],
+    configs: &StoredConfigs,
+) -> Vec<WireEntryFacts> {
+    let envelope = frozen_envelope(parameters)
+        .filter(|(name, _)| *name == set.envelope)
+        .unwrap_or_else(|| (set.envelope.clone(), BTreeMap::new()));
+    // A compiled package has every config, so its format is no guess.
+    wire_entry_facts((set.format.clone(), false), envelope, &member.handshake, &configs.wire_entries())
+}
+
+/// The facts of a format (and whether it's a guess), an envelope with its
+/// parameters, and a handshake, as `wire_entries` declare them.
+fn wire_entry_facts(
+    (format, format_guessed): (String, bool),
+    (envelope, envelope_params): (String, BTreeMap<String, String>),
+    handshake: &HandshakeValue,
+    wire_entries: &WireEntries,
+) -> Vec<WireEntryFacts> {
+    use crate::wire::{official, WireKind};
+
     [
         ("format", WireKind::Format, format, BTreeMap::new(), format_guessed),
         ("envelope", WireKind::Envelope, envelope, envelope_params, false),
-        ("handshake", WireKind::Handshake, handshake, handshake_params, false),
+        ("handshake", WireKind::Handshake, handshake.name.clone(), handshake.wire_params(), false),
     ]
     .into_iter()
     .map(|(kind, which, name, mut params, guessed)| {
@@ -1258,6 +1368,7 @@ struct Shape<'a> {
 /// Where order travels, by the wire entries' profiles (as the diff reads them,
 /// `WireFacts`). A wire entry without an official profile counts as the
 /// strictest, order-sensitive.
+#[derive(Clone, Copy)]
 struct Order {
     /// Where the format keys fields by position (`struct_fields`): their
     /// order travels. Otherwise they're hashed sorted by name.
@@ -1272,16 +1383,9 @@ struct Order {
 
 impl Order {
     fn of(wire_entries: &[WireEntryFacts]) -> Self {
-        use crate::wire::{official, WireKind};
+        use crate::wire::WireKind;
 
-        let states = |kind: WireKind, key: &str, fact: &str, values: &[&str]| {
-            wire_entries
-                .iter()
-                .find(|e| e.kind == key)
-                .and_then(|e| official::profile(kind, &e.name))
-                .and_then(|p| p.facts.get(fact))
-                .is_some_and(|f| values.contains(&f.value.as_str()))
-        };
+        let states = |kind, key, fact, values: &[&str]| states(wire_entries, kind, key, fact, values);
         Order {
             fields: !states(WireKind::Format, "format", fact::STRUCT_FIELDS, &["by_name"]),
             variants: !states(WireKind::Format, "format", fact::ENUM_VARIANTS, &["by_name"]),
@@ -1289,6 +1393,40 @@ impl Order {
             by_id: states(WireKind::Envelope, "envelope", fact::CALLS, &["by_id"]),
         }
     }
+}
+
+/// Whether a protocol's line moves for whatever breaks it on a set's wire. It
+/// moves for what breaks on `package`, the wire the package gives it, so it
+/// doesn't where `set` is stricter: an optional field added to a struct breaks
+/// `comline.packed@1` and not `json@1`. The facts are those the diff's rules
+/// go by (`WireFacts`). How each wire's envelope calls a function isn't among
+/// them: a set's always calls by number, and no other function ever gets one
+/// that a release fixed.
+fn line_sees(package: &[WireEntryFacts], set: &[WireEntryFacts]) -> bool {
+    use crate::wire::WireKind;
+
+    let tolerant = [
+        (WireKind::Format, "format", fact::STRUCT_FIELDS, "by_name"),
+        (WireKind::Format, "format", fact::UNKNOWN_FIELD, "ignored"),
+        (WireKind::Format, "format", fact::MISSING_OPTIONAL, "absent"),
+        (WireKind::Format, "format", fact::ENUM_VARIANTS, "by_name"),
+        (WireKind::Envelope, "envelope", fact::ERRORS, "by_name"),
+    ];
+    tolerant.into_iter().all(|(kind, key, fact, value)| {
+        states(set, kind, key, fact, &[value]) || !states(package, kind, key, fact, &[value])
+    })
+}
+
+/// Whether the official profile of the `kind` (`key`) among `wire_entries`
+/// states one of `values` for `fact`. One without an official profile states
+/// nothing.
+fn states(wire_entries: &[WireEntryFacts], kind: crate::wire::WireKind, key: &str, fact: &str, values: &[&str]) -> bool {
+    wire_entries
+        .iter()
+        .find(|e| e.kind == key)
+        .and_then(|e| crate::wire::official::profile(kind, &e.name))
+        .and_then(|p| p.facts.get(fact))
+        .is_some_and(|f| values.contains(&f.value.as_str()))
 }
 
 /// A protocol's functions, in declaration order.
@@ -1580,5 +1718,28 @@ mod tests {
         assert_eq!(hash(P, &first, Some(true)), hash(REORDERED, &first, Some(true)));
         assert_ne!(hash(P, &first, Some(true)), hash(P, &moved, Some(true)));
         assert_ne!(hash(P, &first, Some(true)), hash(P, &other_protocol, Some(true)));
+    }
+
+    /// The line vouches for a set's calls only where nothing the package's wire
+    /// tolerates breaks the set's.
+    #[test]
+    fn the_line_sees_no_more_than_the_packages_wire_does() {
+        let wire = |format: &str, envelope: &str| {
+            vec![wire_facts("format", format, BTreeMap::new()), wire_facts("envelope", envelope, BTreeMap::new())]
+        };
+        let (packed, json) = (wire("comline.packed@1", "comline.call@3"), wire("json@1", "comline.call@3"));
+        let custom = wire("acme.bits@1", "comline.call@3");
+        for wire in [&packed, &json, &custom] {
+            assert!(line_sees(wire, wire));
+        }
+        assert!(line_sees(&packed, &json));
+        assert!(!line_sees(&json, &packed));
+        assert!(!line_sees(&json, &custom), "a format without an official profile is the strictest");
+        assert!(line_sees(&custom, &json));
+        // Fields by position in both, and variants by name in one.
+        let msgpack = wire("msgpack@1", "comline.call@3");
+        assert!(line_sees(&packed, &msgpack));
+        assert!(!line_sees(&msgpack, &packed));
+        assert!(!line_sees(&json, &msgpack));
     }
 }
