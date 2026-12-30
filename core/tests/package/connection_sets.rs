@@ -4,6 +4,8 @@
 //! which part of a wire entry a set can't have.
 
 use comline_core::package::build::compile_package;
+use comline_core::schema::idl::annotations::HandshakeValue;
+use comline_core::schema::ir::compiler::connection_sets::ConnectionSet;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
 
@@ -307,4 +309,258 @@ fn a_protocols_own_declared_envelope_says_whether_it_runs_on_a_connection() {
         assert_eq!(said, errors, "{own} on {package}: {error}");
         assert_eq!(error.is_empty(), errors.is_empty() && !own.contains("nothing"), "{own} on {package}: {error}");
     }
+}
+
+/// The sets a compiled package says it has: each one's name, members and wire,
+/// a member written `schema::Protocol`.
+fn sets_of(config: &str, schemas: &[(&str, &str)]) -> Vec<ConnectionSet> {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), config, "");
+    std::fs::remove_file(tmp.path().join("src/api.ids")).unwrap();
+    for (path, schema) in schemas {
+        let path = tmp.path().join("src").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, schema).unwrap();
+    }
+    let context = compile_package(tmp.path()).unwrap();
+    let sets = context.connection_sets.borrow().clone();
+    sets.expect("a compiled package says its sets")
+}
+
+fn members(set: &ConnectionSet) -> Vec<String> {
+    set.members.iter().map(|m| format!("{}::{}", m.namespace.join("::"), m.name)).collect()
+}
+
+const OPS_HEALTH_CHAT: &str = "@connection = [public, admin]\nprotocol Health {\n    function ping();\n}\n\n\
+                               @connection = public\nprotocol Chat {\n    function send();\n}\n\n\
+                               @connection = admin\nprotocol Ops {\n    function restart();\n}\n";
+
+/// Two sets that share a protocol, and state no wire: both run on the package's.
+#[test]
+fn a_compiled_package_says_who_is_in_each_set() {
+    let sets = sets_of("", &[("api.ids", OPS_HEALTH_CHAT)]);
+    let [admin, public] = sets.as_slice() else { panic!("{sets:?}") };
+    assert_eq!((admin.name.as_str(), public.name.as_str()), ("admin", "public"));
+    assert_eq!(members(admin), ["api::Health", "api::Ops"]);
+    assert_eq!(members(public), ["api::Health", "api::Chat"]);
+    for set in [admin, public] {
+        assert_eq!(set.format, "comline.packed@1");
+        assert_eq!(set.envelope, "comline.call@3");
+        assert_eq!(set.handshake, HandshakeValue::named("comline.handshake@2"));
+    }
+}
+
+#[test]
+fn protocols_of_one_name_in_two_schemas_are_two_members() {
+    let ops = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
+    let sets = sets_of("", &[("api.ids", ops), ("shop/api.ids", ops)]);
+    assert_eq!(sets.len(), 1);
+    let mut members = members(&sets[0]);
+    members.sort();
+    assert_eq!(members, ["api::Ops", "shop::api::Ops"]);
+}
+
+/// What a set states is its own, part by part, and the rest is the package's.
+#[test]
+fn a_set_takes_from_the_package_what_it_does_not_state() {
+    let config = "wire = { format = \"msgpack@1\" handshake = \"comline.handshake@2\" }\n\
+                  connections = { admin = { wire = { format = \"json@1\" \
+                  handshake = { name = \"comline.handshake@2\" exchange = \"symmetric\" } } } }\n";
+    let sets = sets_of(config, &[("api.ids", OPS_HEALTH_CHAT)]);
+    let [admin, public] = sets.as_slice() else { panic!("{sets:?}") };
+    assert_eq!((admin.format.as_str(), public.format.as_str()), ("json@1", "msgpack@1"));
+    assert_eq!((admin.envelope.as_str(), public.envelope.as_str()), ("comline.call@3", "comline.call@3"));
+    assert_eq!(admin.handshake.params.get("exchange").map(String::as_str), Some("symmetric"));
+    assert!(public.handshake.params.is_empty());
+    // A protocol in both runs each set's.
+    for set in [admin, public] {
+        assert!(set.members.iter().all(|m| m.handshake == set.handshake), "{set:?}");
+    }
+}
+
+/// The package's own wire may be one no set can have, once every set states its
+/// own.
+#[test]
+fn a_sets_own_wire_is_not_the_packages() {
+    let config = "wire = { envelope = \"comline.call@2\" handshake = \"comline.handshake@1\" }\n\
+                  connections = { admin = { wire = { envelope = \"comline.call@3\" handshake = \"comline.handshake@2\" } } }\n";
+    let sets = sets_of(config, &[("api.ids", "@connection = admin\nprotocol Ops {\n    function restart();\n}\n")]);
+    assert_eq!(sets[0].envelope, "comline.call@3");
+    assert_eq!(sets[0].handshake.name, "comline.handshake@2");
+}
+
+#[test]
+fn a_member_keeps_the_policies_it_writes() {
+    let schema = "@connection = admin\n@handshake = { name = \"comline.handshake@2\", scope = \"protocol\" }\n\
+                  protocol Ops {\n    function restart();\n}\n\n\
+                  @connection = admin\nprotocol Health {\n    function ping();\n}\n";
+    let sets = sets_of("", &[("api.ids", schema)]);
+    let [ops, health] = sets[0].members.as_slice() else { panic!("{sets:?}") };
+    assert_eq!(ops.handshake.param("scope"), Some("protocol"));
+    assert_eq!(health.handshake, sets[0].handshake);
+}
+
+#[test]
+fn a_package_without_sets_says_it_has_none() {
+    assert_eq!(sets_of("", &[("api.ids", "protocol Ops {\n    function restart();\n}\n")]), []);
+}
+
+const OPS: &str = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
+const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const WARN: &str = "handshake = { name = \"comline.handshake@2\" same_version_differs = \"warn\" }";
+
+/// `connections` with one set, `admin`: its own `wire`, and what is beside it.
+fn admin(wire: &str, beside: &str) -> String {
+    format!("connections = {{ admin = {{ wire = {{ {wire} }} {beside} }} }}\n")
+}
+
+/// The codes of the warnings a package that builds has.
+fn warnings_of(config: &str, schema: &str) -> Vec<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), config, schema);
+    let context = compile_package(tmp.path()).unwrap_or_else(|e| panic!("{config}: {e:?}"));
+    let schemas = context.schema_contexts.iter();
+    schemas.flat_map(|s| s.borrow().warnings.borrow().iter().map(|w| w.code.id.to_string()).collect::<Vec<_>>()).collect()
+}
+
+/// What the package's `wire` can't give up in silence, a set's can't either
+/// (core#444).
+#[test]
+fn what_a_sets_own_wire_gives_up_needs_a_reason_beside_it() {
+    let error = error_of(&format!("{ALLOW}{}", admin(WARN, "")), OPS).expect("it has no reason");
+    assert!(error.contains("unverified::missing-marker"), "{error}");
+    assert!(error.contains("set `admin`'s own `wire` gives up version honesty"), "{error}");
+    assert!(error.contains("same_version_differs = warn"), "{error}");
+
+    for reason in ["unverified = \"the console is redeployed first\"", "unverified = { version_honesty = \"redeployed first\" }"] {
+        let config = format!("{ALLOW}{}", admin(WARN, reason));
+        assert_eq!(warnings_of(&config, OPS), ["unverified::version-honesty"], "{reason}");
+    }
+}
+
+/// The reason goes beside the set, whose setting it is about: one on a member
+/// or for the package is about something else.
+#[test]
+fn only_the_sets_own_reason_covers_its_wire() {
+    let marked = format!("@unverified = \"trusted\"\n{OPS}");
+    let package = "unverified = \"trusted\"\n";
+    for (config, schema) in [("", marked.as_str()), (package, OPS)] {
+        let error = error_of(&format!("{ALLOW}{config}{}", admin(WARN, "")), schema).expect("the set has no reason");
+        assert!(error.contains("unverified::missing-marker"), "{error}");
+        assert!(error.contains("set `admin`'s own `wire`"), "{error}");
+    }
+}
+
+/// What a set takes from the package's `wire` is the package's to acknowledge.
+#[test]
+fn what_a_set_takes_from_the_package_is_the_packages() {
+    let wire = format!("{ALLOW}wire = {{ {WARN} }}\n");
+    let set = admin("format = \"json@1\"", "");
+    let error = error_of(&format!("{wire}{set}"), OPS).expect("the package has no reason");
+    assert!(error.contains("protocol `Ops` gives up version honesty"), "{error}");
+    assert!(!error.contains("set `admin`"), "{error}");
+    let warnings = warnings_of(&format!("{wire}unverified = \"redeployed first\"\n{set}"), OPS);
+    assert_eq!(warnings, ["unverified::version-honesty"]);
+}
+
+#[test]
+fn a_sets_reason_is_held_to_the_packages_gate_and_strict_mode() {
+    let plain = admin(WARN, "unverified = \"redeployed first\"");
+    let error = error_of(&plain, OPS).expect("it isn't allowed");
+    assert!(error.contains("annotations.unverified.allowed"), "{error}");
+    assert!(error.contains("connections.admin.unverified"), "{error}");
+
+    let strict = "settings = { annotations = { unverified = { allowed = true strict = true } } }\n";
+    let error = error_of(&format!("{strict}{plain}"), OPS).expect("it isn't keyed");
+    assert!(error.contains("unverified::strict-keyed"), "{error}");
+    assert!(error.contains("version_honesty = \"redeployed first\""), "{error}");
+    let keyed = admin(WARN, "unverified = { version_honesty = \"redeployed first\" }");
+    assert!(error_of(&format!("{strict}{keyed}"), OPS).is_none());
+}
+
+#[test]
+fn a_sets_reasons_have_to_be_about_what_it_gives_up() {
+    let with = |wire: &str, reasons: &str| format!("{ALLOW}{}", admin(wire, &format!("unverified = {reasons}")));
+    for (reasons, code) in [
+        ("{ schema_agreement = \"by contract\" }", "unverified::missing-guarantee"),
+        ("{ version_honesty = \"\" }", "unverified::missing-reason"),
+        ("\"\"", "unverified::missing-reason"),
+        ("{ version_honest = \"by contract\" }", "unverified::unknown-guarantee"),
+        ("{ version_honesty = \"by contract\" bounded_size = \"small\" }", "unverified::wrong-scope"),
+    ] {
+        let error = error_of(&with(WARN, reasons), OPS).unwrap_or_else(|| panic!("{reasons} built"));
+        assert!(error.contains(code), "{reasons}: {error}");
+    }
+    let extra = "{ version_honesty = \"by contract\" schema_agreement = \"by contract\" }";
+    assert_eq!(warnings_of(&with(WARN, extra), OPS), ["unverified::not-given-up", "unverified::version-honesty"]);
+    let json = "format = \"json@1\"";
+    assert_eq!(warnings_of(&with(json, "\"by contract\""), OPS), ["unverified::nothing-given-up"]);
+    assert_eq!(warnings_of(&with(json, "{ version_honesty = \"by contract\" }"), OPS), ["unverified::not-given-up"]);
+}
+
+/// A custom format or envelope without vectors, and a custom handshake that
+/// doesn't establish agreement, in a set's own wire.
+#[test]
+fn a_custom_wire_entry_of_a_set_is_judged_as_the_packages_is() {
+    let fact = |name: &str, value: &str| format!(r#""{name}": {{ "value": "{value}", "proven_by": [] }}"#);
+    let envelope = [
+        fact("calls", "by_id"),
+        fact("directions", "both"),
+        fact("errors", "by_ordinal"),
+        fact("payload", "opaque"),
+        fact("protocol", "named"),
+    ]
+    .join(", ");
+    let handshake = fact("schema_comparison", "per_protocol");
+    let format = [
+        fact("struct_fields", "by_name"),
+        fact("unknown_field", "ignored"),
+        fact("missing_optional", "absent"),
+        fact("enum_variants", "by_name"),
+        fact("unknown_variant", "rejected"),
+        fact("integer_width", "by_value"),
+        fact("output", "bytes"),
+    ]
+    .join(", ");
+    for (kind, facts, gives_up) in [
+        ("format", format, "wire conformance"),
+        ("envelope", envelope, "wire conformance"),
+        ("handshake", handshake, "schema agreement and wire agreement"),
+    ] {
+        let config = |beside: &str| {
+            format!(
+                "{ALLOW}wire = {{ declares = {{ \"com.acme.own@1\" = {{ kind = \"{kind}\" profile = \"own.json\" }} }} }}\n{}",
+                admin(&format!("{kind} = \"com.acme.own@1\""), beside)
+            )
+        };
+        let build = |beside: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            write(tmp.path(), &config(beside), OPS);
+            let profile = format!(r#"{{ "name": "com.acme.own@1", "kind": "{kind}", "facts": {{ {facts} }} }}"#);
+            std::fs::write(tmp.path().join("own.json"), profile).unwrap();
+            compile_package(tmp.path()).err().map(|e| format!("{e:?}"))
+        };
+        let error = build("").unwrap_or_else(|| panic!("the {kind} built"));
+        assert!(error.contains("unverified::missing-marker"), "{kind}: {error}");
+        assert!(error.contains(&format!("set `admin`'s own `wire` gives up {gives_up}")), "{kind}: {error}");
+        assert_eq!(build("unverified = \"ours\""), None, "{kind}");
+    }
+}
+
+/// Neither the sets nor their reasons are in the frozen IR (core#302).
+#[test]
+fn a_sets_reason_is_not_frozen() {
+    let frozen = |config: &str, schema: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), config, schema);
+        let context = compile_package(tmp.path()).unwrap();
+        let units = context.schema_contexts[0].borrow().frozen_schema.borrow().clone();
+        (units, context.config_frozen)
+    };
+    let handshake = "wire = { handshake = \"comline.handshake@2\" }\n";
+    let set = admin(WARN, "unverified = \"redeployed first\"");
+    assert_eq!(
+        format!("{:?}", frozen(&format!("{ALLOW}{handshake}{set}"), OPS)),
+        format!("{:?}", frozen(&format!("{ALLOW}{handshake}"), OPS)),
+    );
 }

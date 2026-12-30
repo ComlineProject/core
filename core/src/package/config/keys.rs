@@ -283,7 +283,7 @@ mod reader_tests {
             let mut found = vec![];
             dictionaries(key.key, &key.value, &mut found);
             for path in found {
-                if path == "unverified" {
+                if path.rsplit('.').next() == Some("unverified") {
                     continue;
                 }
                 closed += 1;

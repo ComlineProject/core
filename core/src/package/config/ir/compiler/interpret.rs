@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 // Crate Uses
-use crate::diagnostics::{render, render_each};
+use crate::diagnostics::{render, render_each, Diagnostic};
 use crate::package::config::ir::context::ProjectContext;
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::compiler::alias_resolution::check_aliases;
@@ -74,15 +74,32 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     // in the frozen IR (core#302).
     let connection_table = package_connections(project_context)?;
     check_connection_wire_declared(project_context, &connection_table)?;
-    let connection_findings = connection_sets::check(
-        &own_protocols,
-        &connection_sets::Package {
-            wire: &wire,
-            table: &connection_table,
-            schemas: &own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect::<Vec<_>>(),
-            wire_entries: &crate::schema::ir::unverified::WireEntries::of(project_context),
-        },
-    );
+    let own_namespaces_in_order: Vec<Vec<String>> = own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect();
+    let wire_entries = crate::schema::ir::unverified::WireEntries::of(project_context);
+    let connection_package = connection_sets::Package {
+        wire: &wire,
+        table: &connection_table,
+        schemas: &own_namespaces_in_order,
+        wire_entries: &wire_entries,
+    };
+    let connection_findings = connection_sets::check(&own_protocols, &connection_package);
+    // A finding fails the build below; without one, they're what generated
+    // code has a connection for.
+    if connection_findings.is_empty() {
+        let sets = connection_sets::resolve(&own_protocols, &connection_package, own_format.as_deref());
+        *project_context.connection_sets.borrow_mut() = Some(sets);
+    }
+    // What the sets' own wires give up, acknowledged beside each. The sets as a
+    // whole come first: a wire no set can have is refused as that alone.
+    let mut set_warnings = vec![];
+    if connection_findings.is_empty() {
+        let (errors, warnings) = check_sets_unverified(&connection_table, &wire_entries, &own_settings);
+        if !errors.is_empty() {
+            let rendered = render_each(&errors, "config.idp", "");
+            schema_errors.push(format!("config.idp's `connections` is invalid:\n{}", rendered.join("\n\n")));
+        }
+        set_warnings = warnings;
+    }
     for (schema, findings) in connection_findings_by_schema(&connection_findings) {
         match schema {
             Some(index) => {
@@ -351,6 +368,16 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         }
     }
 
+    // The warnings about the sets' own wires, on the first schema the package
+    // compiled, as they have no schema of their own to be on.
+    if let (Some(first), false) = (&first_own, set_warnings.is_empty()) {
+        let frozen = first.borrow().frozen_schema.borrow().clone().unwrap_or_default();
+        let (warnings, fatal) =
+            resolve_diagnostic_overrides(&frozen, set_warnings, &own_settings, &package_settings_spans);
+        first.borrow().warnings.borrow_mut().extend(warnings);
+        schema_errors.extend(render_each(&fatal, "config.idp", ""));
+    }
+
     // The package's `unverified` lists what none of its protocols give up
     // through its settings: a warning, on the first schema it compiled, as it
     // has no schema of its own to be on.
@@ -475,6 +502,39 @@ fn check_package_unverified(
         return Ok(());
     }
     bail!("config.idp's `unverified` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"))
+}
+
+/// What each connection set's own wire gives up, against the `unverified` beside
+/// it: the errors, then the warnings. It is held to what the package's own is,
+/// the gate and strict mode with it.
+fn check_sets_unverified(
+    table: &[(String, crate::package::config::ir::interpreter::freezing::SetWire)],
+    wire_entries: &crate::schema::ir::unverified::WireEntries,
+    package_settings: &crate::settings::SettingsDict,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    use crate::schema::ir::compiler::{settings::enforcement::check_package_annotation, strict};
+
+    let (mut errors, mut warnings) = (vec![], vec![]);
+    for (set, wire) in table {
+        let causes = crate::schema::ir::unverified::set_causes(wire, wire_entries);
+        if let Some(reasons) = &wire.unverified {
+            let key = format!("connections.{set}.unverified");
+            let label = format!("config.idp's `{key}` is held to the same gate as `@unverified`");
+            let spans = crate::settings::SettingsSpans::default();
+            errors.extend(
+                check_package_annotation("unverified", package_settings, &spans, &label).err().unwrap_or_default(),
+            );
+            if strict::package_strict(package_settings) && !causes.is_empty() {
+                let mut covered: Vec<_> = causes.iter().map(|(guarantee, _)| *guarantee).collect();
+                covered.dedup();
+                errors.extend(strict::check_config_keyed(&key, reasons, &covered));
+            }
+        }
+        let (wrong, noted) = validation::validator::check_set_unverified(set, &causes, wire.unverified.as_ref());
+        errors.extend(wrong);
+        warnings.extend(noted);
+    }
+    (errors, warnings)
 }
 
 /// What a schema knows of `name`, a name its frozen units use, that another

@@ -1615,6 +1615,19 @@ fn check_reasons(
     listed
 }
 
+/// The code of the warning that says `guarantee` is given up.
+fn given_up_code(guarantee: crate::schema::ir::frozen::unit::Guarantee) -> DiagnosticCode {
+    use crate::schema::ir::frozen::unit::Guarantee;
+
+    match guarantee {
+        Guarantee::SchemaAgreement => UNVERIFIED_SCHEMA_AGREEMENT,
+        Guarantee::WireAgreement => UNVERIFIED_WIRE_AGREEMENT,
+        Guarantee::WireConformance => UNVERIFIED_WIRE_CONFORMANCE,
+        Guarantee::VersionHonesty => UNVERIFIED_VERSION_HONESTY,
+        Guarantee::BoundedSize => UNVERIFIED_BOUNDED_SIZE,
+    }
+}
+
 /// One informational warning for each guarantee a protocol gives up, each
 /// with a code of its own.
 fn give_up_warnings(
@@ -1629,13 +1642,7 @@ fn give_up_warnings(
     use crate::schema::ir::unverified::chain::{text, Chain};
 
     for guarantee in given_up.iter().copied() {
-        let code = match guarantee {
-            Guarantee::SchemaAgreement => UNVERIFIED_SCHEMA_AGREEMENT,
-            Guarantee::WireAgreement => UNVERIFIED_WIRE_AGREEMENT,
-            Guarantee::WireConformance => UNVERIFIED_WIRE_CONFORMANCE,
-            Guarantee::VersionHonesty => UNVERIFIED_VERSION_HONESTY,
-            Guarantee::BoundedSize => UNVERIFIED_BOUNDED_SIZE,
-        };
+        let code = given_up_code(guarantee);
         // Where the build knows the chains to the cause, the warning says
         // what it is and through how many chains, and shows them (core#314).
         let held: Vec<&Chain> = match chains {
@@ -1713,6 +1720,96 @@ pub fn check_package_unverified_used(
             .with_help(format!("remove `{}` from `unverified`", guarantee.name()))
         })
         .collect()
+}
+
+/// The connection set `set`'s own wire, which gives up `causes`
+/// ([`unverified::set_causes`](crate::schema::ir::unverified::set_causes)),
+/// against its `unverified`: the errors, then the warnings. As for a protocol,
+/// everything given up needs a reason and each guarantee given up is a warning,
+/// as is a reason for one that isn't.
+pub fn check_set_unverified(
+    set: &str,
+    causes: &[(crate::schema::ir::frozen::unit::Guarantee, String)],
+    acknowledged: Option<&ConfigValue>,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    use crate::schema::ir::frozen::unit::Guarantee;
+    use crate::schema::ir::unverified;
+
+    let (mut errors, mut warnings) = (vec![], vec![]);
+    let mut given_up: Vec<Guarantee> = causes.iter().map(|(g, _)| *g).collect();
+    given_up.dedup();
+    let why = |guarantees: &[Guarantee]| {
+        let mut why: Vec<&str> = vec![];
+        for (_, cause) in causes.iter().filter(|(g, _)| guarantees.contains(g)) {
+            if !why.contains(&cause.as_str()) {
+                why.push(cause);
+            }
+        }
+        why.join("; ")
+    };
+    let at = format!("`connections.{set}.unverified`");
+
+    match acknowledged {
+        None if given_up.is_empty() => {}
+        None => errors.push(
+            Diagnostic::new(
+                UNVERIFIED_MISSING_MARKER,
+                format!(
+                    "set `{set}`'s own `wire` gives up {} ({}) without `unverified`",
+                    unverified::describe(&given_up),
+                    why(&given_up)
+                ),
+            )
+            .with_help(format!(
+                "say why beside the set's `wire`, `connections = {{ {set} = {{ unverified = \"...\" }} }}`, and \
+                 allow it in settings (`annotations.unverified.allowed = true`)"
+            )),
+        ),
+        Some(reasons) => {
+            let listed = check_reasons(reasons, comline_catalog::Scope::Package, &at, None, &mut errors);
+            if let ConfigValue::Dict(_) = reasons {
+                for guarantee in given_up.iter().filter(|g| !listed.contains(g)) {
+                    errors.push(
+                        Diagnostic::new(
+                            UNVERIFIED_MISSING_GUARANTEE,
+                            format!(
+                                "set `{set}`'s own `wire` gives up {} ({}) but {at} doesn't say why",
+                                guarantee.describe(),
+                                why(&[*guarantee])
+                            ),
+                        )
+                        .with_help(format!("add `{} = \"...\"` to {at}", guarantee.name())),
+                    );
+                }
+            }
+            let allowed = |g: &&Guarantee| g.entry().allows_scope(comline_catalog::Scope::Package);
+            for guarantee in listed.iter().filter(allowed).filter(|g| !given_up.contains(g)) {
+                warnings.push(
+                    Diagnostic::new(
+                        UNVERIFIED_NOT_GIVEN_UP,
+                        format!("{at} lists `{}`, which the set's own `wire` doesn't give up", guarantee.name()),
+                    )
+                    .with_help(format!("remove `{}` from {at}", guarantee.name())),
+                );
+            }
+            if given_up.is_empty() && listed.is_empty() {
+                warnings.push(
+                    Diagnostic::new(
+                        UNVERIFIED_NOTHING_GIVEN_UP,
+                        format!("{at} acknowledges nothing: the set's own `wire` gives nothing up"),
+                    )
+                    .with_help(format!("remove {at}")),
+                );
+            }
+        }
+    }
+    warnings.extend(given_up.iter().map(|guarantee| {
+        Diagnostic::new(
+            given_up_code(*guarantee),
+            format!("set `{set}` is unverified: {} isn't established ({})", guarantee.describe(), why(&[*guarantee])),
+        )
+    }));
+    (errors, warnings)
 }
 
 /// `@provider` and `@consumer`: if both are written they have to be

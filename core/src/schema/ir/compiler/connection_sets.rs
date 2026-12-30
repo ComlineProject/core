@@ -7,9 +7,12 @@
 //! **Not frozen.** `@connection` is read here, from the source, and
 //! `annotation_units` leaves it out of the frozen IR, so a package hashes the
 //! same with the annotation as without it. Set membership enters the IR, with
-//! the version rules that go with it, in core#302. The permission to write it
-//! (`annotations.connection.allowed`) is still the settings gate's:
-//! [`with_gate_units`] hands it the annotation without freezing it.
+//! the version rules that go with it, in core#302. Until then [`resolve`]'s
+//! sets are kept beside the compiled package
+//! (`ProjectContext::connection_sets`), which a stored version doesn't have.
+//! The permission to write it (`annotations.connection.allowed`) is still the
+//! settings gate's: [`with_gate_units`] hands it the annotation without
+//! freezing it.
 //!
 //! **What a set needs of its wire is read from its facts**, never from
 //! their names. A handshake has to state `schema_comparison = per_protocol`
@@ -26,7 +29,7 @@
 //! envelope says whether a frame is a request or a reply (`directions = both`)
 //! can share a transport with others; lockstep `comline.call@1` can't.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use comline_catalog::fact;
 
@@ -41,7 +44,7 @@ use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
-use crate::schema::ir::unverified::{envelope_fact, WireEntries};
+use crate::schema::ir::unverified::{default_format, envelope_fact, WireEntries};
 
 const UNASSIGNED: DiagnosticCode = DiagnosticCode::error("connection::unassigned");
 const NOT_ON_A_CONNECTION: DiagnosticCode =
@@ -155,6 +158,32 @@ pub struct Package<'a> {
     pub schemas: &'a [Vec<String>],
     /// The wire entries a name can be declared by.
     pub wire_entries: &'a WireEntries<'a>,
+}
+
+/// A set as a package that passed [`check`] has it: who is in it, and the wire
+/// it runs on. What generated code needs to know of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionSet {
+    pub name: String,
+    /// Its protocols, in the package's schema and declaration order.
+    pub members: Vec<Member>,
+    /// Its format: its own, else the package's, else its envelope's default.
+    pub format: String,
+    /// Its envelope: its own, else the package's.
+    pub envelope: String,
+    /// Its handshake: its own, else the package's.
+    pub handshake: HandshakeValue,
+}
+
+/// A protocol of a [`ConnectionSet`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// The schema that declares it (`["shop", "admin"]`).
+    pub namespace: Vec<String>,
+    pub name: String,
+    /// The handshake it runs in this set: the one it writes, else the set's.
+    /// Its name and wire parameters are the set's; its policies may not be.
+    pub handshake: HandshakeValue,
 }
 
 /// `@connection`'s value: a bare name, or a list of bare names.
@@ -325,23 +354,36 @@ impl std::fmt::Display for Entry {
     }
 }
 
-/// The wire entries of `set`, each with whose it is: the set's own, or the
-/// package's `wire` or `handshake`, or its default.
-fn effective(set: &str, package: &Package) -> [(Entry, &'static str); 2] {
-    const OWN: &str = "the set's own, in `connections`";
-    const PACKAGE: &str = "the package's";
+const OWN: &str = "the set's own, in `connections`";
+const PACKAGE: &str = "the package's";
 
-    let stated = package.table.iter().find(|(name, _)| name == set).map(|(_, wire_entries)| wire_entries);
-    let envelope = match stated.and_then(|s| s.envelope.as_ref()) {
+/// What `connections` states for `set`, if it has an entry.
+fn stated<'a>(set: &str, package: &Package<'a>) -> Option<&'a SetWire> {
+    package.table.iter().find(|(name, _)| name == set).map(|(_, wire)| wire)
+}
+
+/// The envelope of `set`, and whose it is: the set's own, or the package's.
+fn effective_envelope<'a>(set: &str, package: &Package<'a>) -> (&'a str, &'static str) {
+    match stated(set, package).and_then(|s| s.envelope.as_deref()) {
         Some(envelope) => (envelope, OWN),
         None => (&package.wire.envelope, PACKAGE),
-    };
-    let (name, params, whose) = match stated.and_then(|s| s.handshake.as_ref()) {
+    }
+}
+
+/// The handshake of `set`, and whose it is: the set's own, or the package's.
+fn effective_handshake(set: &str, package: &Package) -> (HandshakeValue, &'static str) {
+    let (name, params, whose) = match stated(set, package).and_then(|s| s.handshake.as_ref()) {
         Some((name, params)) => (name, params, OWN),
         None => (&package.wire.handshake, &package.wire.handshake_params, PACKAGE),
     };
-    let handshake = HandshakeValue::with(name, params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-    [(Entry::Envelope(envelope.0.clone()), envelope.1), (Entry::Handshake(handshake), whose)]
+    (HandshakeValue::with(name, params.iter().map(|(k, v)| (k.as_str(), v.as_str()))), whose)
+}
+
+/// The wire entries of `set` that are checked, each with whose it is.
+fn effective(set: &str, package: &Package) -> [(Entry, &'static str); 2] {
+    let (envelope, envelope_whose) = effective_envelope(set, package);
+    let (handshake, handshake_whose) = effective_handshake(set, package);
+    [(Entry::Envelope(envelope.to_string()), envelope_whose), (Entry::Handshake(handshake), handshake_whose)]
 }
 
 /// Why `name` can't be a set's envelope, from its facts, or `None` if it can.
@@ -483,6 +525,44 @@ fn own_envelope(protocol: &Protocol, package: &Package) -> Option<String> {
 
 fn own_handshake(protocol: &Protocol) -> Option<HandshakeValue> {
     property(&protocol.parameters, "handshake").and_then(HandshakeValue::of)
+}
+
+/// The package's sets, by name, whatever order its schemas mention them in.
+/// None without `@connection`. For a package [`check`] finds nothing wrong
+/// with: of one it does, this says what it can. `format` is the package's
+/// `wire.format`, where it states one.
+pub fn resolve(protocols: &[Protocol], package: &Package, format: Option<&str>) -> Vec<ConnectionSet> {
+    let mut sets: BTreeMap<&str, Vec<&Protocol>> = BTreeMap::new();
+    for protocol in protocols {
+        let Some(Reading::Sets(names)) = &protocol.connection else { continue };
+        for name in names.iter().map(|n| n.text.as_str()).collect::<BTreeSet<_>>() {
+            sets.entry(name).or_default().push(protocol);
+        }
+    }
+    sets.into_iter()
+        .map(|(set, protocols)| {
+            let (envelope, _) = effective_envelope(set, package);
+            let (handshake, _) = effective_handshake(set, package);
+            let format = stated(set, package)
+                .and_then(|s| s.format.as_deref())
+                .or(format)
+                .unwrap_or_else(|| default_format(envelope, package.wire_entries));
+            ConnectionSet {
+                name: set.to_string(),
+                members: protocols
+                    .into_iter()
+                    .map(|p| Member {
+                        namespace: package.schemas[p.schema].clone(),
+                        name: p.name.clone(),
+                        handshake: own_handshake(p).unwrap_or_else(|| handshake.clone()),
+                    })
+                    .collect(),
+                format: format.to_string(),
+                envelope: envelope.to_string(),
+                handshake,
+            }
+        })
+        .collect()
 }
 
 /// Every error of the package's connection sets, none stopping the rest:
