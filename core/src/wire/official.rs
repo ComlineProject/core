@@ -28,9 +28,11 @@ use super::WireKind;
 use crate::config_value::{canonicalize, StrVariant, ValueType};
 use crate::package::config::ir::frozen::FrozenUnit;
 
+// External Uses
+use comline_core_stdlib::OFFICIAL;
 
 /// The official package's name, as its `config.idp` declares it.
-pub const PACKAGE: &str = "comline";
+pub const PACKAGE: &str = OFFICIAL.name;
 
 /// A declared official name's other spellings, from the catalog: `None` when
 /// the declared name is its only one. The canonical spelling is the
@@ -72,7 +74,7 @@ fn freeze() -> Vec<FrozenUnit> {
     use crate::package::config::manifest::Manifest;
 
     let mut context = crate::package::config::ir::interpreter::ProjectInterpreter::from_config_source(
-        comline_core_stdlib::OFFICIAL_MANIFEST,
+        OFFICIAL.manifest,
     )
     .unwrap_or_else(|e| panic!("the official wire entries package doesn't parse: {e}"));
     context.origin = Origin::Official;
@@ -136,9 +138,8 @@ pub fn profile(kind: WireKind, written: &str) -> Option<&'static super::Profile>
         super::declared(units())
             .map(|(name, kind)| {
                 let path = format!("profiles/{name}.json");
-                let (_, contents) = comline_core_stdlib::OFFICIAL_PROFILES
-                    .iter()
-                    .find(|(p, _)| *p == path)
+                let contents = OFFICIAL
+                    .profile(&path)
                     .unwrap_or_else(|| panic!("no embedded profile for `{name}`"));
                 let profile = super::Profile::parse(contents.as_bytes())
                     .unwrap_or_else(|e| panic!("`{name}`'s profile doesn't load: {e}"));
@@ -354,10 +355,7 @@ mod tests {
         // checks; and the hash is of the embedded bytes.
         for unit in units() {
             let FrozenUnit::WireDeclaration { name, profile_hash, .. } = unit else { unreachable!() };
-            let (_, contents) = comline_core_stdlib::OFFICIAL_PROFILES
-                .iter()
-                .find(|(path, _)| *path == format!("profiles/{name}.json"))
-                .unwrap();
+            let contents = OFFICIAL.profile(&format!("profiles/{name}.json")).unwrap();
             assert_eq!(*profile_hash, blake3::hash(contents.as_bytes()).to_hex().to_string());
         }
     }

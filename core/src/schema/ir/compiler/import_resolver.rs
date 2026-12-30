@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crate::package::config::dependency::DependencyConfig;
 use crate::package::config::ir::context::ProjectContext;
-use crate::package::stdlib;
+use crate::package::embedded::STD;
 use crate::schema::idl::grammar::{Const, Declaration, Type, UsePath};
 use crate::schema::ir::compiler::references::{declaration_of, Scope};
 use crate::schema::ir::context::SchemaContext;
@@ -113,7 +113,7 @@ pub(crate) fn own_path(
         DependencyConfig::parse_dependencies(&project_context.config.assignments)
             .is_ok_and(|dependencies| dependencies.contains_key(&path[0]))
     };
-    if path[0] == stdlib::NAMESPACE || leads_to_one(true) || named() {
+    if path[0] == STD.name || leads_to_one(true) || named() {
         return [vec![PACKAGE.to_string()], path].concat();
     }
     path
@@ -467,13 +467,14 @@ pub fn declared_symbol_names(schema_context: &SchemaContext) -> Vec<String> {
 /// The error for a `std::` path no std schema matches, with the closest std
 /// namespace when there's one (`std::htp::Request` → `std::http`).
 fn unknown_std_path(path: &[String]) -> String {
-    if stdlib::config_schemas().any(|(namespace, _)| path.starts_with(&namespace)) {
+    if STD.config_schemas().any(|(namespace, _)| path.starts_with(&namespace)) {
         return format!("'{}' is for `config.idp` to name: it's never sent, so a schema can't use it", path.join("::"));
     }
 
     let mut context = format!("std has no schema matching '{}'", path.join("::"));
     let written = path.iter().take(2).cloned().collect::<Vec<_>>().join("::");
-    let namespaces: BTreeSet<String> = stdlib::schemas()
+    let namespaces: BTreeSet<String> = STD
+        .schemas()
         .map(|(namespace, _)| namespace.iter().take(2).cloned().collect::<Vec<_>>().join("::"))
         .collect();
     if let Some(suggestion) = closest(&written, namespaces.iter().map(String::as_str)) {
@@ -517,7 +518,7 @@ pub(crate) fn is_namespace(
     parts: &[String],
 ) -> bool {
     if let [only] = parts {
-        if only == stdlib::NAMESPACE || dependencies.contains(only) {
+        if only == STD.name || dependencies.contains(only) {
             return true;
         }
     }
@@ -590,7 +591,7 @@ fn path_out_of_the_package(
             "no schema in this package matches '{PACKAGE}::{path}'"
         ))
         .with_span(span);
-    let named = there[0] == stdlib::NAMESPACE || dependencies.contains(&there[0]);
+    let named = there[0] == STD.name || dependencies.contains(&there[0]);
     let found = is_namespace(project_context, dependencies, there)
         || project_context
             .find_schema_by_import_namespace_parts(there)
@@ -652,7 +653,7 @@ fn own_path_fix(
 /// another package: those reach the package's own.
 ///
 /// A `std::` path is checked like any other: the build merges the std
-/// schemas a package imports (see `package::stdlib`), and one that no std
+/// schemas a package imports (see `package::embedded`), and one that no std
 /// schema matches gets a suggestion from std's namespaces.
 ///
 /// A declared dependency with no schemas in this project is an unresolved
@@ -680,7 +681,7 @@ pub fn check_imports(
 
     if current_namespace
         .first()
-        .is_some_and(|first| dependencies.contains(first) || first == stdlib::NAMESPACE)
+        .is_some_and(|first| dependencies.contains(first) || first == STD.name)
     {
         return Ok(());
     }
@@ -745,14 +746,14 @@ pub fn check_imports(
                 && is_namespace(project_context, &dependencies, &target.resolved.absolute_namespace)
             {
                 if let Some(written) = absolute_first_segment(&use_stmt.path) {
-                    if written != stdlib::NAMESPACE && !dependencies.contains(written) {
+                    if written != STD.name && !dependencies.contains(written) {
                         errors.push(bare_own_schema_path(&use_stmt.path, written, decl.span, source.as_deref()));
                     }
                 }
                 continue;
             }
 
-            if first == stdlib::NAMESPACE {
+            if first == STD.name {
                 errors.push(unresolved(unknown_std_path(&target.resolved.absolute_namespace)));
                 continue;
             }
@@ -770,7 +771,7 @@ pub fn check_imports(
                     // dependency's name and `std` are absolute as they are.
                     let own = top_level.contains(&suggestion)
                         && !dependencies.contains(&suggestion)
-                        && suggestion != stdlib::NAMESPACE
+                        && suggestion != STD.name
                         && absolute_first_segment(&use_stmt.path) == Some(first);
                     if own {
                         let written = written_path(&use_stmt.path);
@@ -816,7 +817,7 @@ pub fn check_imports(
         // reaches one of the package's own schemas: those are only reached
         // through `package::`, `parent::` or `self::`.
         if let Some(written) = absolute_first_segment(&use_stmt.path) {
-            if written != stdlib::NAMESPACE && !dependencies.contains(written) {
+            if written != STD.name && !dependencies.contains(written) {
                 errors.push(bare_own_schema_path(&use_stmt.path, written, decl.span, source.as_deref()));
                 continue;
             }

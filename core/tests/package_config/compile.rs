@@ -214,9 +214,9 @@ fn a_publish_registry_freezes_its_address_and_the_kind_it_says() {
 fn a_registry_std_names_freezes_as_its_name() {
     use comline_core::package::config::ir::frozen::{PublishRegistry, RegistryKind};
     use comline_core::config_value::ItemKind;
-    use comline_core::package::stdlib;
+    use comline_core::package::config::manifest::items;
 
-    let names: Vec<String> = stdlib::items(ItemKind::Registry).map(|item| item.path.clone()).collect();
+    let names: Vec<String> = items::of_kind(ItemKind::Registry).map(|item| item.path.clone()).collect();
     assert!(names.iter().any(|n| n == "std::publish::MAINSTREAM_REGISTRY"), "{names:?}");
     for name in names {
         let expected = PublishRegistry { kind: RegistryKind::RegistryServer, uri: name.clone() };

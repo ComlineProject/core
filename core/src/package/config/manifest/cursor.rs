@@ -8,10 +8,10 @@
 //! Inside `settings` there's no answer: its keys are the settings registry's
 //! ([`crate::settings::keys`]).
 
+use super::items::{self, Item};
 use super::read::{FromConfig, Span};
 use super::Manifest;
 use crate::config_value::{dict_keys, DictKey, ItemKind, ValueType};
-use crate::package::stdlib::{self, Item};
 use crate::wire::official;
 
 /// Where a cursor is.
@@ -159,7 +159,7 @@ pub fn subject(source: &str, offset: usize) -> Option<(Span, Subject)> {
     if cursor.in_value {
         let item = [ItemKind::Registry, ItemKind::Settings]
             .into_iter()
-            .flat_map(stdlib::items)
+            .flat_map(items::of_kind)
             .find(|item| item.path == word)?;
         return Some((cursor.span, Subject::Item(item)));
     }
@@ -238,7 +238,7 @@ fn values_of(ty: &ValueType) -> Vec<Suggestion> {
             .iter()
             .map(|scheme| Suggestion { kind: SuggestionKind::Scheme, ..quoted(scheme) })
             .collect(),
-        ValueType::Ref(kind) => stdlib::items(*kind)
+        ValueType::Ref(kind) => items::of_kind(*kind)
             .map(|item| Suggestion {
                 kind: SuggestionKind::Item(*kind),
                 summary: kind.describe().to_string(),

@@ -22,6 +22,7 @@ use crate::wire::{self, Profile};
 
 // External Uses
 use comline_catalog::fact;
+use comline_core_stdlib::OFFICIAL;
 use rust_sitter::Spanned;
 
 pub const INVALID_SETTINGS: DiagnosticCode = DiagnosticCode::error("config::invalid-settings");
@@ -278,7 +279,8 @@ impl ProfileRoot<'_> {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
         match self {
             ProfileRoot::Dir(dir) => std::fs::read(dir.join(path)),
-            ProfileRoot::Official => comline_core_stdlib::OFFICIAL_PROFILES
+            ProfileRoot::Official => OFFICIAL
+                .profiles
                 .iter()
                 .find(|(embedded, _)| Path::new(embedded) == path)
                 .map(|(_, contents)| contents.as_bytes().to_vec())

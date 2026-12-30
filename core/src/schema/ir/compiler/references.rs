@@ -53,7 +53,7 @@ use std::rc::Rc;
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Fix};
 use crate::package::config::dependency::DependencyConfig;
 use crate::package::config::ir::context::ProjectContext;
-use crate::package::stdlib;
+use crate::package::embedded::STD;
 use crate::schema::idl::annotations;
 use crate::schema::idl::grammar::{
     Annotation, AnnotationCall, AnnotationValue, Declaration, Expression, Field, SizeValue, Throws,
@@ -516,7 +516,7 @@ impl<'p> Scope<'p> {
             DependencyConfig::parse_dependencies(&project.config.assignments)
                 .map(|deps| deps.into_keys().collect())
                 .unwrap_or_default();
-        roots.insert(stdlib::NAMESPACE.to_string());
+        roots.insert(STD.name.to_string());
         let mut scope = Scope {
             declarations,
             namespace: namespace.to_vec(),
@@ -649,8 +649,8 @@ impl<'p> Scope<'p> {
             return (!unread).then(|| declaration_of(&schema.declarations, name).is_some());
         }
         let unmerged = match namespace.first() {
-            Some(root) if root == stdlib::NAMESPACE => {
-                stdlib::schemas().any(|(std, _)| std == namespace)
+            Some(root) if root == STD.name => {
+                STD.schemas().any(|(std, _)| std == namespace)
             }
             Some(root) if self.roots.contains(root) => {
                 let schemas = &self.project.schema_contexts;
@@ -1071,7 +1071,7 @@ impl<'p> Scope<'p> {
         }
         if found.is_empty() {
             found.extend(
-                stdlib::schemas()
+                STD.schemas()
                     .filter(|(namespace, source)| ends(namespace) && source.contains(name))
                     .filter(|(_, source)| {
                         crate::schema::idl::grammar::parse(source)
