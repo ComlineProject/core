@@ -63,16 +63,7 @@ impl PackageWire {
         if self.handshake == IMPLICIT_HANDSHAKE && self.handshake_params.is_empty() {
             return;
         }
-        let value = if self.handshake_params.is_empty() {
-            ConfigValue::Str(self.handshake.clone())
-        } else {
-            let name = ("name".to_string(), ConfigValue::Str(self.handshake.clone()));
-            let params = self
-                .handshake_params
-                .iter()
-                .map(|(k, v)| (k.clone(), ConfigValue::Str(v.clone())));
-            ConfigValue::Dict(std::iter::once(name).chain(params).collect())
-        };
+        let value = handshake_value(&self.handshake, &self.handshake_params);
         freeze_property(units, "handshake", &value);
     }
 
@@ -112,6 +103,17 @@ pub fn apply_package_wire(schemas: &mut [&mut [FrozenUnit]], config: &[ConfigUni
     for units in schemas.iter_mut() {
         wire.freeze(units);
     }
+}
+
+/// The handshake `name` with these parameters, as `@handshake` freezes it: the
+/// plain name without any, else the dictionary form.
+pub(crate) fn handshake_value(name: &str, params: &BTreeMap<String, String>) -> ConfigValue {
+    if params.is_empty() {
+        return ConfigValue::Str(name.to_string());
+    }
+    let name = ("name".to_string(), ConfigValue::Str(name.to_string()));
+    let params = params.iter().map(|(k, v)| (k.clone(), ConfigValue::Str(v.clone())));
+    ConfigValue::Dict(std::iter::once(name).chain(params).collect())
 }
 
 fn freeze_property(units: &mut [FrozenUnit], key: &str, value: &ConfigValue) {
