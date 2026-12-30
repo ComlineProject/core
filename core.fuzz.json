@@ -1,8 +1,8 @@
 {
-  "commit": "e287b58efdc8d3ef5f0528bbbe1883e33e73ad03",
-  "date": "2026-12-30T12:46:18Z",
+  "commit": "e79ddc46b1c17424a15a78f711786028fb69f55f",
+  "date": "2026-12-30T13:18:17Z",
   "proptest": null,
-  "run": "https://github.com/ComlineProject/core/actions/runs/52750559114",
+  "run": "https://github.com/ComlineProject/core/actions/runs/52755717857",
   "sources": {
     "idp_parse": {
       "path": "core/fuzz/fuzz_targets/idp_parse.rs"
@@ -22,34 +22,34 @@
   },
   "targets": {
     "idp_parse": {
-      "corpus": 1853,
-      "executions": 158281,
+      "corpus": 1891,
+      "executions": 174487,
       "findings": 0,
-      "seconds": 610
+      "seconds": 606
     },
     "ids_compile": {
-      "corpus": 2355,
-      "executions": 169450,
+      "corpus": 2378,
+      "executions": 101737,
       "findings": 0,
-      "seconds": 612
+      "seconds": 611
     },
     "ids_parse": {
-      "corpus": 1680,
-      "executions": 150288,
+      "corpus": 1688,
+      "executions": 83294,
       "findings": 0,
       "seconds": 605
     },
     "store_migrate": {
-      "corpus": 8118,
-      "executions": 101740,
-      "findings": 0,
-      "seconds": 601
-    },
-    "unverified_oracle": {
-      "corpus": 1340,
-      "executions": 25461,
+      "corpus": 8171,
+      "executions": 75084,
       "findings": 0,
       "seconds": 602
+    },
+    "unverified_oracle": {
+      "corpus": 1362,
+      "executions": 34806,
+      "findings": 0,
+      "seconds": 619
     }
   },
   "toolchain": "rustc 1.102.0-nightly (ac8310ba6 2026-11-09)"
