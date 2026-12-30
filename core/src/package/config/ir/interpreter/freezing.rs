@@ -16,6 +16,7 @@ use crate::package::config::ir::frozen::{Dependency, FrozenUnit, LanguageDetails
 use crate::package::config::manifest::read::{At, Read, Span};
 use crate::package::config::manifest::{self, Declaration, Handshake, Manifest, PackageId, Registry, Settings, Unverified};
 use crate::schema::ir::compiler::settings::conformance::check_settings_conformance;
+use crate::schema::ir::frozen::unit::ConfigValue;
 use crate::settings::SettingsDict;
 use crate::wire::{self, Profile};
 
@@ -158,8 +159,8 @@ fn freeze_wire(context: &ProjectContext, wire: At<manifest::Wire>, units: &mut U
     Ok(())
 }
 
-/// What `connections` states for one set: each part is `None` where the set
-/// leaves it to the package's `wire`.
+/// What `connections` states for one set: each part of its wire is `None` where
+/// the set leaves it to the package's `wire`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SetWire {
     /// `wire.format`, canonical, as `wire` takes it.
@@ -170,17 +171,22 @@ pub struct SetWire {
 
     /// `wire.handshake`: its name, canonical, and the parameters written with it.
     pub handshake: Option<(String, BTreeMap<String, String>)>,
+
+    /// `unverified`, beside `wire`: why the set gives up what its own wire
+    /// does, a reason or a dictionary of them, as written.
+    pub unverified: Option<ConfigValue>,
 }
 
-/// The wire each set of `connections` states, in the order written.
+/// What each set of `connections` states, in the order written.
 pub fn connections_table(items: &[Spanned<Assignment>]) -> Read<Vec<(String, SetWire)>> {
     let sets = manifest::connections(items)?.entries.into_iter().map(|(name, set)| {
-        let wire = set.wire.map_or_else(SetWire::default, |wire| SetWire {
-            format: wire.format.map(|f| f.0),
-            envelope: wire.envelope.map(|e| e.0),
-            handshake: wire.handshake.map(|h| (h.name, h.params)),
-        });
-        (name, wire)
+        let mut stated = SetWire { unverified: set.unverified.map(|u| u.0), ..SetWire::default() };
+        if let Some(wire) = set.wire {
+            stated.format = wire.format.map(|f| f.0);
+            stated.envelope = wire.envelope.map(|e| e.0);
+            stated.handshake = wire.handshake.map(|h| (h.name, h.params));
+        }
+        (name, stated)
     });
     Ok(sets.collect())
 }
