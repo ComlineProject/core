@@ -2,7 +2,7 @@ name: Fuzz
 
 # The cargo-fuzz targets in core/fuzz: the `.ids` and `.idp` parsers and the
 # schema compiler behind them, on any text, the guarantee-safety oracle
-# (`unverified_oracle`) on arbitrary package graphs, and the IR migration
+# (`waiver_oracle`) on arbitrary package graphs, and the IR migration
 # engine (`store_migrate`) on arbitrary bytes and values of the frozen format
 # types. A pull request that touches the compiler runs each target for a
 # minute, seeded from the repo's own schemas and configs (the oracle's, from
@@ -71,7 +71,7 @@ jobs:
           {"target": "ids_parse", "dict": "ids.dict"},
           {"target": "ids_compile", "dict": "ids.dict"},
           {"target": "idp_parse", "dict": "idp.dict"},
-          "unverified_oracle",
+          "waiver_oracle",
           "store_migrate"
         ]
       fuzz-dir: core/fuzz

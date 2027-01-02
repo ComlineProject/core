@@ -17,7 +17,7 @@ use comline_core::package::build::cas::{REF_HEAD_MAIN_FILENAME, read_ref, update
 use comline_core::package::build::{build, compile_package, VersionBump};
 use comline_core::package::config::ir::frozen::cas::blob::{self, StoredConfigs};
 use comline_core::schema::ir::diff::{BreakingChange, NewFeature, WireFacts};
-use comline_core::schema::ir::unverified::WireEntries;
+use comline_core::schema::ir::waiver::WireEntries;
 use tempfile::TempDir;
 
 use crate::utils::vectors::vectors;
@@ -55,7 +55,7 @@ const CBOR_PROFILE: &str = r#"{
 }"#;
 
 const SETTINGS: &str =
-    "settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }\n";
+    "settings = { annotations = { envelope = { allowed = true } waives = { allowed = true } } }\n";
 
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -49,7 +49,7 @@ pub struct ResolvedDependency {
     pub context: Rc<ProjectContext>,
     /// blake3 hash over the dependency's frozen schema content (all schema
     /// contexts, in order) and its frozen config (`wire`, declared wire entries,
-    /// `unverified`, `settings`, ...) — stable across incidental source formatting, and the same
+    /// `waives`, `settings`, ...) — stable across incidental source formatting, and the same
     /// wherever the dependency sits. Compared against `DependencyConfig::declared_hash()` when the author
     /// wrote one; always computed and recorded either way so drift is
     /// detectable on a later build even without a declared hash.
@@ -257,7 +257,7 @@ fn shown(path: &Path) -> PathBuf {
 }
 
 
-/// Every `@unverified` protocol in a dependency has to be accepted by the
+/// Every `@waives` protocol in a dependency has to be accepted by the
 /// consumer, under that dependency in its `config.idp`: pinned to the chains to
 /// each cause it gives up (core#317), so that a new cause asks again, or, in
 /// the set form of format 3, for exactly the set. Not a diagnostic with a
@@ -267,22 +267,22 @@ fn shown(path: &Path) -> PathBuf {
 /// dependency judged without seeing it counts as given up (fail closed).
 fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()> {
     use crate::package::config::dependency::Acceptance;
-    use crate::schema::ir::unverified::{self, pin};
+    use crate::schema::ir::waiver::{self, pin};
 
     let mut problems = Vec::new();
     for schema_ctx in &context.schema_contexts {
         let schema_ref = schema_ctx.borrow();
         let frozen_ref = schema_ref.frozen_schema.borrow();
         let Some(units) = frozen_ref.as_ref() else { continue };
-        for (protocol, set, reason) in unverified::protocols(units) {
+        for (protocol, set, reason) in waiver::protocols(units) {
             let chains = context.protocol_chains_as(
                 &schema_ref.namespace,
                 protocol,
                 Some(dep.name.as_str()),
             );
-            let given_up = unverified::describe(set);
+            let given_up = waiver::describe(set);
             let reason = reason.map(|r| format!(": {r}")).unwrap_or_default();
-            match dep.accept_unverified.get(protocol) {
+            match dep.accept_waivers.get(protocol) {
                 Some(Acceptance::Set(accepted)) if accepted.as_slice() == set => {
                     if chains.is_none() {
                         problems.push(pin::judge(&dep.name, protocol, set, None, &pin::Pins::new()).refusal.unwrap_or_default());
@@ -297,10 +297,10 @@ fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()
                 }
                 Some(Acceptance::Set(old)) => problems.push(format!(
                     "protocol `{protocol}` now gives up {given_up}{reason}; it was accepted for {}\n  help: accept it under \
-                     the dependency in config.idp:\n    {} = {{ accept_unverified = {{ {protocol} = {} }} }}",
-                    if old.is_empty() { "nothing".to_string() } else { unverified::describe(old) },
+                     the dependency in config.idp:\n    {} = {{ accept_waivers = {{ {protocol} = {} }} }}",
+                    if old.is_empty() { "nothing".to_string() } else { waiver::describe(old) },
                     dep.name,
-                    unverified::written(set)
+                    waiver::written(set)
                 )),
                 Some(Acceptance::Pinned(pins)) => {
                     let verdict = pin::judge(&dep.name, protocol, set, chains.as_ref(), pins);
@@ -320,12 +320,12 @@ fn check_accepted(dep: &DependencyConfig, context: &ProjectContext) -> Result<()
                     };
                     let entry = std::collections::BTreeMap::from([(protocol.to_string(), Acceptance::Pinned(live.pins()))]);
                     problems.push(format!(
-                        "protocol `{protocol}` is unverified, giving up {given_up}{reason}\n  help: accept it with \
+                        "protocol `{protocol}` waives {given_up}{reason}\n  help: accept it with \
                          `comline deps accept {}::{protocol}`, or under the dependency in config.idp:\n    {} = {{\n        \
-                         accept_unverified = {}\n    }}",
+                         accept_waivers = {}\n    }}",
                         dep.name,
                         dep.name,
-                        unverified::pin::written_pins(&entry, "        ", "    ")
+                        waiver::pin::written_pins(&entry, "        ", "    ")
                     ));
                 }
             }
@@ -560,7 +560,7 @@ const CONTENT_HASH_SCHEME: &str = "comline-dep-content-v3";
 ///   CBOR value per unit, sorted by those bytes, so the order the keys are
 ///   written in doesn't matter. This is what the consumer reads beside the
 ///   schemas: `wire`, the declared wire entries (each with its `profile_hash`
-///   and `has_vectors`), `unverified`, the default `handshake`, `settings`,
+///   and `has_vectors`), `waives`, the default `handshake`, `settings`,
 ///   `id` and the edition. See [`covered_by_pin`] for what is left out.
 ///
 /// Both are the frozen form, not source text: no spans
@@ -615,7 +615,7 @@ fn covered_by_pin(unit: &crate::package::config::ir::frozen::FrozenUnit) -> bool
         | Config::HandshakeParams(_)
         | Config::Wire { .. }
         | Config::WireDeclaration { .. }
-        | Config::Unverified(_) => true,
+        | Config::Waives(_) => true,
     }
 }
 
@@ -956,17 +956,17 @@ mod tests {
     }
 
     /// A package whose `Billing` protocol runs no handshake, marked.
-    fn write_unverified_package(dir: &Path) {
+    fn write_waiving_package(dir: &Path) {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("config.idp"),
             "congregation billing\nspecification_version = 1\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } } }\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("src/api.ids"),
-            "@handshake = \"none\"\n@unverified = \"the 2009 gateway\"\n\
+            "@handshake = \"none\"\n@waives = \"the 2009 gateway\"\n\
              protocol Billing {\n    function charge();\n}\n",
         )
         .unwrap();
@@ -974,20 +974,20 @@ mod tests {
 
     fn accepting(set: &[Guarantee]) -> DependencyConfig {
         let mut dep = path_dep("billing", "billing", None);
-        dep.accept_unverified
+        dep.accept_waivers
             .insert("Billing".to_string(), Acceptance::Set(set.to_vec()));
         dep
     }
 
     #[test]
-    fn an_unverified_protocol_has_to_be_accepted_for_exactly_its_set() {
+    fn a_protocols_waiver_has_to_be_accepted_for_exactly_its_set() {
         let tmp = tempfile::tempdir().unwrap();
-        write_unverified_package(&tmp.path().join("billing"));
+        write_waiving_package(&tmp.path().join("billing"));
         let cache = tmp.path().join("cache");
         let resolve = |dep: &DependencyConfig| resolve(dep, tmp.path(), &cache).map(|_| ());
 
         let err = resolve(&path_dep("billing", "billing", None)).unwrap_err().to_string();
-        assert!(err.contains("protocol `Billing` is unverified"), "{err}");
+        assert!(err.contains("protocol `Billing` waives"), "{err}");
         assert!(err.contains("the 2009 gateway"), "{err}");
         // What it shows to write is the pinned form, with the chain: this
         // protocol's own `@handshake`.
@@ -997,7 +997,7 @@ mod tests {
         );
         assert!(
             err.contains(
-                "        accept_unverified = {\n            Billing = {\n                \
+                "        accept_waivers = {\n            Billing = {\n                \
                  schema_agreement = [[\"@handshake = none\"]]\n                \
                  wire_agreement = [[\"@handshake = none\"]]\n            }\n        }"
             ),
@@ -1020,9 +1020,9 @@ mod tests {
         std::fs::write(
             dir.join("config.idp"),
             "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
-             unverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
+             waives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
              wire_agreement = \"the gateway only speaks one wire entry\"\n}\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } } }\n",
         )
         .unwrap();
         // No marker of its own: the package says why.
@@ -1030,7 +1030,7 @@ mod tests {
         let cache = tmp.path().join("cache");
 
         let err = resolve(&path_dep("billing", "billing", None), tmp.path(), &cache).map(|_| ()).unwrap_err().to_string();
-        assert!(err.contains("protocol `Billing` is unverified, giving up schema agreement and wire agreement"), "{err}");
+        assert!(err.contains("protocol `Billing` waives schema agreement and wire agreement"), "{err}");
         assert!(
             err.contains(
                 "schema agreement \"the gateway pins schemas by contract\", \
@@ -1045,9 +1045,9 @@ mod tests {
     #[test]
     fn a_consumer_judges_a_dependencys_schemas_by_the_dependencys_own_package() {
         use crate::schema::ir::frozen::unit::FrozenUnit;
-        use crate::schema::ir::unverified;
+        use crate::schema::ir::waiver;
 
-        // The dependency allows `@unverified` and defaults to no handshake;
+        // The dependency allows `@waives` and defaults to no handshake;
         // its protocol relies on that default.
         let tmp = tempfile::tempdir().unwrap();
         let billing = tmp.path().join("billing");
@@ -1055,12 +1055,12 @@ mod tests {
         std::fs::write(
             billing.join("config.idp"),
             "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } } }\n",
         )
         .unwrap();
         std::fs::write(
             billing.join("src/api.ids"),
-            "@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n",
+            "@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n",
         )
         .unwrap();
 
@@ -1081,10 +1081,10 @@ mod tests {
 
         write_config("");
         let err = crate::package::build::compile_package(&app).unwrap_err().to_string();
-        assert!(err.contains("protocol `Billing` is unverified"), "{err}");
+        assert!(err.contains("protocol `Billing` waives"), "{err}");
 
         write_config(
-            "accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }",
+            "accept_waivers = { Billing = [\"schema_agreement\", \"wire_agreement\"] }",
         );
         let context = crate::package::build::compile_package(&app).expect("accepted");
         let merged = context
@@ -1104,14 +1104,14 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(unverified::handshake(&params), "none");
-        assert_eq!(unverified::frozen_set(&params).len(), 2);
+        assert_eq!(waiver::handshake(&params), "none");
+        assert_eq!(waiver::frozen_set(&params).len(), 2);
     }
 
     #[test]
     fn a_consumer_accepts_what_a_dependencys_custom_handshake_gives_up() {
         use crate::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
-        use crate::schema::ir::unverified;
+        use crate::schema::ir::waiver;
 
         // The dependency declares a handshake whose profile establishes
         // wire agreement only, and uses it by default.
@@ -1123,7 +1123,7 @@ mod tests {
             billing.join("config.idp"),
             "congregation billing\nspecification_version = 1\n\
              wire = { declares = {\n    \"com.acme.hello@1\" = { kind = \"handshake\" profile = \"profiles/hello.json\" }\n} handshake = \"com.acme.hello@1\" }\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } } }\n",
         )
         .unwrap();
         std::fs::write(
@@ -1134,7 +1134,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             billing.join("src/api.ids"),
-            "@unverified = \"hello checks the schema out of band\"\nprotocol Billing {\n    function charge();\n}\n",
+            "@waives = \"hello checks the schema out of band\"\nprotocol Billing {\n    function charge();\n}\n",
         )
         .unwrap();
 
@@ -1154,9 +1154,9 @@ mod tests {
 
         write_config("");
         let err = crate::package::build::compile_package(&app).unwrap_err().to_string();
-        assert!(err.contains("protocol `Billing` is unverified"), "{err}");
+        assert!(err.contains("protocol `Billing` waives"), "{err}");
 
-        write_config("accept_unverified = { Billing = [\"schema_agreement\"] }");
+        write_config("accept_waivers = { Billing = [\"schema_agreement\"] }");
         let context = crate::package::build::compile_package(&app).expect("accepted");
         let merged = context
             .schema_contexts
@@ -1175,11 +1175,11 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(unverified::frozen_set(&params), [Guarantee::SchemaAgreement]);
+        assert_eq!(waiver::frozen_set(&params), [Guarantee::SchemaAgreement]);
     }
 
     #[test]
-    fn accept_unverified_is_parsed_and_checked() {
+    fn accept_waivers_is_parsed_and_checked() {
         let parse = |entry: &str| {
             let src = format!(
                 "congregation app\nspecification_version = 1\ndependencies = {{\n    \
@@ -1189,18 +1189,18 @@ mod tests {
                 .unwrap();
             DependencyConfig::parse_dependencies(&context.config.assignments)
         };
-        let deps = parse("accept_unverified = { Billing = [\"wire_agreement\", \"schema_agreement\"] }")
+        let deps = parse("accept_waivers = { Billing = [\"wire_agreement\", \"schema_agreement\"] }")
             .unwrap();
         assert_eq!(
-            deps["billing"].accept_unverified["Billing"],
+            deps["billing"].accept_waivers["Billing"],
             Acceptance::Set(vec![
                 Guarantee::SchemaAgreement,
                 Guarantee::WireAgreement
             ])
         );
 
-        let err = parse("accept_unverified = { Billing = [\"schema\"] }").unwrap_err();
-        assert!(err.contains("accept_unverified.Billing' has 'schema', which isn't a guarantee"), "{err}");
+        let err = parse("accept_waivers = { Billing = [\"schema\"] }").unwrap_err();
+        assert!(err.contains("accept_waivers.Billing' has 'schema', which isn't a guarantee"), "{err}");
     }
 
     /// `a`'s `Blob` holds a string without a maximum that only `a`'s own
@@ -1211,12 +1211,12 @@ mod tests {
             std::fs::write(root.join(dir).join("config.idp"), config).unwrap();
             std::fs::write(root.join(dir).join("src/api.ids"), schema).unwrap();
         };
-        let allow = "settings = { annotations = { unverified = { allowed = true } } }\n";
+        let allow = "settings = { annotations = { waives = { allowed = true } } }\n";
         write(
             "a",
             &format!("congregation a\nspecification_version = 1\n{allow}"),
             "struct Blob {\n    data: string\n}\n\n\
-             @unverified = \"the uploader streams whatever it's given\"\n\
+             @waives = \"the uploader streams whatever it's given\"\n\
              protocol Upload {\n    function put(b: Blob);\n}\n",
         );
         write(
@@ -1224,7 +1224,7 @@ mod tests {
             &format!(
                 "congregation b\nspecification_version = 1\n{allow}\
                  dependencies = {{\n    a = {{\n        path = \"../a\"\n        \
-                 accept_unverified = {{ Upload = [\"bounded_size\"] }}\n    }}\n}}\n"
+                 accept_waivers = {{ Upload = [\"bounded_size\"] }}\n    }}\n}}\n"
             ),
             &format!("use a::api::Blob\n\n{orders}protocol Orders {{\n    function send(b: Blob);\n}}\n"),
         );
@@ -1244,20 +1244,20 @@ mod tests {
     #[test]
     fn giving_up_bounded_size_for_a_dependency_type_is_for_consumers_to_accept() {
         let tmp = tempfile::tempdir().unwrap();
-        write_unbounded_chain(tmp.path(), "@unverified = \"orders carry the upload\"\n");
+        write_unbounded_chain(tmp.path(), "@waives = \"orders carry the upload\"\n");
         crate::package::build::compile_package(&tmp.path().join("b")).expect("b gives up bounded size");
 
         let cache = tmp.path().join("cache");
         let resolve = |dep: &DependencyConfig| resolve(dep, tmp.path(), &cache).map(|_| ());
         let err = resolve(&path_dep("b", "b", None)).unwrap_err().to_string();
-        assert!(err.contains("protocol `Orders` is unverified, giving up bounded size"), "{err}");
+        assert!(err.contains("protocol `Orders` waives bounded size"), "{err}");
 
         let mut accepting = path_dep("b", "b", None);
-        accepting.accept_unverified.insert(
+        accepting.accept_waivers.insert(
             "Orders".to_string(),
             Acceptance::Set(vec![Guarantee::BoundedSize]),
         );
-        accepting.accept_unverified.insert(
+        accepting.accept_waivers.insert(
             "Upload".to_string(),
             Acceptance::Set(vec![Guarantee::BoundedSize]),
         );
@@ -1283,12 +1283,12 @@ mod tests {
     #[test]
     fn a_pinned_acceptance_matches_the_chains_not_the_set() {
         let tmp = tempfile::tempdir().unwrap();
-        write_unverified_package(&tmp.path().join("billing"));
+        write_waiving_package(&tmp.path().join("billing"));
         let cache = tmp.path().join("cache");
         let resolve = |dep: &DependencyConfig| resolve(dep, tmp.path(), &cache).map(|_| ());
         let accepting = |entry: Acceptance| {
             let mut dep = path_dep("billing", "billing", None);
-            dep.accept_unverified.insert("Billing".to_string(), entry);
+            dep.accept_waivers.insert("Billing".to_string(), entry);
             dep
         };
         // `Billing` writes its own `@handshake = "none"`, which gives up both.
@@ -1344,13 +1344,13 @@ mod tests {
             std::fs::write(root.join(dir).join("config.idp"), config).unwrap();
             std::fs::write(root.join(dir).join("src/api.ids"), schema).unwrap();
         };
-        let allow = "settings = { annotations = { unverified = { allowed = true } } }\n";
+        let allow = "settings = { annotations = { waives = { allowed = true } } }\n";
         write(
             "a",
             &format!("congregation a\nspecification_version = 1\n{allow}"),
             &format!(
                 "struct Blob {{\n{a_fields}}}\n\n\
-                 @unverified = \"the uploader streams whatever it's given\"\n\
+                 @waives = \"the uploader streams whatever it's given\"\n\
                  protocol Upload {{\n    function put(b: Blob);\n}}\n"
             ),
         );
@@ -1359,9 +1359,9 @@ mod tests {
             &format!(
                 "congregation b\nspecification_version = 1\n{allow}\
                  dependencies = {{\n    a = {{\n        path = \"../a\"\n        \
-                 accept_unverified = {{ Upload = {{ bounded_size = [{b_pins}] }} }}\n    }}\n}}\n"
+                 accept_waivers = {{ Upload = {{ bounded_size = [{b_pins}] }} }}\n    }}\n}}\n"
             ),
-            "use a::api::Blob\n\n@unverified = \"orders carry the upload\"\n\
+            "use a::api::Blob\n\n@waives = \"orders carry the upload\"\n\
              protocol Orders {\n    function send(b: Blob);\n}\n",
         );
     }
@@ -1374,7 +1374,7 @@ mod tests {
         let resolve_b = |entry: &[(&str, &[ChainPin])]| {
             let mut dep = path_dep("b", "b", None);
             for (protocol, chains) in entry {
-                dep.accept_unverified.insert(
+                dep.accept_waivers.insert(
                     protocol.to_string(),
                     pinned(&[(Guarantee::BoundedSize, chains)]),
                 );
@@ -1436,7 +1436,7 @@ mod tests {
     fn path_dep(name: &str, path: &str, hash: Option<&str>) -> DependencyConfig {
         DependencyConfig {
             name: name.to_string(),
-            accept_unverified: Default::default(),
+            accept_waivers: Default::default(),
             source: DependencySource::Path {
                 path: PathBuf::from(path),
                 hash: hash.map(str::to_string),
@@ -1483,7 +1483,7 @@ mod tests {
 
         let dep = DependencyConfig {
             name: "shared_types".to_string(),
-            accept_unverified: Default::default(),
+            accept_waivers: Default::default(),
             source: DependencySource::Git {
                 version: "1.0.0".to_string(),
                 uri: repo.path().to_string_lossy().to_string(),
@@ -1507,7 +1507,7 @@ mod tests {
     fn git_dep(repo: &Path, sha: &str) -> DependencyConfig {
         DependencyConfig {
             name: "shared_types".to_string(),
-            accept_unverified: Default::default(),
+            accept_waivers: Default::default(),
             source: DependencySource::Git {
                 version: "1.0.0".to_string(),
                 uri: repo.to_string_lossy().to_string(),
@@ -1877,7 +1877,7 @@ mod tests {
             "payload": { "value": "opaque", "proven_by": [] },
             "protocol": { "value": "named", "proven_by": [] }
         } }"#;
-        let hashes = |wire: &str, unverified: &str, vectors: bool| {
+        let hashes = |wire: &str, waives: &str, vectors: bool| {
             let tmp = tempfile::tempdir().unwrap();
             let dir = tmp.path();
             std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -1886,8 +1886,8 @@ mod tests {
                 dir.join("config.idp"),
                 format!(
                     "congregation acme\nspecification_version = 1\n\
-                     settings = {{ annotations = {{ envelope = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\
-                     wire = {{ declares = {{ \"com.acme.lines@1\" = {{ kind = \"envelope\" profile = \"profiles/lines.json\" }} }} format = \"{wire}\" }}\n{unverified}"
+                     settings = {{ annotations = {{ envelope = {{ allowed = true }} waives = {{ allowed = true }} }} }}\n\
+                     wire = {{ declares = {{ \"com.acme.lines@1\" = {{ kind = \"envelope\" profile = \"profiles/lines.json\" }} }} format = \"{wire}\" }}\n{waives}"
                 ),
             )
             .unwrap();
@@ -1909,7 +1909,7 @@ mod tests {
         let base = hashes("json@1", "", false);
         for (what, changed) in [
             ("wire.format", hashes("msgpack@1", "", false)),
-            ("unverified", hashes("json@1", "unverified = \"a reason\"\n", false)),
+            ("waives", hashes("json@1", "waives = \"a reason\"\n", false)),
             ("vectors", hashes("json@1", "", true)),
         ] {
             assert_eq!(changed.0, base.0, "{what}: the schemas didn't change");
@@ -1921,7 +1921,7 @@ mod tests {
     fn registry_sources_are_rejected_with_a_clear_error() {
         let dep = DependencyConfig {
             name: "std".to_string(),
-            accept_unverified: Default::default(),
+            accept_waivers: Default::default(),
             source: DependencySource::Registry {
                 version: "1.0.0".to_string(),
                 uri: "comline://registry.comline.io/std".to_string(),

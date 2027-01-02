@@ -1,6 +1,6 @@
 //! Editing the `dependencies` of a `config.idp` as text: adding, removing and
 //! pinning an entry, and writing what it accepts of a dependency's
-//! `@unverified` protocols; and naming the generator a declared language was
+//! `@waives` protocols; and naming the generator a declared language was
 //! proven with. What `comline deps add`, `remove`, `pin` and `accept` and
 //! `comline generation pin` write, and the language server's quick fixes.
 //!
@@ -21,11 +21,11 @@ use rust_sitter::Spanned;
 use super::idl::grammar::{Assignment, Key, Value};
 use super::idl::parse::parse_config;
 use super::ir::frozen::ProvenGenerator;
-use crate::schema::ir::unverified::pin::{written_pins, Acceptance};
+use crate::schema::ir::waiver::pin::{written_pins, Acceptance};
 
 /// The key whose value an entry's fields carry rendered already, unquoted:
 /// what [`acceptance`] renders.
-pub const ACCEPT_UNVERIFIED: &str = "accept_unverified";
+pub const ACCEPT_WAIVERS: &str = "accept_waivers";
 
 /// Where a dependency's `name = { ... }` entry is in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +84,7 @@ fn field(source: &str, name: &str, key: &str) -> Option<Spanned<Assignment>> {
 /// `source` with the entry `name = { fields }` added to its top-level
 /// `dependencies` block, or in a new block at the end. Every other line is
 /// left as written; the entry follows the block's own indentation. A field
-/// is `key = "value"`, except [`ACCEPT_UNVERIFIED`], whose value is written
+/// is `key = "value"`, except [`ACCEPT_WAIVERS`], whose value is written
 /// as given ([`acceptance`]).
 pub fn with_dependency(source: &str, name: &str, fields: &[(&str, String)]) -> String {
     let Some((open, close)) = dependencies_block(source) else {
@@ -135,7 +135,7 @@ fn entry_lines(name: &str, fields: &[(&str, String)], indent: &str, step: &str) 
     let mut lines = vec![format!("{indent}{name} = {{")];
     lines.extend(fields.iter().map(|(key, value)| match *key {
         // A pinned entry is a block: its lines are indented from the field's.
-        ACCEPT_UNVERIFIED => format!(
+        ACCEPT_WAIVERS => format!(
             "{indent}{step}{key} = {}",
             value.replace('\n', &format!("\n{indent}{step}"))
         ),
@@ -235,7 +235,7 @@ pub fn with_field(source: &str, name: &str, key: &str, value: &str) -> Result<St
     }
 }
 
-/// `source` with `name`'s entry carrying `accept_unverified = accepted`,
+/// `source` with `name`'s entry carrying `accept_waivers = accepted`,
 /// replacing one already there. Every other byte is left as written.
 pub fn with_acceptance(
     source: &str,
@@ -246,12 +246,12 @@ pub fn with_acceptance(
     let entry =
         entry(source, name).ok_or_else(|| format!("no `{name} = {{ ... }}` entry in it"))?;
 
-    if let Some(field) = field(source, name, ACCEPT_UNVERIFIED)
+    if let Some(field) = field(source, name, ACCEPT_WAIVERS)
         .filter(|f| matches!(f.value.value, Value::Dictionary(_)))
     {
         let (start, end) = field.span;
         let line = format!(
-            "{ACCEPT_UNVERIFIED} = {}",
+            "{ACCEPT_WAIVERS} = {}",
             acceptance(accepted, indent_of(source, start))
         );
         return Ok(format!("{}{line}{}", &source[..start], &source[end..]));
@@ -260,7 +260,7 @@ pub fn with_acceptance(
     let close_indent = indent_of(source, entry.close);
     let field_indent = format!("{close_indent}{}", unit(close_indent));
     let line = format!(
-        "{ACCEPT_UNVERIFIED} = {}",
+        "{ACCEPT_WAIVERS} = {}",
         acceptance(accepted, &field_indent)
     );
     Ok(with_line(source, entry.close, &line))
@@ -485,7 +485,7 @@ mod tests {
         DependencyConfig::parse_dependencies(&congregation.assignments)
             .unwrap()
             .into_iter()
-            .map(|(name, d)| (name, format!("{:?} {:?}", d.source, d.accept_unverified)))
+            .map(|(name, d)| (name, format!("{:?} {:?}", d.source, d.accept_waivers)))
             .collect()
     }
 
@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn a_hash_is_replaced_where_it_stands() {
         let source = format!(
-            "{HEAD}dependencies = {{\n    a = {{\n        path = \"../a\"\n        hash = \"blake3:old\" // pin\n        accept_unverified = {{ A = [\"schema_agreement\"] }}\n    }}\n    b = {{\n        hash = \"blake3:b\"\n        path = \"../b\"\n    }}\n}}\n"
+            "{HEAD}dependencies = {{\n    a = {{\n        path = \"../a\"\n        hash = \"blake3:old\" // pin\n        accept_waivers = {{ A = [\"schema_agreement\"] }}\n    }}\n    b = {{\n        hash = \"blake3:b\"\n        path = \"../b\"\n    }}\n}}\n"
         );
         assert_eq!(
             with_field(&source, "a", "hash", "blake3:new").unwrap(),
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn a_key_nested_deeper_isnt_the_entrys() {
         let source = format!(
-            "{HEAD}dependencies = {{\n    a = {{\n        path = \"../a\"\n        accept_unverified = {{ hash = [\"schema_agreement\"] }}\n    }}\n}}\n"
+            "{HEAD}dependencies = {{\n    a = {{\n        path = \"../a\"\n        accept_waivers = {{ hash = [\"schema_agreement\"] }}\n    }}\n}}\n"
         );
         let updated = with_field(&source, "a", "hash", "blake3:x").unwrap();
         assert!(
@@ -885,7 +885,7 @@ mod tests {
     fn a_line_goes_before_the_entrys_closing_brace() {
         accepts(
             &format!("{HEAD}dependencies = {{\n    billing = {{\n        path = \"../billing\"\n    }}\n    other = {{\n        path = \"../o\"\n    }}\n}}\n"),
-            &format!("{HEAD}dependencies = {{\n    billing = {{\n        path = \"../billing\"\n        accept_unverified = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }}\n    }}\n    other = {{\n        path = \"../o\"\n    }}\n}}\n"),
+            &format!("{HEAD}dependencies = {{\n    billing = {{\n        path = \"../billing\"\n        accept_waivers = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }}\n    }}\n    other = {{\n        path = \"../o\"\n    }}\n}}\n"),
         );
     }
 
@@ -893,15 +893,15 @@ mod tests {
     fn a_one_line_entry_stays_on_one_line() {
         accepts(
             &format!("{HEAD}dependencies = {{\n    billing = {{ path = \"../billing\" }}\n}}\n"),
-            &format!("{HEAD}dependencies = {{\n    billing = {{ path = \"../billing\" accept_unverified = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }} }}\n}}\n"),
+            &format!("{HEAD}dependencies = {{\n    billing = {{ path = \"../billing\" accept_waivers = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }} }}\n}}\n"),
         );
     }
 
     #[test]
     fn an_existing_acceptance_is_replaced_in_place() {
         accepts(
-            &format!("{HEAD}dependencies = {{\n    billing = {{\n        accept_unverified = {{ Billing = [\"schema_agreement\"] }} // old\n        path = \"../billing\"\n    }}\n}}\n"),
-            &format!("{HEAD}dependencies = {{\n    billing = {{\n        accept_unverified = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }} // old\n        path = \"../billing\"\n    }}\n}}\n"),
+            &format!("{HEAD}dependencies = {{\n    billing = {{\n        accept_waivers = {{ Billing = [\"schema_agreement\"] }} // old\n        path = \"../billing\"\n    }}\n}}\n"),
+            &format!("{HEAD}dependencies = {{\n    billing = {{\n        accept_waivers = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }} // old\n        path = \"../billing\"\n    }}\n}}\n"),
         );
     }
 
@@ -910,7 +910,7 @@ mod tests {
     fn a_new_line_takes_the_indentation_of_the_field_above() {
         accepts(
             &format!("{HEAD}dependencies = {{\n    billing = {{\n          path = \"../billing\"\n    }}\n}}\n"),
-            &format!("{HEAD}dependencies = {{\n    billing = {{\n          path = \"../billing\"\n          accept_unverified = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }}\n    }}\n}}\n"),
+            &format!("{HEAD}dependencies = {{\n    billing = {{\n          path = \"../billing\"\n          accept_waivers = {{ Billing = [\"schema_agreement\", \"wire_agreement\"] }}\n    }}\n}}\n"),
         );
     }
 }

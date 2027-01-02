@@ -18,14 +18,14 @@
 //! seed one in a while fell under a count. `ORACLE_SEED=<number>` (decimal or
 //! `0x` hex) runs another seed, and `ORACLE_SEED=random` a fresh one, to look
 //! for a graph the fixed seed doesn't reach. A failure is
-//! shrunk and printed as the packages' files. `unverified_oracle.regressions`
+//! shrunk and printed as the packages' files. `waiver_oracle.regressions`
 //! (next to this file), where proptest keeps a failure's seed to replay first,
 //! is committed when there is one; the chains the issue names are written out
 //! as fixed graphs below, and a graph core is wrong about is kept there as an
 //! `#[ignore]`d test with the rule it breaks.
 //!
 //! The nightly fuzz run drives the same check from arbitrary bytes
-//! (`fuzz/fuzz_targets/unverified_oracle.rs`).
+//! (`fuzz/fuzz_targets/waiver_oracle.rs`).
 
 #[path = "../../oracle/harness.rs"]
 mod harness;
@@ -63,7 +63,7 @@ const SEED: u64 = 5;
 fn runner(config: ProptestConfig) -> TestRunner {
     let seed = match std::env::var("ORACLE_SEED") {
         Ok(text) if text == "random" => {
-            eprintln!("unverified_oracle: a random seed");
+            eprintln!("waiver_oracle: a random seed");
             return TestRunner::new(config);
         }
         Ok(text) => {
@@ -77,7 +77,7 @@ fn runner(config: ProptestConfig) -> TestRunner {
         }
         Err(_) => SEED,
     };
-    eprintln!("unverified_oracle: seed {seed:#x} (ORACLE_SEED=<n> to change it)");
+    eprintln!("waiver_oracle: seed {seed:#x} (ORACLE_SEED=<n> to change it)");
     seeded(config, seed)
 }
 
@@ -153,7 +153,7 @@ fn a_build_succeeds_exactly_when_the_oracle_says() {
         assert!(stats.pins_refused >= 1, "{stats:#?}");
         for kind in [
             "gate",
-            "package-unverified",
+            "package-waives",
             "bounds",
             "marker",
             "acceptance",
@@ -190,7 +190,7 @@ fn package(gate: bool, deps: Vec<Dep>, structs: Vec<Struct>, protocols: Vec<Prot
     Package {
         gate,
         handshake: Handshake::Default,
-        unverified: None,
+        waives: None,
         schemas: vec![Schema { structs, protocols }],
         deps,
     }
@@ -661,7 +661,7 @@ fn a_chain_is_credited_to_its_own_path_not_a_sibling_fields() {
         packages: vec![Package {
             gate: true,
             handshake: Handshake::Default,
-            unverified: None,
+            waives: None,
             schemas: vec![
                 Schema {
                     structs: vec![marked],

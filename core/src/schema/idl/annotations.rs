@@ -361,11 +361,11 @@ pub(crate) fn handshake_param_key(param: &'static HandshakeParam) -> DictKey {
     }
 }
 
-/// `@unverified`'s value: one reason, or a dictionary with a reason for each
+/// `@waives`'s value: one reason, or a dictionary with a reason for each
 /// guarantee given up, keyed by its catalog id. Which keys a protocol has to
-/// write is [`crate::schema::ir::unverified`]'s to say, with its own
+/// write is [`crate::schema::ir::waiver`]'s to say, with its own
 /// diagnostics, so the dictionary's entries aren't checked here.
-pub(crate) fn unverified_value() -> ValueType {
+pub(crate) fn waives_value() -> ValueType {
     let keys: Vec<DictKey> = comline_catalog::sets::GUARANTEES
         .iter()
         .map(|id| DictKey {
@@ -728,7 +728,7 @@ fn known_annotations() -> Vec<AnnotationInfo> {
         consumed_by: &["core's connection-set checks (`schema::ir::compiler::connection_sets`)"],
     },
     AnnotationInfo {
-        key: "unverified",
+        key: "waives",
         scopes: &[
             AnnotationScope::Leading,
             AnnotationScope::TypeAlias,
@@ -742,21 +742,21 @@ fn known_annotations() -> Vec<AnnotationInfo> {
                        the reason why. Core works out which (a `none` handshake gives up schema \
                        and wire agreement), and every consumer has to accept them. Required \
                        where something is given up; off by default \
-                       (`annotations.unverified.allowed`). One reason for all of it, or a \
+                       (`annotations.waives.allowed`). One reason for all of it, or a \
                        dictionary with a reason for each guarantee given up, by its id: \
                        `{ bounded_size = \"the uploader streams whatever it's given\" }`, \
-                       written `@unverified(bounded_size = \"...\")` as well. Where it's \
+                       written `@waives(bounded_size = \"...\")` as well. Where it's \
                        written is its scope, and each guarantee allows the scopes the \
                        specification's catalog gives it: `bounded_size` down to a function, \
                        argument, field or type, where the marker acknowledges only what is \
                        reached through that element. An outer marker covers what is inside \
                        it, and core hints at the narrower placement \
-                       (`unverified::narrower-placement`); `annotations.unverified.strict = \
+                       (`waiver::narrower-placement`); `annotations.waives.strict = \
                        true` requires the keyed form and each guarantee at the innermost scope \
                        its cause allows.",
         default: "nothing given up",
-        value: unverified_value(),
-        consumed_by: &["core's validation pass", "the consumer's `accept_unverified`"],
+        value: waives_value(),
+        consumed_by: &["core's validation pass", "the consumer's `accept_waivers`"],
     },
     AnnotationInfo {
         key: "settings",
@@ -869,20 +869,20 @@ mod tests {
         assert!(lookup("validators").is_some());
         assert!(lookup("deprecated").is_some());
         assert!(lookup("nope").is_none());
-        // id, timeout_ms, idempotent, unverified, deprecated (all Function), plus
+        // id, timeout_ms, idempotent, waives, deprecated (all Function), plus
         // settings (Universal).
         assert_eq!(for_scope(AnnotationScope::Function).count(), 6);
-        // unverified, plus settings (Universal).
+        // waives, plus settings (Universal).
         let mut argument: Vec<_> = for_scope(AnnotationScope::Argument).map(|a| a.key).collect();
         argument.sort();
-        assert_eq!(argument, ["settings", "unverified"]);
+        assert_eq!(argument, ["settings", "waives"]);
         // id, max_depth, envelope, provider, consumer, handshake, connection,
-        // unverified, deprecated (all Leading), plus settings (Universal).
+        // waives, deprecated (all Leading), plus settings (Universal).
         assert_eq!(for_scope(AnnotationScope::Leading).count(), 10);
         // validators, deprecated, max_depth, plus settings (Universal).
         let mut alias: Vec<_> = for_scope(AnnotationScope::TypeAlias).map(|a| a.key).collect();
         alias.sort();
-        assert_eq!(alias, ["deprecated", "max_depth", "settings", "unverified", "validators"]);
+        assert_eq!(alias, ["deprecated", "max_depth", "settings", "validators", "waives"]);
     }
 
     #[test]

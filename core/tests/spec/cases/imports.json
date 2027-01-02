@@ -516,9 +516,11 @@
             "build": "app",
             "expect": {
                 "builds": false,
-                "diagnostics": [],
-                "error_contains": [
-                    "reserved"
+                "diagnostics": [
+                    {
+                        "code": "config::reserved-dependency-name",
+                        "severity": "error"
+                    }
                 ]
             }
         },
@@ -556,9 +558,11 @@
             "build": "app",
             "expect": {
                 "builds": false,
-                "diagnostics": [],
-                "error_contains": [
-                    "reserved"
+                "diagnostics": [
+                    {
+                        "code": "config::reserved-dependency-name",
+                        "severity": "error"
+                    }
                 ]
             }
         },
@@ -596,9 +600,11 @@
             "build": "app",
             "expect": {
                 "builds": false,
-                "diagnostics": [],
-                "error_contains": [
-                    "reserved"
+                "diagnostics": [
+                    {
+                        "code": "config::reserved-dependency-name",
+                        "severity": "error"
+                    }
                 ]
             }
         },
@@ -636,9 +642,11 @@
             "build": "app",
             "expect": {
                 "builds": false,
-                "diagnostics": [],
-                "error_contains": [
-                    "reserved"
+                "diagnostics": [
+                    {
+                        "code": "config::reserved-dependency-name",
+                        "severity": "error"
+                    }
                 ]
             }
         }

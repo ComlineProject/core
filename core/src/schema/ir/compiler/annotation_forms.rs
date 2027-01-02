@@ -102,7 +102,7 @@ fn check_key(key: &str, place: Place) -> Option<Diagnostic> {
     };
     // Validation says where these two go, with what to do instead. It lets
     // `@validators` on an argument through, which is to run there (core#379).
-    let said_elsewhere = matches!(key, "validators" | "unverified");
+    let said_elsewhere = matches!(key, "validators" | "waives");
     if place.takes(info) || said_elsewhere {
         return None;
     }
@@ -216,7 +216,7 @@ mod tests {
             ("max_depth", "@max_depth = 4\n@max_depth = 9\ntype T = u64\n"),
             ("envelope", "@envelope = \"jsonrpc\"\n@id = 1\n@envelope(name = \"jsonrpc\")\nprotocol P {\n    function f();\n}\n"),
             ("timeout_ms", "protocol P {\n    @timeout_ms = 1\n    @timeout_ms = 2\n    @timeout_ms = 3\n    function f();\n}\n"),
-            ("unverified", "protocol P {\n    function f(a: u64, @unverified = \"a\" @unverified = \"b\" b: string);\n}\n"),
+            ("waives", "protocol P {\n    function f(a: u64, @waives = \"a\" @waives = \"b\" b: string);\n}\n"),
         ] {
             assert_eq!(errors(source), [format!("annotations::written-twice: `@{key}` is written twice")], "{source}");
         }
@@ -272,7 +272,7 @@ mod tests {
         // Nothing near is no guess, and `@connection` isn't near this.
         assert_eq!(
             help("confidential", Place::Struct),
-            "a struct takes `@max_depth`, `@unverified`, `@settings` or `@deprecated`"
+            "a struct takes `@max_depth`, `@waives`, `@settings` or `@deprecated`"
         );
         assert!(help("confidential", Place::Protocol).starts_with("a protocol takes `@id`, "));
     }
@@ -294,7 +294,7 @@ mod tests {
             ("@settings = Strict", &Place::ALL),
             // Validation says where these two go.
             ("@validators = [A]", &Place::ALL),
-            ("@unverified = \"why\"", &Place::ALL),
+            ("@waives = \"why\"", &Place::ALL),
         ] {
             for (place, source) in everywhere(annotation) {
                 let codes: Vec<&str> = found(&source).iter().map(|e| e.code.id).collect();

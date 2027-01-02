@@ -40,7 +40,7 @@ pub mod grammar {
         pub value: String,
     }
 
-    /// A hop of a chain, as a consumer's `accept_unverified` pins it (core#317):
+    /// A hop of a chain, as a consumer's `accept_waivers` pins it (core#317):
     /// the full namespace with `::` and `.` before a member,
     /// `shop::orders::Order.blob`, with the package's short id after its name
     /// (`blobs#1a2b3c4d::api::Blob`) where two packages on a chain share a name.

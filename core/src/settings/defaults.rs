@@ -8,12 +8,12 @@ use super::value::{SettingsDict, SettingsValue};
 ///
 /// `@envelope` changes a protocol's wire-level envelope (`jsonrpc` vs
 /// `comline.call`), which an organization should opt into deliberately rather
-/// than have any protocol silently flip on its own. `@unverified` gives up
+/// than have any protocol silently flip on its own. `@waives` gives up
 /// guarantees peers rely on, which is the same kind of deliberate choice.
-const FORBIDDEN_BY_DEFAULT: &[&str] = &["envelope", "unverified"];
+const FORBIDDEN_BY_DEFAULT: &[&str] = &["envelope", "waives"];
 
 
-/// Comline's built-in default policy: `@envelope` and `@unverified` are
+/// Comline's built-in default policy: `@envelope` and `@waives` are
 /// forbidden until some level explicitly sets
 /// `annotations.<key>.allowed = true`. Every other annotation and validator
 /// stays allowed by default.
@@ -47,9 +47,9 @@ mod tests {
     }
 
     #[test]
-    fn unverified_is_forbidden_by_default() {
+    fn waives_is_forbidden_by_default() {
         assert_eq!(
-            built_in().get_path("annotations.unverified.allowed"),
+            built_in().get_path("annotations.waives.allowed"),
             Some(&SettingsValue::Bool(false))
         );
     }

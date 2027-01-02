@@ -8,7 +8,7 @@ use crate::package::build::cas::object_store::ObjectStore;
 use crate::package::build::cas::objects::{Blob, EntryMode, Tree};
 use crate::package::build::cas::storage::{from_cbor, to_cbor, Hash};
 use crate::package::config::ir::frozen::FrozenUnit;
-use crate::schema::ir::unverified::WireEntries;
+use crate::schema::ir::waiver::WireEntries;
 
 use eyre::Result;
 

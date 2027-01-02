@@ -1,7 +1,7 @@
 congregation unverified_inner
 specification_version = 1
 
-settings = { annotations = { unverified = { allowed = true } } }
+settings = { annotations = { waives = { allowed = true } } }
 
 code_generation = {
     languages = {

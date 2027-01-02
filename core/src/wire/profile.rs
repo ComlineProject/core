@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     /// Every value core's logic compares a fact with (`diff`, `compat`,
-    /// `unverified`, [`Profile::grammar`], [`Profile::establishes`]) is one
+    /// `waives`, [`Profile::grammar`], [`Profile::establishes`]) is one
     /// the catalog lets that fact take, so none can silently never match.
     #[test]
     fn the_values_core_acts_on_are_the_catalogs() {

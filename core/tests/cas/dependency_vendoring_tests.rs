@@ -580,17 +580,17 @@ fn a_dependency_keeps_its_own_settings_and_default_handshake() {
     let workspace = TempDir::new().unwrap();
     let dependency = workspace.path().join("shared-types");
     write_dependency(&dependency, "struct Thing {\n    id: u64\n}\n");
-    // `@unverified` is off by default; this package allows it, and its
+    // `@waives` is off by default; this package allows it, and its
     // protocols run no handshake unless they say otherwise.
     fs::write(
         dependency.join("config.idp"),
         "congregation shared_types\nspecification_version = 1\nwire = { handshake = \"none\" }\n\
-         settings = { annotations = { unverified = { allowed = true } } }\n",
+         settings = { annotations = { waives = { allowed = true } } }\n",
     )
     .unwrap();
     fs::write(
         dependency.join("src/api.ids"),
-        "@unverified = \"the 2009 gateway\"\nprotocol Legacy {\n    function ping();\n}\n",
+        "@waives = \"the 2009 gateway\"\nprotocol Legacy {\n    function ping();\n}\n",
     )
     .unwrap();
     let consumer = workspace.path().join("consumer");
@@ -598,7 +598,7 @@ fn a_dependency_keeps_its_own_settings_and_default_handshake() {
     // The consumer allows neither, and accepts what `Legacy` gives up.
     let manifest = fs::read_to_string(consumer.join("config.idp")).unwrap().replace(
         "path = \"../shared-types\"",
-        "path = \"../shared-types\"\n        accept_unverified = { Legacy = [\"schema_agreement\", \"wire_agreement\"] }",
+        "path = \"../shared-types\"\n        accept_waivers = { Legacy = [\"schema_agreement\", \"wire_agreement\"] }",
     );
     fs::write(consumer.join("config.idp"), manifest).unwrap();
 

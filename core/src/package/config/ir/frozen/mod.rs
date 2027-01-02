@@ -63,7 +63,7 @@ pub enum FrozenUnit {
     /// the fact. Empty for a declaration frozen before it existed, which then
     /// still has `grammar`, `calls` and `directions`.
     ///
-    /// The two facts the guarantee check (`schema::ir::unverified`) needs
+    /// The two facts the guarantee check (`schema::ir::waiver`) needs
     /// are frozen beside the hash, so a consumer reads them from the
     /// declaration without the profile file:
     /// - `establishes`: what a handshake's profile states as established
@@ -97,12 +97,13 @@ pub enum FrozenUnit {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "crate::wire::frozen::fact_keys")]
         facts: BTreeMap<String, String>,
     },
-    /// `unverified = ...`: why the package gives up what its own settings
+    /// `waives = ...`: why the package gives up what its own settings
     /// give up, once for every protocol that takes them: a reason, or a
-    /// dictionary with one per guarantee, as `@unverified` takes. Frozen as
-    /// written, the keys unchecked; `schema::ir::unverified` and the compiler
+    /// dictionary with one per guarantee, as `@waives` takes. Frozen as
+    /// written, the keys unchecked; `schema::ir::waiver` and the compiler
     /// judge it. Absent when the package says nothing.
-    Unverified(#[serde(with = "crate::wire::frozen::unverified")] crate::schema::ir::frozen::unit::ConfigValue),
+    #[serde(rename = "Unverified")]
+    Waives(#[serde(with = "crate::wire::frozen::waives")] crate::schema::ir::frozen::unit::ConfigValue),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -274,10 +275,10 @@ pub fn handshake_params(units: &[FrozenUnit]) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// The package's `unverified`, as written, if it says one.
-pub fn unverified(units: &[FrozenUnit]) -> Option<&crate::schema::ir::frozen::unit::ConfigValue> {
+/// The package's `waives`, as written, if it says one.
+pub fn waives(units: &[FrozenUnit]) -> Option<&crate::schema::ir::frozen::unit::ConfigValue> {
     units.iter().find_map(|unit| match unit {
-        FrozenUnit::Unverified(value) => Some(value),
+        FrozenUnit::Waives(value) => Some(value),
         _ => None,
     })
 }

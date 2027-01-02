@@ -1035,11 +1035,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1077,7 +1077,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -1089,11 +1089,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1131,7 +1131,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -1143,11 +1143,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1185,7 +1185,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -1197,11 +1197,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1239,7 +1239,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -1251,11 +1251,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1293,7 +1293,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -1305,11 +1305,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/archive.ids",
-                            "text": "struct Invoice {\n    data: string\n}\n\n@unverified = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
+                            "text": "struct Invoice {\n    data: string\n}\n\n@waives = \"the archive keeps what it is given\"\nprotocol Dump {\n    function put(i: Invoice);\n}\n"
                         },
                         {
                             "path": "src/billing/api.ids",
@@ -1340,15 +1340,15 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/models.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         },
                         {
                             "path": "src/api.ids",
-                            "text": "use package::models\n\n@unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: models::Blob);\n}\n"
+                            "text": "use package::models\n\n@waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: models::Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -1387,7 +1387,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]

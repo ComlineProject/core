@@ -90,11 +90,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = \"the uploader streams whatever it's given\"\nprotocol P {\n    function put(s: string);\n}\n"
+                            "text": "@waives = \"the uploader streams whatever it's given\"\nprotocol P {\n    function put(s: string);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -120,7 +120,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -132,11 +132,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = { version_honesty = \"not this\" }\nprotocol P {\n    function put(s: string);\n}\n"
+                            "text": "@waives = { version_honesty = \"not this\" }\nprotocol P {\n    function put(s: string);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -147,7 +147,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-guarantee",
+                        "code": "waiver::missing-guarantee",
                         "severity": "error"
                     }
                 ]
@@ -186,11 +186,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "struct Node {\n    kids: Node[max 4]\n}\n\n@unverified = \"trees are small in practice\"\nprotocol P {\n    function f(n: Node);\n}\n"
+                            "text": "struct Node {\n    kids: Node[max 4]\n}\n\n@waives = \"trees are small in practice\"\nprotocol P {\n    function f(n: Node);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -216,7 +216,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -256,11 +256,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/models.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         },
                         {
                             "path": "src/api.ids",
@@ -287,15 +287,15 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/models.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         },
                         {
                             "path": "src/api.ids",
-                            "text": "use package::models::Blob\n\n@unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n"
+                            "text": "use package::models::Blob\n\n@waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -334,7 +334,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -428,11 +428,11 @@
         },
         {
             "id": "bounded/unreached-allowed-still-unmarked",
-            "description": "allowing @unverified in the package doesn't cover a type no protocol reaches: nothing marked it",
+            "description": "allowing @waives in the package doesn't cover a type no protocol reaches: nothing marked it",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/models.ids",

@@ -36,7 +36,7 @@ pub fn clear_spans(unit: &mut FrozenUnit) {
         | FrozenUnit::Name(_)
         | FrozenUnit::Property { name: _, value: _ }
         | FrozenUnit::Deprecated(_)
-        | FrozenUnit::Unverified(_) => {}
+        | FrozenUnit::GivenUp(_) => {}
         FrozenUnit::Import(Import { path: _, alias: _, span }) => *span = CLEARED,
         FrozenUnit::Constant(Constant { docstring: _, name: _, ty: _, value: _, span }) => {
             *span = CLEARED;

@@ -1,13 +1,17 @@
-//! The frozen IR's spellings of the wire: where the names of the envelope
-//! rename (core#341, specification 0.17) meet the bytes stored before it.
+//! The frozen IR's spellings: where the names of the envelope rename
+//! (core#341, specification 0.17) and of the waiver rename (core#370, 0.31)
+//! meet the bytes stored before them.
 //!
-//! **The boundary.** In memory everything uses the names of 0.17:
+//! **The boundary.** In memory everything uses today's names:
 //! `comline.call@3`, `comline.handshake@2`, `comline.packed@1`, the
 //! `@envelope` annotation, `settings.annotations.envelope`, a declaration of
-//! kind `envelope`, the guarantees `wire_agreement` and `wire_conformance`. The
+//! kind `envelope`, the guarantees `wire_agreement` and `wire_conformance`,
+//! and since 0.31 `@waives`, `package_waivers`, `all_waivers`,
+//! `settings.annotations.waives` and the `waiver::*` codes. The
 //! frozen IR (format 3, `.comline/`) keeps the spellings it was written with
 //! before: `datagram@3`, `comline@2`, `packed@1`, `framing`,
-//! `encoding_agreement` and the rest. The live types' serde representation is
+//! `encoding_agreement`, `unverified`, `unverified_package`,
+//! `unverified_scopes` and the rest. The live types' serde representation is
 //! where one becomes the other, and nowhere else: serializing a unit writes
 //! the stored spelling (`freeze_*` below) and deserializing one reads the
 //! stored spelling back as the new name (`thaw_*`). So every reader of a
@@ -21,11 +25,12 @@
 //!   `Wire` (its `envelope` is stored as `framing`), `WireDeclaration`
 //!   (stored as `Encoding`: its `name`, the replaced wire name for the
 //!   official package's, its `kind` and `facts`' keys), `Settings` and
-//!   `Unverified`, by `#[serde(with)]` on those fields;
+//!   `Waives` (stored as `Unverified`), by `#[serde(with)]` on those fields;
 //! - schema units (`schema::ir::frozen::unit::FrozenUnit`): `Property` (the
-//!   annotation's name and, for `@envelope`, `@handshake` and `@unverified`,
-//!   its value) through the unit's own `Serialize`/`Deserialize`, and
-//!   `Settings` by `#[serde(with)]`;
+//!   annotation's name and, for `@envelope`, `@handshake` and `@waives`,
+//!   its value) through the unit's own `Serialize`/`Deserialize`, `GivenUp`
+//!   (stored as `Unverified`) by `#[serde(rename)]`, and `Settings` by
+//!   `#[serde(with)]`;
 //! - [`Guarantee`](crate::schema::ir::frozen::unit::Guarantee)'s variants, by
 //!   `#[serde(rename)]`;
 //! - the facts blob (`compat::WireFacts`): `kind` and `name`, and the
@@ -53,6 +58,7 @@ use std::collections::BTreeMap;
 
 // Crate Uses
 use crate::schema::ir::frozen::unit::ConfigValue;
+use crate::settings::keys::DeclPath;
 use crate::settings::{SettingsDict, SettingsSpans, SettingsValue};
 
 // External Uses
@@ -80,14 +86,27 @@ const REPLACED_PAIRS: [(&str, &str); 6] = [
     (wire::COMLINE_HANDSHAKE_2, "comline@2"),
 ];
 
-/// Words renamed by 0.17 that are stored as keys or names: the annotation and
+/// Renamed words that are stored as keys or names. By 0.17: the annotation and
 /// settings key `envelope` (stored `framing`), a declaration's kind, and the
-/// guarantees as keys (`@unverified`, `unverified`, a profile's facts).
-const WORDS: [(&str, &str); 3] = [
+/// guarantees as keys (`@waives`, `waives`, a profile's facts). By 0.31: the
+/// annotation and settings key `waives`, and the two annotations core freezes
+/// beside it.
+const WORDS: [(&str, &str); 6] = [
     ("envelope", "framing"),
     ("wire_agreement", "encoding_agreement"),
     ("wire_conformance", "encoding_conformance"),
+    WAIVES,
+    ("package_waivers", "unverified_package"),
+    ("all_waivers", "unverified_scopes"),
 ];
+
+/// The marker's own pair.
+const WAIVES: (&str, &str) = ("waives", "unverified");
+
+/// What the codes of the waiver rules start with, and what they started with:
+/// a code is stored where `settings` gives one a level
+/// (`diagnostics."waiver::narrower-placement".level`).
+const WAIVER_CODES: (&str, &str) = ("waiver::", "unverified::");
 
 /// `word` with each pair's two spellings swapped: the new for the old and the
 /// old for the new. Freezing and thawing are both this swap, so a unit
@@ -202,8 +221,8 @@ pub fn thaw_property(name: &mut String, value: &mut ConfigValue) {
 
 /// `value` of the annotation `name` (in memory's spelling) with its names
 /// mapped: `@envelope`'s and `@handshake`'s name, bare or as `name` in the
-/// dictionary form, and `@unverified`'s keys (and `unverified_package`' and
-/// `unverified_scopes`').
+/// dictionary form, and `@waives`'s keys (and `package_waivers`' and
+/// `all_waivers`').
 fn map_property_value(
     name: &str,
     value: &ConfigValue,
@@ -232,14 +251,14 @@ fn map_property_value(
                 .collect();
             changed.then_some(ConfigValue::Dict(mapped))
         }
-        // `@unverified`'s keys, and those of what core freezes beside it: the
-        // package's reasons (`unverified::PACKAGE_KEY`) and the reasons by
-        // scope (`unverified::SCOPES_KEY`).
+        // `@waives`'s keys, and those of what core freezes beside it: the
+        // package's reasons (`waiver::PACKAGE_KEY`) and every reason by
+        // where it was given (`waiver::ALL_KEY`).
         ConfigValue::Dict(entries)
             if [
-                crate::schema::ir::unverified::KEY,
-                crate::schema::ir::unverified::PACKAGE_KEY,
-                crate::schema::ir::unverified::SCOPES_KEY,
+                crate::schema::ir::waiver::KEY,
+                crate::schema::ir::waiver::PACKAGE_KEY,
+                crate::schema::ir::waiver::ALL_KEY,
             ]
             .contains(&name) =>
         {
@@ -363,8 +382,8 @@ pub mod fact_keys {
     }
 }
 
-/// The package's `unverified`: a reason, or one per guarantee (`#[serde(with)]`).
-pub mod unverified {
+/// The package's `waives`: a reason, or one per guarantee (`#[serde(with)]`).
+pub mod waives {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use super::ConfigValue;
@@ -388,30 +407,71 @@ pub mod unverified {
     }
 }
 
-/// The key of `settings.annotations` renamed, in a settings dictionary.
-fn map_settings(dict: &SettingsDict, key: fn(&str) -> &str) -> Option<SettingsDict> {
-    let Some(SettingsValue::Dict(annotations)) = dict.0.get("annotations") else {
-        return None;
-    };
-    if !annotations.0.keys().any(|k| key(k) != k) {
-        return None;
+/// `key`, in the settings dictionary at `path`, in its other spelling:
+///
+/// - an annotation's name under `annotations`. Under a declaration's
+///   (`struct.field.annotations`) only `waives` has one: the envelope rename
+///   left `protocol.annotations.envelope` as it is written, and so it is
+///   stored;
+/// - a waiver rule's code under `diagnostics`.
+///
+/// Each is a swap too, so freezing and thawing are the same function.
+fn swap_settings_key<'a>(path: &[&str], key: &'a str) -> Cow<'a, str> {
+    match path {
+        ["annotations"] => Cow::Borrowed(swap(&WORDS, key)),
+        ["diagnostics"] => {
+            let (new, old) = WAIVER_CODES;
+            match (key.strip_prefix(new), key.strip_prefix(old)) {
+                (Some(rule), _) => Cow::Owned(format!("{old}{rule}")),
+                (_, Some(rule)) => Cow::Owned(format!("{new}{rule}")),
+                _ => Cow::Borrowed(key),
+            }
+        }
+        [decl @ .., "annotations"] if DeclPath::ALL.iter().any(|d| d.segments() == decl) => {
+            Cow::Borrowed(swap(&[WAIVES], key))
+        }
+        _ => Cow::Borrowed(key),
     }
-    let renamed: BTreeMap<String, SettingsValue> =
-        annotations.0.iter().map(|(k, v)| (key(k).to_string(), v.clone())).collect();
-    let mut mapped = dict.clone();
-    mapped.0.insert("annotations".to_string(), SettingsValue::Dict(SettingsDict(renamed)));
-    Some(mapped)
+}
+
+/// The settings dictionary at `path` with its keys in their other spelling,
+/// at every depth that has one; `None` where nothing changes.
+fn map_settings_at(path: &mut Vec<String>, dict: &SettingsDict) -> Option<SettingsDict> {
+    let mut changed = false;
+    let mut mapped = BTreeMap::new();
+    for (key, value) in &dict.0 {
+        let at: Vec<&str> = path.iter().map(String::as_str).collect();
+        let renamed = swap_settings_key(&at, key);
+        changed |= renamed != key.as_str();
+        let value = match value {
+            SettingsValue::Dict(inner) => {
+                path.push(key.clone());
+                let inner_mapped = map_settings_at(path, inner);
+                path.pop();
+                changed |= inner_mapped.is_some();
+                SettingsValue::Dict(inner_mapped.unwrap_or_else(|| inner.clone()))
+            }
+            other => other.clone(),
+        };
+        mapped.insert(renamed.into_owned(), value);
+    }
+    changed.then_some(SettingsDict(mapped))
+}
+
+fn map_settings(dict: &SettingsDict) -> Option<SettingsDict> {
+    map_settings_at(&mut vec![], dict)
 }
 
 /// A settings dictionary (`#[serde(with)]`): `annotations.envelope` is stored
-/// as `annotations.framing`.
+/// as `annotations.framing`, and `annotations.waives` as
+/// `annotations.unverified`.
 pub mod settings {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use super::SettingsDict;
 
     pub fn serialize<S: Serializer>(dict: &SettingsDict, s: S) -> Result<S::Ok, S::Error> {
-        match super::map_settings(dict, super::word_frozen) {
+        match super::map_settings(dict) {
             Some(stored) => stored.serialize(s),
             None => dict.serialize(s),
         }
@@ -419,24 +479,20 @@ pub mod settings {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SettingsDict, D::Error> {
         let stored = SettingsDict::deserialize(d)?;
-        Ok(super::map_settings(&stored, super::word_thawed).unwrap_or(stored))
+        Ok(super::map_settings(&stored).unwrap_or(stored))
     }
 }
 
-/// The dotted path `annotations.<key>...` with `<key>` renamed.
-fn map_span_path(path: &str, key: fn(&str) -> &str) -> Cow<'_, str> {
-    let Some(rest) = path.strip_prefix("annotations.") else {
-        return Cow::Borrowed(path);
-    };
-    let (first, tail) = rest.split_once('.').map_or((rest, None), |(f, t)| (f, Some(t)));
-    let renamed = key(first);
-    if renamed == first {
+/// A settings leaf's dotted path with each segment in its other spelling
+/// ([`swap_settings_key`]).
+fn map_span_path(path: &str) -> Cow<'_, str> {
+    let segments: Vec<&str> = path.split('.').collect();
+    let mapped: Vec<Cow<str>> =
+        segments.iter().enumerate().map(|(i, segment)| swap_settings_key(&segments[..i], segment)).collect();
+    if mapped.iter().zip(&segments).all(|(new, old)| new == old) {
         return Cow::Borrowed(path);
     }
-    Cow::Owned(match tail {
-        Some(tail) => format!("annotations.{renamed}.{tail}"),
-        None => format!("annotations.{renamed}"),
-    })
+    Cow::Owned(mapped.join("."))
 }
 
 /// Where each settings leaf was written, by dotted path (`#[serde(with)]`).
@@ -448,18 +504,18 @@ pub mod settings_spans {
     use super::SettingsSpans;
 
     pub fn serialize<S: Serializer>(spans: &SettingsSpans, s: S) -> Result<S::Ok, S::Error> {
-        if !spans.0.keys().any(|k| matches!(super::map_span_path(k, super::word_frozen), std::borrow::Cow::Owned(_))) {
+        if !spans.0.keys().any(|k| matches!(super::map_span_path(k), std::borrow::Cow::Owned(_))) {
             return spans.serialize(s);
         }
         let stored: BTreeMap<String, (usize, usize)> =
-            spans.0.iter().map(|(k, v)| (super::map_span_path(k, super::word_frozen).into_owned(), *v)).collect();
+            spans.0.iter().map(|(k, v)| (super::map_span_path(k).into_owned(), *v)).collect();
         SettingsSpans(stored).serialize(s)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SettingsSpans, D::Error> {
         let stored = SettingsSpans::deserialize(d)?;
         Ok(SettingsSpans(
-            stored.0.into_iter().map(|(k, v)| (super::map_span_path(&k, super::word_thawed).into_owned(), v)).collect(),
+            stored.0.into_iter().map(|(k, v)| (super::map_span_path(&k).into_owned(), v)).collect(),
         ))
     }
 }
@@ -518,19 +574,73 @@ mod tests {
                 ("scope".into(), ConfigValue::Str("package".into())),
             ])
         );
-        let unverified = ConfigValue::Dict(vec![("wire_agreement".into(), ConfigValue::Str("why".into()))]);
-        let (_, stored) = freeze_property("unverified", &unverified).unwrap();
-        assert_eq!(stored, ConfigValue::Dict(vec![("encoding_agreement".into(), ConfigValue::Str("why".into()))]));
+        for (new, old) in [
+            ("waives", "unverified"),
+            ("package_waivers", "unverified_package"),
+            ("all_waivers", "unverified_scopes"),
+        ] {
+            let reasons = ConfigValue::Dict(vec![("wire_agreement".into(), ConfigValue::Str("why".into()))]);
+            let (mut name, mut value) = freeze_property(new, &reasons).unwrap();
+            assert_eq!(name, old);
+            assert_eq!(value, ConfigValue::Dict(vec![("encoding_agreement".into(), ConfigValue::Str("why".into()))]));
+            thaw_property(&mut name, &mut value);
+            assert_eq!((name.as_str(), value), (new, reasons));
+        }
         // Nothing renamed: nothing to do.
         assert!(freeze_property("handshake", &ConfigValue::Str("none".into())).is_none());
         assert!(freeze_property("doc", &ConfigValue::Str(wire::COMLINE_CALL_3.into())).is_none());
     }
 
+    /// Every settings key that names the annotation or one of its codes, and
+    /// what it's stored as: the same for the value and for where it was written.
     #[test]
-    fn settings_paths_rename_only_the_annotation_key() {
-        assert_eq!(map_span_path("annotations.envelope.allowed", word_frozen), "annotations.framing.allowed");
-        assert_eq!(map_span_path("annotations.envelope", word_frozen), "annotations.framing");
-        assert_eq!(map_span_path("annotations.unverified.allowed", word_frozen), "annotations.unverified.allowed");
-        assert_eq!(map_span_path("envelope.allowed", word_frozen), "envelope.allowed");
+    fn a_settings_key_is_stored_in_its_old_spelling() {
+        let paths = [
+            ("annotations.envelope.allowed", "annotations.framing.allowed"),
+            ("annotations.waives.allowed", "annotations.unverified.allowed"),
+            ("annotations.waives.strict", "annotations.unverified.strict"),
+            ("struct.annotations.waives.allowed", "struct.annotations.unverified.allowed"),
+            ("struct.field.annotations.waives.allowed", "struct.field.annotations.unverified.allowed"),
+            ("error.annotations.waives.allowed", "error.annotations.unverified.allowed"),
+            ("error.field.annotations.waives.strict", "error.field.annotations.unverified.strict"),
+            ("protocol.annotations.waives.allowed", "protocol.annotations.unverified.allowed"),
+            ("protocol.function.annotations.waives.strict", "protocol.function.annotations.unverified.strict"),
+            ("diagnostics.waiver::bounded-size.level", "diagnostics.unverified::bounded-size.level"),
+            // The envelope rename didn't reach a declaration's settings.
+            ("protocol.annotations.envelope.allowed", "protocol.annotations.envelope.allowed"),
+            // No key of the annotation's: nothing to rename.
+            ("waives.allowed", "waives.allowed"),
+            ("bounds.waives.max", "bounds.waives.max"),
+            ("nowhere.annotations.waives.allowed", "nowhere.annotations.waives.allowed"),
+            ("diagnostics.validation::deprecated-type-usage.level", "diagnostics.validation::deprecated-type-usage.level"),
+        ];
+        let dict = |path: &str| {
+            let mut segments = path.split('.').rev();
+            let leaf = (segments.next().unwrap().to_string(), SettingsValue::Bool(true));
+            SettingsDict(segments.fold(BTreeMap::from([leaf]), |inner, segment| {
+                BTreeMap::from([(segment.to_string(), SettingsValue::Dict(SettingsDict(inner)))])
+            }))
+        };
+        for (new, old) in paths {
+            assert_eq!(map_span_path(new), old);
+            assert_eq!(map_span_path(old), new);
+            assert_eq!(map_settings(&dict(new)).unwrap_or_else(|| dict(new)), dict(old), "{new}");
+            assert_eq!(map_settings(&dict(old)).unwrap_or_else(|| dict(old)), dict(new), "{old}");
+        }
+    }
+
+    /// A dictionary that holds several of them has each renamed in place, and
+    /// the rest untouched.
+    #[test]
+    fn a_settings_dictionary_keeps_what_has_no_other_spelling() {
+        let allowed = || SettingsValue::Dict(SettingsDict(BTreeMap::from([("allowed".to_string(), SettingsValue::Bool(true))])));
+        let annotations = |names: &[&str]| {
+            SettingsValue::Dict(SettingsDict(names.iter().map(|n| (n.to_string(), allowed())).collect()))
+        };
+        let settings = |names: &[&str]| SettingsDict(BTreeMap::from([("annotations".to_string(), annotations(names))]));
+        let stored = map_settings(&settings(&["deprecated", "envelope", "waives"])).unwrap();
+        assert_eq!(stored, settings(&["deprecated", "framing", "unverified"]));
+        assert_eq!(map_settings(&stored).unwrap(), settings(&["deprecated", "envelope", "waives"]));
+        assert!(map_settings(&settings(&["deprecated"])).is_none());
     }
 }

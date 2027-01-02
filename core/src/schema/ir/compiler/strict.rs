@@ -1,24 +1,24 @@
-//! Strict mode for `@unverified` (core#222, item 2): `annotations.unverified.strict
+//! Strict mode for `@waives` (core#222, item 2): `annotations.waives.strict
 //! = true`.
 //!
 //! By default an outer marker covers what is inside it, and tooling suggests
 //! the narrower placement. Strict asks for two things at every marker it
 //! applies to:
 //!
-//! - **the keyed form** (`unverified::strict-keyed`): a plain
-//!   `@unverified = "reason"` is an error, and says the keyed rewrite for what
+//! - **the keyed form** (`waiver::strict-keyed`): a plain
+//!   `@waives = "reason"` is an error, and says the keyed rewrite for what
 //!   it covers where it sits;
-//! - **the innermost scope** (`unverified::strict-scope`): each guarantee
+//! - **the innermost scope** (`waiver::strict-scope`): each guarantee
 //!   acknowledged at the innermost scope the catalog allows on the path to its
 //!   cause. `bounded_size` is judged by the coverage pass, which knows the
 //!   paths ([`super::bounds`]); what a package's own settings give up is judged
 //!   here ([`check_package_default`]): it is acknowledged next to the setting,
 //!   in `config.idp`, not on each protocol that takes it.
 //!
-//! The setting is resolved where `annotations.unverified.allowed` is: the
+//! The setting is resolved where `annotations.waives.allowed` is: the
 //! package's `settings`, a schema's own block, a `@settings = Name` preset on
 //! the declaration, and a key scoped to the declaration site
-//! (`struct.field.annotations.unverified.strict`), the scoped key first. It is
+//! (`struct.field.annotations.waives.strict`), the scoped key first. It is
 //! the *marker's* site that decides whether the marker is held to strict.
 
 use comline_catalog::Scope;
@@ -26,7 +26,7 @@ use comline_catalog::Scope;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::unverified::{self, WireEntries, Inherits};
+use crate::schema::ir::waiver::{self, WireEntries, Inherits};
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings,
     settings_annotation_of, SchemaSettings,
@@ -34,10 +34,10 @@ use crate::settings::effective::{
 use crate::settings::keys::{self, DeclPath};
 use crate::settings::value::{SettingsDict, SettingsValue};
 
-pub(crate) const STRICT_KEYED: DiagnosticCode = DiagnosticCode::error("unverified::strict-keyed");
-pub(crate) const STRICT_SCOPE: DiagnosticCode = DiagnosticCode::error("unverified::strict-scope");
+pub(crate) const STRICT_KEYED: DiagnosticCode = DiagnosticCode::error("waiver::strict-keyed");
+pub(crate) const STRICT_SCOPE: DiagnosticCode = DiagnosticCode::error("waiver::strict-scope");
 
-/// Where `annotations.unverified.strict` is in effect, for one schema.
+/// Where `annotations.waives.strict` is in effect, for one schema.
 #[derive(Debug, Clone, Default)]
 pub struct Strict {
     schema: SchemaSettings,
@@ -65,10 +65,10 @@ impl Strict {
 }
 
 /// Whether the package's own settings are strict, where there is no
-/// declaration: its `unverified` in `config.idp`.
+/// declaration: its `waives` in `config.idp`.
 pub fn package_strict(package_settings: &SettingsDict) -> bool {
     matches!(
-        package_settings.get_path(&keys::annotations_strict().key(None, Some(unverified::KEY))),
+        package_settings.get_path(&keys::annotations_strict().key(None, Some(waiver::KEY))),
         Some(SettingsValue::Bool(true))
     )
 }
@@ -77,7 +77,7 @@ pub fn package_strict(package_settings: &SettingsDict) -> bool {
 /// boolean is the settings pass's error, and counts as unset here.
 fn resolve(settings: &SettingsDict, decl: DeclPath) -> bool {
     keys::annotations_strict()
-        .candidates(decl, unverified::KEY)
+        .candidates(decl, waiver::KEY)
         .iter()
         .find_map(|key| match settings.get_path(key) {
             Some(SettingsValue::Bool(strict)) => Some(*strict),
@@ -91,13 +91,13 @@ fn quoted(reason: &str) -> String {
     format!("\"{}\"", reason.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// `@unverified(a = "reason", b = "reason")`.
+/// `@waives(a = "reason", b = "reason")`.
 fn keyed(guarantees: &[Guarantee], reason: &str) -> String {
     let entries: Vec<String> = guarantees
         .iter()
         .map(|g| format!("{} = {}", g.name(), quoted(reason)))
         .collect();
-    format!("@unverified({})", entries.join(", "))
+    format!("@waives({})", entries.join(", "))
 }
 
 fn plain_marker(
@@ -114,7 +114,7 @@ fn plain_marker(
     Diagnostic::new(
         STRICT_KEYED,
         format!(
-            "`@unverified` on {label} is a plain reason, and `annotations.unverified.strict` requires the keyed form"
+            "`@waives` on {label} is a plain reason, and `annotations.waives.strict` requires the keyed form"
         ),
     )
     .with_help(help)
@@ -131,7 +131,7 @@ fn inner_covers(scope: Scope) -> Vec<Guarantee> {
     }
 }
 
-/// A plain `@unverified` where strict applies, anywhere in `units`: the keyed
+/// A plain `@waives` where strict applies, anywhere in `units`: the keyed
 /// rewrite for what it covers there. Run on the schema once its protocols'
 /// given-up sets and acknowledgements are final.
 pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
@@ -150,8 +150,8 @@ pub fn check_keyed(units: &[FrozenUnit], strict: &Strict) -> Vec<Diagnostic> {
             }) => {
                 // What the plain marker covers: what is acknowledged at the
                 // protocol, which is what the marker said of each.
-                let at_protocol = unverified::acknowledgements(parameters);
-                let covers = unverified::frozen_set(parameters)
+                let at_protocol = waiver::acknowledgements(parameters);
+                let covers = waiver::frozen_set(parameters)
                     .iter()
                     .copied()
                     .filter(|g| {
@@ -267,7 +267,7 @@ impl Keyed<'_> {
         covers: Vec<Guarantee>,
         span: Option<(usize, usize)>,
     ) {
-        if let Some(ConfigValue::Str(reason)) = unverified::marker(parameters) {
+        if let Some(ConfigValue::Str(reason)) = waiver::marker(parameters) {
             if self.strict.at(parameters, decl) {
                 self.errors
                     .push(plain_marker(&label, reason, &covers, span));
@@ -297,16 +297,16 @@ impl Keyed<'_> {
     }
 }
 
-/// The package's `unverified` as a plain reason, under a strict package: the
+/// The package's `waives` as a plain reason, under a strict package: the
 /// keyed rewrite for what it covers, which is what the package's settings give
 /// up for the protocols that take them (`covered`), else every guarantee the
 /// catalog gives package scope that a protocol can inherit.
 pub fn check_package_keyed(package: &ConfigValue, covered: &[Guarantee]) -> Option<Diagnostic> {
-    check_config_keyed("unverified", package, covered)
+    check_config_keyed("waives", package, covered)
 }
 
 /// [`check_package_keyed`] for reasons written at `key` in `config.idp`: the
-/// package's `unverified`, or a connection set's.
+/// package's `waives`, or a connection set's.
 pub(crate) fn check_config_keyed(key: &str, package: &ConfigValue, covered: &[Guarantee]) -> Option<Diagnostic> {
     let ConfigValue::Str(reason) = package else {
         return None;
@@ -319,7 +319,7 @@ pub(crate) fn check_config_keyed(key: &str, package: &ConfigValue, covered: &[Gu
             .map(|g| format!("{} = {}", g.name(), quoted(reason)))
             .collect();
         format!(
-            "name what it covers: `unverified = {{ {} }}`",
+            "name what it covers: `waives = {{ {} }}`",
             entries.join(", ")
         )
     };
@@ -329,7 +329,7 @@ pub(crate) fn check_config_keyed(key: &str, package: &ConfigValue, covered: &[Gu
         Diagnostic::new(
             STRICT_KEYED,
             format!(
-                "config.idp's `{key}` is a plain reason, and `annotations.unverified.strict` requires the keyed form: {help}"
+                "config.idp's `{key}` is a plain reason, and `annotations.waives.strict` requires the keyed form: {help}"
             ),
         )
         .with_help(help),
@@ -342,7 +342,7 @@ pub(crate) fn check_config_keyed(key: &str, package: &ConfigValue, covered: &[Gu
 /// package, and the acknowledgement belongs in `config.idp` beside it.
 ///
 /// `units` are a schema's protocols as the freeze saw them, `inherits` what
-/// each takes from the package ([`unverified::inherits`]).
+/// each takes from the package ([`waiver::inherits`]).
 pub fn check_package_default(
     units: &[FrozenUnit],
     strict: &Strict,
@@ -365,13 +365,13 @@ pub fn check_package_default(
         if !strict.at(parameters, DeclPath::Protocol) {
             continue;
         }
-        let Some(marker) = unverified::marker(parameters) else {
+        let Some(marker) = waiver::marker(parameters) else {
             continue;
         };
         let acknowledged: Vec<(Guarantee, String)> =
-            unverified::package_caused(parameters, wire_entries, inherited)
+            waiver::package_caused(parameters, wire_entries, inherited)
                 .into_iter()
-                .filter(|(g, _)| unverified::acknowledges(marker, *g))
+                .filter(|(g, _)| waiver::acknowledges(marker, *g))
                 .collect();
         if acknowledged.is_empty() {
             continue;
@@ -398,13 +398,13 @@ pub fn check_package_default(
             Diagnostic::new(
                 STRICT_SCOPE,
                 format!(
-                    "`@unverified` on protocol `{name}` acknowledges {}, which come{} from the package's own settings ({}), and `annotations.unverified.strict` requires the innermost scope: the package",
+                    "`@waives` on protocol `{name}` acknowledges {}, which come{} from the package's own settings ({}), and `annotations.waives.strict` requires the innermost scope: the package",
                     names.join(", "),
                     if acknowledged.len() == 1 { "s" } else { "" },
                     causes.join("; "),
                 ),
             )
-            .with_help(format!("move it next to the setting, in config.idp: `unverified = {{ {} }}`", entries.join(", ")))
+            .with_help(format!("move it next to the setting, in config.idp: `waives = {{ {} }}`", entries.join(", ")))
             .with_span(*span),
         );
     }

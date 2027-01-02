@@ -10,7 +10,7 @@ use comline_core::schema::ir::diff::{
     WireFacts,
 };
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
-use comline_core::schema::ir::unverified::WireEntries;
+use comline_core::schema::ir::waiver::WireEntries;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

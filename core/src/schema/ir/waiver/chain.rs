@@ -42,7 +42,7 @@ use std::fmt;
 
 use crate::wire::WireKind;
 use crate::schema::ir::frozen::unit::Guarantee;
-use crate::schema::ir::unverified::Acknowledgement;
+use crate::schema::ir::waiver::Acknowledgement;
 
 pub mod text;
 
@@ -153,7 +153,7 @@ pub enum ChainCause {
 }
 
 impl ChainCause {
-    /// The cause as a consumer's `accept_unverified` pins a chain that has no
+    /// The cause as a consumer's `accept_waivers` pins a chain that has no
     /// hops, in one quoted token (core#317):
     ///
     /// - a package setting, `handshake = none`;

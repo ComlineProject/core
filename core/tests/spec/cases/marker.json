@@ -4,7 +4,7 @@
     "cases": [
         {
             "id": "marker/gate-off",
-            "description": "@unverified is refused where the package's settings don't allow it",
+            "description": "@waives is refused where the package's settings don't allow it",
             "packages": [
                 {
                     "name": "app",
@@ -12,7 +12,7 @@
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -35,7 +35,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -50,7 +50,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-marker",
+                        "code": "waiver::missing-marker",
                         "severity": "error"
                     }
                 ]
@@ -62,11 +62,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -98,11 +98,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -114,7 +114,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -129,7 +129,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-marker",
+                        "code": "waiver::missing-marker",
                         "severity": "error"
                     }
                 ]
@@ -141,11 +141,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = \"legacy\"\nprotocol P {\n    function f();\n}\n"
+                            "text": "@waives = \"legacy\"\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -177,11 +177,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -193,11 +193,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"  \"\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"  \"\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -208,7 +208,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-reason",
+                        "code": "waiver::missing-reason",
                         "severity": "error"
                     }
                 ]
@@ -220,11 +220,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = \"just in case\"\nprotocol P {\n    function f();\n}\n"
+                            "text": "@waives = \"just in case\"\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -241,7 +241,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::nothing-given-up",
+                        "code": "waiver::nothing-given-up",
                         "severity": "warning"
                     }
                 ]

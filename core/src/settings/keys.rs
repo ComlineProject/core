@@ -237,7 +237,7 @@ pub struct PathShape {
     pub leaf: &'static str,
     pub name: NameKind,
     /// The only names this shape takes, where it isn't any: a key that only
-    /// one annotation reads (`annotations.unverified.strict`) is no key of
+    /// one annotation reads (`annotations.waives.strict`) is no key of
     /// another's, which would be accepted and never consulted. Empty means
     /// any name of [`PathShape::name`]'s kind.
     pub only: &'static [&'static str],
@@ -386,9 +386,9 @@ pub const SHAPES: &[Shape] = &[
         group: "annotations",
         leaf: "strict",
         name: NameKind::Name,
-        // Only `@unverified` has a strict form. Another annotation's would be
+        // Only `@waives` has a strict form. Another annotation's would be
         // accepted here and never read, so the registry doesn't know it.
-        only: &["unverified"],
+        only: &["waives"],
         coarse: false,
         // Resolved where `annotations.<name>.allowed` is, so it is set in the
         // same places: the package, a schema's `settings`, a preset, or
@@ -397,9 +397,9 @@ pub const SHAPES: &[Shape] = &[
         value: ValueType::Bool,
         malformed: DiagnosticCode::error("settings::malformed-value"),
         doc: ShapeDoc {
-            summary: "whether `@unverified` has to be keyed, and at its innermost scope",
-            description: "Strict mode for `@unverified` (core#222). `true` requires the \
-                keyed form (`@unverified(bounded_size = \"...\")`, a plain reason is an \
+            summary: "whether `@waives` has to be keyed, and at its innermost scope",
+            description: "Strict mode for `@waives` (core#222). `true` requires the \
+                keyed form (`@waives(bounded_size = \"...\")`, a plain reason is an \
                 error) and requires each acknowledgement at the innermost scope its \
                 guarantee allows on the path to its cause: a `bounded_size` marker on the \
                 argument, field or type that reaches the value without a maximum rather \
@@ -511,7 +511,7 @@ pub fn annotations_allowed() -> &'static PathShape {
     path_shape(ANNOTATIONS_ALLOWED)
 }
 
-/// The shape of strict mode, `annotations.unverified.strict`.
+/// The shape of strict mode, `annotations.waives.strict`.
 pub fn annotations_strict() -> &'static PathShape {
     path_shape(ANNOTATIONS_STRICT)
 }
@@ -969,19 +969,19 @@ mod tests {
     }
 
     #[test]
-    fn strict_is_a_key_of_unverified_only() {
-        let m = match_path(&segs("annotations.unverified.strict")).unwrap();
+    fn strict_is_a_key_of_waives_only() {
+        let m = match_path(&segs("annotations.waives.strict")).unwrap();
         assert_eq!(m.shape.id(), ANNOTATIONS_STRICT);
-        assert_eq!(m.name, Some("unverified"));
-        let scoped = match_path(&segs("protocol.function.annotations.unverified.strict")).unwrap();
+        assert_eq!(m.name, Some("waives"));
+        let scoped = match_path(&segs("protocol.function.annotations.waives.strict")).unwrap();
         assert_eq!(scoped.decl, Some(DeclPath::ProtocolFunction));
         // No other annotation reads one, so it is not a key of theirs.
         assert!(match_path(&segs("annotations.envelope.strict")).is_none());
         assert!(match_path(&segs("annotations.strict")).is_none());
-        assert!(match_path(&segs("annotations.unverified.stricter")).is_none());
+        assert!(match_path(&segs("annotations.waives.stricter")).is_none());
         assert_eq!(
-            annotations_strict().candidates(DeclPath::StructField, "unverified"),
-            vec!["struct.field.annotations.unverified.strict", "annotations.unverified.strict"]
+            annotations_strict().candidates(DeclPath::StructField, "waives"),
+            vec!["struct.field.annotations.waives.strict", "annotations.waives.strict"]
         );
     }
 
@@ -1065,7 +1065,7 @@ mod tests {
         // unfixable build break. That safety rests on every written key
         // having at most one parse. Enumerate every shape's concrete forms
         // at every scope and assert no two shapes can claim one key.
-        let names = ["x", "validators", "annotations", "struct", "field", "allowed", "mode", "unverified"];
+        let names = ["x", "validators", "annotations", "struct", "field", "allowed", "mode", "waives"];
         let mut seen: std::collections::HashMap<String, &'static str> = Default::default();
 
         for shape in SHAPES {
@@ -1138,7 +1138,7 @@ mod tests {
             vec![
                 "mode",
                 "annotations.<name>.allowed",
-                "annotations.unverified.strict",
+                "annotations.waives.strict",
                 "validators.<name>.allowed",
                 "validators.allowed",
                 "bounds.<name>.max",
@@ -1161,7 +1161,7 @@ mod tests {
             scopable,
             vec![
                 "annotations.<name>.allowed",
-                "annotations.unverified.strict",
+                "annotations.waives.strict",
                 "validators.<name>.allowed",
                 "validators.allowed",
                 "bounds.<name>.max",

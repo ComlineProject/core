@@ -1,5 +1,5 @@
 //! What a build says of a chain (core#314, step 4): the notes of an error and
-//! of a warning, the chains `inspect` reports, and `unverified::unseen`.
+//! of a warning, the chains `inspect` reports, and `waiver::unseen`.
 //!
 //! Nothing here changes what a build passes or refuses: the same builds fail
 //! as before, with more to say. `chains.rs` holds what the chains are; this
@@ -8,12 +8,12 @@
 use comline_catalog::Scope;
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::Guarantee;
-use comline_core::schema::ir::unverified::chain::{
+use comline_core::schema::ir::waiver::chain::{
     text, Chain, ChainCause, Hop, PackageLink, PackageRef, MAX_CHAINS,
 };
-use comline_core::schema::ir::unverified::Acknowledgement;
+use comline_core::schema::ir::waiver::Acknowledgement;
 
-const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const ALLOW: &str = "settings = { annotations = { waives = { allowed = true } } }\n";
 
 /// `text` without the colour sequences the renderer writes on a terminal.
 fn plain(text: &str) -> String {
@@ -252,7 +252,7 @@ fn a_chain_through_one_package_is_shown_hop_by_hop_in_the_one_refused() {
     );
     assert!(error.contains("`string` has no maximum"), "{error}");
     // What the report says from the help on, as it is written.
-    let block = "Help: write `char[max N]`, or set `bounds.string.max` in settings; or give up bounded size with `@unverified = \"…\"` on `Orders`, or `@unverified(bounded_size = \"…\")` on field `note` of `Leaf`\n\
+    let block = "Help: write `char[max N]`, or set `bounds.string.max` in settings; or give up bounded size with `@waives = \"…\"` on `Orders`, or `@waives(bounded_size = \"…\")` on field `note` of `Leaf`\n\
          \x20  │ \n\
          \x20  │ Note: `Orders` gives up `bounded_size` through 2 chains, 2 not acknowledged in `app`:\n\
          \x20  │   1. from `Orders.send(o)`\n\
@@ -288,7 +288,7 @@ fn a_chain_through_one_package_is_shown_hop_by_hop_in_the_one_refused() {
 fn a_chain_two_arguments_share_is_shown_from_the_refused_one_alone() {
     // `a` is marked and `b` isn't: the chain is one, with two entries, and the
     // marker on `a`'s path isn't on `b`'s.
-    let schema = "protocol P {\n    function f(@unverified(bounded_size = \"legacy blob\") a: string, b: string);\n}\n";
+    let schema = "protocol P {\n    function f(@waives(bounded_size = \"legacy blob\") a: string, b: string);\n}\n";
     let error = refused(
         PackageSources::new()
             .config(config(""))
@@ -343,8 +343,8 @@ mod across {
     use comline_core::package::build::compile_package;
 
     const A: &str =
-        "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n";
-    const B: &str = "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n";
+        "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n";
+    const B: &str = "use a::api::Blob\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n";
     const DEP_A: &str = "dependencies = {\n    a = { path = \"../a\" }\n}\n";
     const DEP_B: &str = "dependencies = {\n    b = { path = \"../b\" }\n}\n";
 
@@ -352,7 +352,7 @@ mod across {
     const C_UNMARKED: &str = "use b::api::Upload\n\nstruct Order {\n    blob: Upload\n}\n\n\
          protocol Orders {\n    function send(o: Order);\n}\n";
     /// And with one on the field.
-    const C_MARKED: &str = "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\n\
+    const C_MARKED: &str = "use b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\n\
          protocol Orders {\n    function send(o: Order);\n}\n";
 
     fn three(c: &str) -> tempfile::TempDir {
@@ -381,13 +381,13 @@ mod across {
         // Where to acknowledge it in this package, and that the others' don't count.
         assert!(
             error.contains(
-                "Help: acknowledge it in `c`: `@unverified(bounded_size = \"…\")` on field `blob` of `Order`, \
-                 or `@unverified = \"…\"` on `Orders`. The markers in `b` and `a` don't count here: \
+                "Help: acknowledge it in `c`: `@waives(bounded_size = \"…\")` on field `blob` of `Order`, \
+                 or `@waives = \"…\"` on `Orders`. The markers in `b` and `a` don't count here: \
                  each package on the chain acknowledges for itself"
             ),
             "{error}"
         );
-        let block = "Help: acknowledge it in `c`: `@unverified(bounded_size = \"…\")` on field `blob` of `Order`, or `@unverified = \"…\"` on `Orders`. The markers in `b` and `a` don't count here: each package on the chain acknowledges for itself\n\
+        let block = "Help: acknowledge it in `c`: `@waives(bounded_size = \"…\")` on field `blob` of `Order`, or `@waives = \"…\"` on `Orders`. The markers in `b` and `a` don't count here: each package on the chain acknowledges for itself\n\
              \x20  │ \n\
              \x20  │ Note: `Orders` gives up `bounded_size` through 1 chain, from `Orders.send(o)`:\n\
              \x20  │     c::api::Order.blob    `c`: NOT acknowledged\n\
@@ -429,7 +429,7 @@ mod across {
         let warnings = context.warnings();
         let warning = warnings
             .iter()
-            .find(|w| w.code.id == "unverified::bounded-size")
+            .find(|w| w.code.id == "waiver::bounded-size")
             .unwrap_or_else(|| panic!("{warnings:?}"));
         assert!(
             warning

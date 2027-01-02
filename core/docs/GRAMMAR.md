@@ -154,7 +154,7 @@ before its name:
 
 ```idl
 protocol Billing {
-    function upload(@unverified(bounded_size = "legacy blob") data: u8[]);
+    function upload(@waives(bounded_size = "legacy blob") data: u8[]);
 }
 ```
 

@@ -57,7 +57,7 @@ fn write_package(dir: &Path, name: &str, config: &str, schema: &str, files: &[(&
         dir.join("config.idp"),
         format!(
             "congregation {name}\nspecification_version = 1\n\n\
-             settings = {{ annotations = {{ envelope = {{ allowed = true }} unverified = {{ allowed = true }} }} }}\n\n{config}"
+             settings = {{ annotations = {{ envelope = {{ allowed = true }} waives = {{ allowed = true }} }} }}\n\n{config}"
         ),
     )
     .unwrap();
@@ -264,7 +264,7 @@ fn every_official_name_and_alias_resolves_as_before() {
         let config = compile_one(&format!("wire = {{ format = \"{format}\" }}\n"), PLAIN, &[]).unwrap();
         assert!(config.contains(&ConfigUnit::Wire { format: Some(format.to_string()), envelope: None }), "{format}");
     }
-    // `none` (and `@unverified`, which it needs) is `handshake.rs`'s.
+    // `none` (and `@waives`, which it needs) is `handshake.rs`'s.
     let config = compile_one("wire = { handshake = \"comline.handshake@1\" }\n", PLAIN, &[]).unwrap();
     assert!(config.contains(&ConfigUnit::Handshake("comline.handshake@1".to_string())), "{config:?}");
     compile_one("", "@handshake = \"comline.handshake@1\"\nprotocol P {\n    function f();\n}\n", &[]).unwrap();
@@ -294,7 +294,7 @@ fn a_user_package_named_comline_cannot_declare_a_bare_name() {
 // --- What a declared wire entry gives up (core#147) ---
 
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
-use comline_core::schema::ir::unverified;
+use comline_core::schema::ir::waiver;
 
 const HELLO: &str = r#"wire = { declares = {
     "com.acme.hello@1" = { kind = "handshake" profile = "profiles/hello.json" }
@@ -324,7 +324,7 @@ fn compile_protocol(
         .iter()
         .find_map(|u| match u {
             FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "P" => {
-                Some(unverified::frozen_set(parameters).to_vec())
+                Some(waiver::frozen_set(parameters).to_vec())
             }
             _ => None,
         })
@@ -343,7 +343,7 @@ fn frozen_reasons_of(config: &str, schema: &str, files: &[(&str, &str)]) -> Vec<
     units
         .iter()
         .find_map(|u| match u {
-            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "P" => Some(unverified::frozen_reasons(parameters)),
+            FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) if name == "P" => Some(waiver::frozen_reasons(parameters)),
             _ => None,
         })
         .unwrap()
@@ -351,14 +351,14 @@ fn frozen_reasons_of(config: &str, schema: &str, files: &[(&str, &str)]) -> Vec<
 
 #[test]
 fn wire_conformance_reads_back_its_reason_not_a_handshake() {
-    let marked = "@envelope = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
+    let marked = "@envelope = \"com.acme.lines@1\"\n@waives = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
     let reasons = frozen_reasons_of(LINES, marked, &[("profiles/lines.json", ENVELOPE_PROFILE)]);
     assert_eq!(reasons, [(Guarantee::WireConformance, Some("lines has no vectors yet".to_string()))]);
 }
 
 const HELLO_P: &str = "@handshake = \"com.acme.hello@1\"\nprotocol P {\n    function f();\n}\n";
 const HELLO_P_MARKED: &str =
-    "@handshake = \"com.acme.hello@1\"\n@unverified = \"hello checks the schema out of band\"\nprotocol P {\n    function f();\n}\n";
+    "@handshake = \"com.acme.hello@1\"\n@waives = \"hello checks the schema out of band\"\nprotocol P {\n    function f();\n}\n";
 
 #[test]
 fn a_custom_handshake_stating_both_facts_needs_no_marker() {
@@ -377,7 +377,7 @@ fn a_custom_handshake_stating_both_facts_needs_no_marker() {
 
     // Marked anyway: nothing is given up.
     let (_, warnings) = compile_protocol(HELLO, HELLO_P_MARKED, &[("profiles/hello.json", &profile)]).unwrap();
-    assert!(warnings.contains(&"unverified::nothing-given-up".to_string()), "{warnings:?}");
+    assert!(warnings.contains(&"waiver::nothing-given-up".to_string()), "{warnings:?}");
 }
 
 #[test]
@@ -388,12 +388,12 @@ fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
     );
     let files = [("profiles/hello.json", profile.as_str())];
     let err = format!("{:?}", compile_protocol(HELLO, HELLO_P, &files).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
     assert!(err.contains("gives up schema agreement (handshake `com.acme.hello@1` doesn't establish it)"), "{err}");
 
     let (set, warnings) = compile_protocol(HELLO, HELLO_P_MARKED, &files).unwrap();
     assert_eq!(set, [Guarantee::SchemaAgreement]);
-    assert_eq!(warnings, ["unverified::schema-agreement"]);
+    assert_eq!(warnings, ["waiver::schema-agreement"]);
 
     // Stated `false` reads the same as left out.
     let profile = hello_profile(
@@ -412,7 +412,7 @@ fn a_custom_handshake_gives_up_what_its_profile_doesnt_establish() {
     let config = with_wire(HELLO, "handshake = \"com.acme.hello@1\"");
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile_protocol(&config, bare, &[("profiles/hello.json", &profile)]).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
 }
 
 #[test]
@@ -425,16 +425,16 @@ fn a_handshake_fact_takes_a_boolean() {
 #[test]
 fn an_wire_without_vectors_gives_up_wire_conformance() {
     let unmarked = "@envelope = \"com.acme.lines@1\"\nprotocol P {\n    function f();\n}\n";
-    let marked = "@envelope = \"com.acme.lines@1\"\n@unverified = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
+    let marked = "@envelope = \"com.acme.lines@1\"\n@waives = \"lines has no vectors yet\"\nprotocol P {\n    function f();\n}\n";
     let profile = ("profiles/lines.json", ENVELOPE_PROFILE);
 
     let err = format!("{:?}", compile_protocol(LINES, unmarked, &[profile]).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
     assert!(err.contains("gives up wire conformance (envelope `com.acme.lines@1` ships no conformance vectors)"), "{err}");
 
     let (set, warnings) = compile_protocol(LINES, marked, &[profile]).unwrap();
     assert_eq!(set, [Guarantee::WireConformance]);
-    assert_eq!(warnings, ["unverified::wire-conformance"]);
+    assert_eq!(warnings, ["waiver::wire-conformance"]);
 
     // With vectors beside the profile, nothing is given up.
     let lines = lines_vectors();
@@ -530,7 +530,7 @@ mod format_fits_envelope {
     "com.acme.fast@1" = { kind = "format" profile = "profiles/fast.json" map = { } }
 } format = "com.acme.fast@1" }
 "#;
-    const LINES_PROTOCOL: &str = "@envelope = \"com.acme.lines@1\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
+    const LINES_PROTOCOL: &str = "@envelope = \"com.acme.lines@1\"\n@waives = \"a test\"\nprotocol P {\n    function f();\n}\n";
 
     const MISFIT: &str = "validation::format-doesnt-fit-envelope";
 
@@ -567,7 +567,7 @@ mod format_fits_envelope {
 
     #[test]
     fn a_third_party_format_is_judged_by_what_it_writes() {
-        let schema = "@envelope = \"jsonrpc\"\n@unverified = \"a test\"\nprotocol P {\n    function f();\n}\n";
+        let schema = "@envelope = \"jsonrpc\"\n@waives = \"a test\"\nprotocol P {\n    function f();\n}\n";
         let json = format_profile("json");
         compile_one(DECLARES_FAST, schema, &[("profiles/fast.json", &json)]).unwrap();
         let bytes = format_profile("bytes");
@@ -625,7 +625,7 @@ mod envelope_facts {
     }
 
     fn schema(envelope: &str, more: &str) -> String {
-        format!("@envelope = {envelope}\n{more}@unverified = \"a test\"\nprotocol P {{\n    function f();\n}}\n")
+        format!("@envelope = {envelope}\n{more}@waives = \"a test\"\nprotocol P {{\n    function f();\n}}\n")
     }
 
     const LINES: &str = "\"com.acme.lines@1\"";

@@ -1014,7 +1014,7 @@ impl<'p> Scope<'p> {
             | FrozenUnit::ExpressionBlock { .. }
             | FrozenUnit::Assert(_)
             | FrozenUnit::Deprecated(_)
-            | FrozenUnit::Unverified(_) => {}
+            | FrozenUnit::GivenUp(_) => {}
         }
     }
 

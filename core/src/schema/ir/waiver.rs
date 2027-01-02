@@ -1,4 +1,4 @@
-//! `@unverified`: a protocol giving up guarantees Comline otherwise gives
+//! `@waives`: a protocol giving up guarantees Comline otherwise gives
 //! its peers, with a reason.
 //!
 //! The author writes only the marker and the reason; core works out which
@@ -23,16 +23,16 @@
 //! The set is frozen beside the reason ([`freeze`]), so a consumer's
 //! acceptance and the version comparison see exactly what was given up.
 //!
-//! The reason is one string for everything given up (`@unverified = "..."`),
-//! or, keyed, one per guarantee (`@unverified = { bounded_size = "..." }`),
+//! The reason is one string for everything given up (`@waives = "..."`),
+//! or, keyed, one per guarantee (`@waives = { bounded_size = "..." }`),
 //! which has to say every guarantee the protocol gives up. Either way the
 //! frozen set is the one core works out; a keyed form's reasons stay in the
 //! frozen annotation.
 //!
 //! **At package scope.** What a package's settings give up, every protocol
 //! that takes them gives up too, so the package can say why once: an
-//! `unverified` key in `config.idp`, a reason or, keyed, one per guarantee
-//! (`unverified = { schema_agreement = "..." }`), under the same gate as the
+//! `waives` key in `config.idp`, a reason or, keyed, one per guarantee
+//! (`waives = { schema_agreement = "..." }`), under the same gate as the
 //! annotation. It covers only a cause that comes from a package setting, and
 //! only for a protocol that takes that setting rather than writing its own
 //! (`@handshake`, `@envelope`): [`Inherits`]. A guarantee the catalog doesn't
@@ -43,7 +43,7 @@
 //!
 //! **In a connection set.** What a set's own `wire` gives up
 //! (`connections.<set>.wire` in `config.idp`) is acknowledged beside it, by the
-//! set's `unverified`, and nowhere else: the setting is the set's, and a
+//! set's `waives`, and nowhere else: the setting is the set's, and a
 //! protocol in two sets couldn't say which it means ([`set_causes`]). What a set
 //! takes from the package's `wire` is judged as the package's. Neither the set
 //! nor its acknowledgement is frozen yet (core#302).
@@ -55,7 +55,7 @@
 //! its own. A marker at an inner scope acknowledges the unbounded causes
 //! reached *through that element only*, and never subtracts from what is
 //! computed: a cause no marker covers is still an error. Each acknowledgement
-//! is frozen with the scope path it was made at ([`SCOPES_KEY`],
+//! is frozen with the scope path it was made at ([`ALL_KEY`],
 //! [`Acknowledgement`]), as additive data on the protocol.
 
 pub mod chain;
@@ -69,21 +69,21 @@ use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit, Guarant
 use comline_catalog::fact;
 
 /// The annotation key.
-pub const KEY: &str = "unverified";
+pub const KEY: &str = "waives";
 
-/// The property a protocol the package's `unverified` covers carries, written
+/// The property a protocol the package's `waives` covers carries, written
 /// by the compiler beside the given-up set: the package's reasons, as a
 /// dictionary from guarantee to reason, for the guarantees it covers for that
 /// protocol. A protocol it covers nothing for has none.
-pub const PACKAGE_KEY: &str = "unverified_package";
+pub const PACKAGE_KEY: &str = "package_waivers";
 
 /// The property a protocol carries, written by the compiler beside the
 /// given-up set: each acknowledged guarantee with the scope it was
 /// acknowledged at and the reason, as a dictionary from guarantee to a
 /// dictionary from `"<scope> <path>"` (`"argument Billing.upload(data)"`) to
-/// reason. Read it with [`acknowledgements`]. A `SCOPES_KEY` a schema writes
+/// reason. Read it with [`acknowledgements`]. An `ALL_KEY` a schema writes
 /// itself is dropped: only the compiler says where something was acknowledged.
-pub const SCOPES_KEY: &str = "unverified_scopes";
+pub const ALL_KEY: &str = "all_waivers";
 
 /// Where one guarantee given up was acknowledged, and why: the scope it was
 /// written at (the catalog's), the path to the element, and its reason.
@@ -128,10 +128,10 @@ pub fn scope_named(name: &str) -> Option<comline_catalog::Scope> {
 }
 
 /// What the frozen protocol says was acknowledged, and where
-/// ([`SCOPES_KEY`]), sorted by guarantee, then outermost scope first.
+/// ([`ALL_KEY`]), sorted by guarantee, then outermost scope first.
 pub fn acknowledgements(parameters: &[FrozenUnit]) -> Vec<Acknowledgement> {
     let mut found = vec![];
-    let Some(ConfigValue::Dict(record)) = property(parameters, SCOPES_KEY) else { return found };
+    let Some(ConfigValue::Dict(record)) = property(parameters, ALL_KEY) else { return found };
     for (guarantee, at) in record {
         let (Some(guarantee), ConfigValue::Dict(at)) = (Guarantee::from_name(guarantee), at) else { continue };
         for (key, reason) in at {
@@ -152,7 +152,7 @@ pub fn acknowledge(parameters: &mut Vec<FrozenUnit>, more: impl IntoIterator<Ite
             all.push(ack);
         }
     }
-    parameters.retain(|p| !matches!(p, FrozenUnit::Property { name, .. } if name == SCOPES_KEY));
+    parameters.retain(|p| !matches!(p, FrozenUnit::Property { name, .. } if name == ALL_KEY));
     if all.is_empty() {
         return;
     }
@@ -165,7 +165,7 @@ pub fn acknowledge(parameters: &mut Vec<FrozenUnit>, more: impl IntoIterator<Ite
             _ => record.push((ack.guarantee.name().to_string(), ConfigValue::Dict(vec![entry]))),
         }
     }
-    parameters.push(FrozenUnit::Property { name: SCOPES_KEY.to_string(), value: ConfigValue::Dict(record) });
+    parameters.push(FrozenUnit::Property { name: ALL_KEY.to_string(), value: ConfigValue::Dict(record) });
 }
 
 /// What a protocol takes from the package's settings rather than writing
@@ -625,12 +625,12 @@ pub fn cause_of(parameters: &[FrozenUnit], wire_entries: &WireEntries, guarantee
     why.join("; ")
 }
 
-/// The `@unverified` value, as written.
+/// The `@waives` value, as written.
 pub fn marker(parameters: &[FrozenUnit]) -> Option<&ConfigValue> {
     property(parameters, KEY)
 }
 
-/// The `@unverified` reason, if the marker carries a string.
+/// The `@waives` reason, if the marker carries a string.
 pub fn reason(parameters: &[FrozenUnit]) -> Option<&str> {
     match marker(parameters) {
         Some(ConfigValue::Str(reason)) => Some(reason),
@@ -678,13 +678,13 @@ fn reason_in(value: &ConfigValue, guarantee: Guarantee) -> Option<&str> {
     }
 }
 
-/// What the package's `unverified` covers for this protocol, as frozen
+/// What the package's `waives` covers for this protocol, as frozen
 /// ([`PACKAGE_KEY`]): a dictionary from guarantee to reason.
 pub fn package_scope(parameters: &[FrozenUnit]) -> Option<&ConfigValue> {
     property(parameters, PACKAGE_KEY)
 }
 
-/// The package's reason for `guarantee` for this protocol, if its `unverified`
+/// The package's reason for `guarantee` for this protocol, if its `waives`
 /// covers it there.
 pub fn package_reason_for(parameters: &[FrozenUnit], guarantee: Guarantee) -> Option<&str> {
     package_scope(parameters).and_then(|scope| reason_in(scope, guarantee))
@@ -729,13 +729,13 @@ pub fn reason_text(parameters: &[FrozenUnit], set: &[Guarantee]) -> Option<Strin
     (!each.is_empty()).then(|| each.join(", "))
 }
 
-/// The frozen given-up set ([`FrozenUnit::Unverified`]); empty when the
+/// The frozen given-up set ([`FrozenUnit::GivenUp`]); empty when the
 /// protocol isn't marked.
 pub fn frozen_set(parameters: &[FrozenUnit]) -> &[Guarantee] {
     parameters
         .iter()
         .find_map(|p| match p {
-            FrozenUnit::Unverified(set) => Some(set.as_slice()),
+            FrozenUnit::GivenUp(set) => Some(set.as_slice()),
             _ => None,
         })
         .unwrap_or(&[])
@@ -825,7 +825,7 @@ pub fn package_covered_by(units: &[FrozenUnit]) -> Vec<Guarantee> {
     covered
 }
 
-/// Freeze the given-up set beside every marked protocol's `@unverified`.
+/// Freeze the given-up set beside every marked protocol's `@waives`.
 /// Run once the protocol's parameters are final (after the package's
 /// default handshake is applied). An unmarked protocol gets nothing: giving
 /// something up without the marker is a validation error, not a freeze.
@@ -834,7 +834,7 @@ pub fn freeze(units: &mut [FrozenUnit], wire_entries: &WireEntries) {
 }
 
 /// [`freeze`], for a package whose `config.idp` says `package` (its
-/// `unverified`). A protocol the package covers something for is frozen like a
+/// `waives`). A protocol the package covers something for is frozen like a
 /// marked one, its set beside [`PACKAGE_KEY`] holding the package's reasons
 /// for what it covers. `inherits` is [`inherits`] of the same units, taken
 /// before the package's wire was frozen in; without it nothing is the
@@ -853,8 +853,8 @@ pub fn freeze_with(
         };
         let inherited = inherits.next().copied().unwrap_or_default();
         parameters.retain(|p| {
-            !matches!(p, FrozenUnit::Unverified(_))
-                && !matches!(p, FrozenUnit::Property { name, .. } if name == PACKAGE_KEY || name == SCOPES_KEY)
+            !matches!(p, FrozenUnit::GivenUp(_))
+                && !matches!(p, FrozenUnit::Property { name, .. } if name == PACKAGE_KEY || name == ALL_KEY)
         });
         let covered = match package {
             Some(package) => package_covered(parameters, wire_entries, inherited, package),
@@ -865,7 +865,7 @@ pub fn freeze_with(
         }
         let set = given_up(parameters, wire_entries);
         if !set.is_empty() {
-            parameters.push(FrozenUnit::Unverified(set.clone()));
+            parameters.push(FrozenUnit::GivenUp(set.clone()));
         }
         // Where each guarantee was acknowledged, for what this knows: the
         // protocol's own marker, else the package's. What the types give up
@@ -891,7 +891,7 @@ pub fn freeze_with(
     }
 }
 
-/// Every protocol in `units` that's frozen as unverified: name, set, reason
+/// Every protocol in `units` that's frozen giving something up: name, set, reason
 /// ([`reason_text`]).
 pub fn protocols(units: &[FrozenUnit]) -> Vec<(&str, &[Guarantee], Option<String>)> {
     units

@@ -1,9 +1,9 @@
-//! What a consumer's `accept_unverified` pins (core#317, part of core#222):
+//! What a consumer's `accept_waivers` pins (core#317, part of core#222):
 //! each chain to a cause of each guarantee a dependency's protocol gives up,
 //! so that a new cause, or a swapped type upstream, asks again.
 //!
 //! ```text
-//! accept_unverified = {
+//! accept_waivers = {
 //!     Orders = {
 //!         bounded_size = [
 //!             [shop::orders::Order.blob, uploads::api::Upload.data, blobs::api::Blob],
@@ -179,7 +179,7 @@ pub fn too_many(chains: &Chains) -> bool {
     chains.truncated || count(chains) > MAX_CHAINS
 }
 
-/// The text of the refusal for a protocol that has too many (`unverified::too-many-chains`).
+/// The text of the refusal for a protocol that has too many (`waiver::too-many-chains`).
 /// A marker removes no chain, so it doesn't ask for a narrower one.
 pub fn too_many_message(protocol: &str) -> String {
     format!(
@@ -216,8 +216,9 @@ pub fn judge(
     let Some(chains) = chains else {
         return Verdict {
             refusal: Some(format!(
-                "protocol `{protocol}` of `{alias}` is unverified, but this build has no chains for it \
-                 (it was resolved without its source?), which counts as given up and can't be accepted"
+                "protocol `{protocol}` of `{alias}` waives {}, but this build has no chains for it \
+                 (it was resolved without its source?), which counts as given up and can't be accepted",
+                super::describe(set)
             )),
             stale: vec![],
         };
@@ -311,7 +312,7 @@ pub fn judge(
     let refusal = (!lines.is_empty()).then(|| {
         format!(
             "protocol `{protocol}` of `{alias}` now gives up {} through a cause not accepted:\n{}\n  help: read it, then record it with \
-             `comline deps accept {alias}::{protocol}`, which writes the chain into `accept_unverified` in config.idp",
+             `comline deps accept {alias}::{protocol}`, which writes the chain into `accept_waivers` in config.idp",
             new_guarantees.join(", "),
             lines.join("\n")
         )
@@ -362,7 +363,7 @@ fn guarantee_line(
     }
 }
 
-/// An `accept_unverified` value as `config.idp` writes it: `{ Billing =
+/// An `accept_waivers` value as `config.idp` writes it: `{ Billing =
 /// ["schema_agreement"] }` on one line while every entry is a set, and a
 /// block, one protocol and one guarantee to a line, where one is pinned.
 /// `indent` is the indentation of the line it starts on, `unit` one level.
@@ -405,7 +406,7 @@ pub fn written_pins(accepted: &BTreeMap<String, Acceptance>, indent: &str, unit:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::ir::unverified::chain::{Hop, PackageLink, PackageRef};
+    use crate::schema::ir::waiver::chain::{Hop, PackageLink, PackageRef};
 
     fn package(name: &str) -> PackageRef {
         PackageRef::named(name, None)

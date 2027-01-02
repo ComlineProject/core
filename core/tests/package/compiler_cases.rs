@@ -9,7 +9,7 @@
 //! - whether it built;
 //! - for a build that did: every protocol of the package, the set it gives up
 //!   (what is frozen with it), and where the case states it, who acknowledged
-//!   a guarantee (the protocol's `@unverified` or the package's) and why; and
+//!   a guarantee (the protocol's `@waives` or the package's) and why; and
 //!   the warnings the package's own schemas and config reported, by code and
 //!   severity; and, where a protocol states `chains`, the chains core computed
 //!   for it (`ProjectContext::protocol_chains`), by what the format holds: the
@@ -20,8 +20,8 @@
 //!
 //! A failed build reaches the caller as one rendered error, not a list of
 //! diagnostics, so the codes of its errors are the `[code]` markers the
-//! renderer writes (`Error[unverified::missing-marker]` with a span,
-//! `[unverified::missing-marker]` without), found in that text, and each is
+//! renderer writes (`Error[waiver::missing-marker]` with a span,
+//! `[waiver::missing-marker]` without), found in that text, and each is
 //! an error. Core has no coded error that isn't rendered that way. Warnings
 //! are read structured, from the schemas' own.
 //!
@@ -40,24 +40,14 @@ use std::path::{Path, PathBuf};
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::unverified;
-use comline_core::schema::ir::unverified::chain::{Chain, ChainCause, Chains};
+use comline_core::schema::ir::waiver;
+use comline_core::schema::ir::waiver::chain::{Chain, ChainCause, Chains};
 use serde_json::Value;
 
 /// Cases where core's behaviour breaks the rule the case states, and the
 /// case is right: id, and what is wrong. The runner holds each to still
 /// disagreeing.
-///
-/// Or cases waiting for the specification to say what core now does: they state
-/// an error with no code, which has one since the manifest is read into types.
-const CORE_DISAGREES: &[(&str, &str)] = &[
-    ("imports/dependency-named-std", RESERVED),
-    ("imports/dependency-named-package", RESERVED),
-    ("imports/dependency-named-parent", RESERVED),
-    ("imports/dependency-named-self", RESERVED),
-];
-
-const RESERVED: &str = "the case should list `config::reserved-dependency-name`";
+const CORE_DISAGREES: &[(&str, &str)] = &[];
 
 fn cases_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/spec/cases")
@@ -149,9 +139,9 @@ fn severity(severity: comline_core::diagnostics::Severity) -> &'static str {
 }
 
 /// Who acknowledged `guarantee` for a protocol, and what they said: its own
-/// `@unverified` (which wins where both say), else the package's.
+/// `@waives` (which wins where both say), else the package's.
 fn acknowledgement(parameters: &[FrozenUnit], guarantee: Guarantee) -> Option<(&'static str, String)> {
-    let own = match unverified::marker(parameters) {
+    let own = match waiver::marker(parameters) {
         Some(ConfigValue::Str(reason)) => Some(reason),
         Some(ConfigValue::Dict(entries)) => entries.iter().find_map(|(key, value)| match value {
             ConfigValue::Str(reason) if key == guarantee.name() => Some(reason),
@@ -161,7 +151,7 @@ fn acknowledgement(parameters: &[FrozenUnit], guarantee: Guarantee) -> Option<(&
     };
     match own {
         Some(reason) => Some(("protocol", reason.clone())),
-        None => unverified::package_reason_for(parameters, guarantee).map(|r| ("package", r.to_string())),
+        None => waiver::package_reason_for(parameters, guarantee).map(|r| ("package", r.to_string())),
     }
 }
 
@@ -199,7 +189,7 @@ fn build(case: &Value) -> Result<Outcome, String> {
         }
         for unit in schema.frozen_schema.borrow().as_ref().unwrap() {
             let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
-            let given_up = unverified::frozen_set(parameters).to_vec();
+            let given_up = waiver::frozen_set(parameters).to_vec();
             let acknowledged = given_up
                 .iter()
                 .filter_map(|g| acknowledgement(parameters, *g).map(|(scope, reason)| (*g, scope, reason)))

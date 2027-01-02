@@ -1,4 +1,4 @@
-//! Strict mode for `@unverified` (core#222, item 2): `annotations.unverified.strict
+//! Strict mode for `@waives` (core#222, item 2): `annotations.waives.strict
 //! = true` requires the keyed form, and each acknowledgement at the innermost
 //! scope its guarantee allows on the path to its cause. Off (the default), an
 //! outer marker covers what is inside it, and the narrower placement is only
@@ -9,11 +9,11 @@ use comline_core::diagnostics::Severity;
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::unverified;
+use comline_core::schema::ir::waiver;
 
-const ALLOW: &str = "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n        }\n    }\n}\n";
+const ALLOW: &str = "settings = {\n    annotations = {\n        waives = {\n            allowed = true\n        }\n    }\n}\n";
 
-const STRICT: &str = "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n            strict = true\n        }\n    }\n}\n";
+const STRICT: &str = "settings = {\n    annotations = {\n        waives = {\n            allowed = true\n            strict = true\n        }\n    }\n}\n";
 
 const WHY: &str = "legacy blob";
 
@@ -85,7 +85,7 @@ fn params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUnit] {
 
 /// Where the protocol's bounded size was acknowledged: scope and path.
 fn at(units: &[FrozenUnit], protocol: &str) -> Vec<(Scope, String)> {
-    unverified::acknowledgements(params(units, protocol))
+    waiver::acknowledgements(params(units, protocol))
         .into_iter()
         .filter(|a| a.guarantee == Guarantee::BoundedSize)
         .map(|a| (a.scope, a.path))
@@ -99,14 +99,14 @@ fn has(err: &str, code: &str) -> bool {
 // (a) Strict off: item 1, unchanged.
 
 const OUTER: &str =
-    "@unverified(bounded_size = \"legacy blob\")\nprotocol P {\n    function f(data: string, n: u32);\n}\n";
+    "@waives(bounded_size = \"legacy blob\")\nprotocol P {\n    function f(data: string, n: u32);\n}\n";
 
 #[test]
 fn off_by_default_an_outer_marker_still_covers_what_is_inside_it() {
     for settings in [
         ALLOW,
         // Written out, it's the same.
-        "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n            strict = false\n        }\n    }\n}\n",
+        "settings = {\n    annotations = {\n        waives = {\n            allowed = true\n            strict = false\n        }\n    }\n}\n",
     ] {
         // The keyed form on the protocol, as before.
         let b = built(settings, OUTER);
@@ -114,10 +114,10 @@ fn off_by_default_an_outer_marker_still_covers_what_is_inside_it() {
         // And the plain form.
         let b = built(
             settings,
-            "@unverified = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
+            "@waives = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
         );
         assert_eq!(
-            unverified::frozen_set(params(&b.units, "P")),
+            waiver::frozen_set(params(&b.units, "P")),
             [Guarantee::BoundedSize]
         );
         assert_eq!(at(&b.units, "P"), [(Scope::Protocol, "P".to_string())]);
@@ -125,7 +125,7 @@ fn off_by_default_an_outer_marker_still_covers_what_is_inside_it() {
         let b = built(
             settings,
             &format!(
-                "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string);\n}}\n"
+                "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string);\n}}\n"
             ),
         );
         assert_eq!(
@@ -142,24 +142,24 @@ fn off_by_default_a_cause_no_marker_covers_is_still_the_same_error() {
     let err = error(ALLOW, "protocol P {\n    function f(data: string);\n}\n");
     assert!(err.contains("bounds::unbounded"), "{err}");
     assert!(err.contains("`P.f(data)`"), "{err}");
-    assert!(!has(&err, "unverified::strict-scope"), "{err}");
+    assert!(!has(&err, "waiver::strict-scope"), "{err}");
 }
 
 // (b) The keyed form is required.
 
 #[test]
 fn strict_a_plain_marker_on_a_protocol_is_an_error_with_the_keyed_rewrite() {
-    let schema = "@handshake = \"none\"\n@unverified = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n";
+    let schema = "@handshake = \"none\"\n@waives = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n";
     let err = error(STRICT, schema);
-    assert!(has(&err, "unverified::strict-keyed"), "{err}");
+    assert!(has(&err, "waiver::strict-keyed"), "{err}");
     assert!(
-        err.contains("`@unverified` on protocol `P` is a plain reason"),
+        err.contains("`@waives` on protocol `P` is a plain reason"),
         "{err}"
     );
     // The help names what the plain marker covers at that spot.
     assert!(
         err.contains(
-            "@unverified(schema_agreement = \"the gateway predates Comline\", wire_agreement = \"the gateway predates Comline\")"
+            "@waives(schema_agreement = \"the gateway predates Comline\", wire_agreement = \"the gateway predates Comline\")"
         ),
         "{err}"
     );
@@ -172,11 +172,11 @@ fn strict_a_plain_marker_on_a_protocol_is_an_error_with_the_keyed_rewrite() {
 fn strict_a_plain_marker_covering_bounded_size_says_so_in_the_rewrite() {
     let err = error(
         STRICT,
-        "@unverified = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
+        "@waives = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
     );
-    assert!(has(&err, "unverified::strict-keyed"), "{err}");
+    assert!(has(&err, "waiver::strict-keyed"), "{err}");
     assert!(
-        err.contains("@unverified(bounded_size = \"legacy blob\")"),
+        err.contains("@waives(bounded_size = \"legacy blob\")"),
         "{err}"
     );
 }
@@ -185,27 +185,27 @@ fn strict_a_plain_marker_covering_bounded_size_says_so_in_the_rewrite() {
 fn strict_a_plain_marker_is_an_error_at_every_scope() {
     for (schema, on) in [
         (
-            "protocol P {\n    @unverified = \"legacy blob\"\n    function f(data: string);\n}\n",
+            "protocol P {\n    @waives = \"legacy blob\"\n    function f(data: string);\n}\n",
             "function `P.f`",
         ),
         (
-            "protocol P {\n    function f(@unverified = \"legacy blob\" data: string);\n}\n",
+            "protocol P {\n    function f(@waives = \"legacy blob\" data: string);\n}\n",
             "argument `data` of `P.f`",
         ),
         (
-            "struct Blob {\n    @unverified = \"legacy blob\"\n    data: string\n}\n\nprotocol P {\n    function f(b: Blob);\n}\n",
+            "struct Blob {\n    @waives = \"legacy blob\"\n    data: string\n}\n\nprotocol P {\n    function f(b: Blob);\n}\n",
             "field `data` of `Blob`",
         ),
         (
-            "@unverified = \"legacy blob\"\ntype Blob = string\n\nprotocol P {\n    function f(b: Blob);\n}\n",
+            "@waives = \"legacy blob\"\ntype Blob = string\n\nprotocol P {\n    function f(b: Blob);\n}\n",
             "type `Blob`",
         ),
     ] {
         let err = error(STRICT, schema);
-        assert!(has(&err, "unverified::strict-keyed"), "{err}");
-        assert!(err.contains(&format!("`@unverified` on {on} is a plain reason")), "{err}");
+        assert!(has(&err, "waiver::strict-keyed"), "{err}");
+        assert!(err.contains(&format!("`@waives` on {on} is a plain reason")), "{err}");
         assert!(
-            err.contains("@unverified(bounded_size = \"legacy blob\")"),
+            err.contains("@waives(bounded_size = \"legacy blob\")"),
             "{err}"
         );
         // Off, each builds.
@@ -218,7 +218,7 @@ fn strict_a_plain_marker_is_an_error_at_every_scope() {
 #[test]
 fn strict_a_protocol_marker_over_one_argument_names_the_argument() {
     let err = error(STRICT, OUTER);
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(
         err.contains("`bounded_size` is acknowledged on protocol `P`"),
         "{err}"
@@ -227,13 +227,13 @@ fn strict_a_protocol_marker_over_one_argument_names_the_argument() {
     assert!(err.contains("`P.f(data)`"), "{err}");
     // `n` holds nothing without a maximum, so nothing is asked of it.
     assert!(!err.contains("argument `n`"), "{err}");
-    assert!(!has(&err, "unverified::strict-keyed"), "{err}");
+    assert!(!has(&err, "waiver::strict-keyed"), "{err}");
 
     // Moved to the argument, it passes.
     let b = built(
         STRICT,
         &format!(
-            "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string, n: u32);\n}}\n"
+            "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string, n: u32);\n}}\n"
         ),
     );
     assert_eq!(
@@ -246,18 +246,18 @@ fn strict_a_protocol_marker_over_one_argument_names_the_argument() {
 fn strict_names_every_narrower_element_a_marker_could_move_to() {
     let err = error(
         STRICT,
-        "@unverified(bounded_size = \"legacy blob\")\nprotocol P {\n    function f(a: string, b: string);\n}\n",
+        "@waives(bounded_size = \"legacy blob\")\nprotocol P {\n    function f(a: string, b: string);\n}\n",
     );
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(err.contains("argument `a` of `P.f`"), "{err}");
     assert!(err.contains("argument `b` of `P.f`"), "{err}");
 }
 
 #[test]
 fn strict_a_marker_on_a_function_is_narrower_than_the_protocol_but_not_than_the_argument() {
-    let schema = "protocol P {\n    @unverified(bounded_size = \"legacy blob\")\n    function f(data: string);\n}\n";
+    let schema = "protocol P {\n    @waives(bounded_size = \"legacy blob\")\n    function f(data: string);\n}\n";
     let err = error(STRICT, schema);
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(
         err.contains("`bounded_size` is acknowledged on function `P.f`"),
         "{err}"
@@ -267,11 +267,11 @@ fn strict_a_marker_on_a_function_is_narrower_than_the_protocol_but_not_than_the_
     // A return has no scope of its own: the function is the innermost.
     built(
         STRICT,
-        "protocol P {\n    @unverified(bounded_size = \"legacy blob\")\n    function f() -> string;\n}\n",
+        "protocol P {\n    @waives(bounded_size = \"legacy blob\")\n    function f() -> string;\n}\n",
     );
     let err = error(
         STRICT,
-        "@unverified(bounded_size = \"legacy blob\")\nprotocol P {\n    function f() -> string;\n}\n",
+        "@waives(bounded_size = \"legacy blob\")\nprotocol P {\n    function f() -> string;\n}\n",
     );
     assert!(err.contains("function `P.f`"), "{err}");
 }
@@ -283,10 +283,10 @@ fn strict_the_marker_goes_to_the_field_that_holds_the_value() {
             "{on_struct}struct Blob {{\n    {on_field}data: string\n    n: u32\n}}\n\nprotocol P {{\n    function f(b: Blob);\n}}\n"
         )
     };
-    let marker = "@unverified(bounded_size = \"legacy blob\")";
+    let marker = "@waives(bounded_size = \"legacy blob\")";
     // On the struct, the field is narrower.
     let err = error(STRICT, &schema(&format!("{marker}\n"), ""));
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(err.contains("field `data` of `Blob`"), "{err}");
     // And on the argument.
     let err = error(
@@ -308,7 +308,7 @@ fn strict_a_marker_on_a_type_used_twice_is_innermost() {
     let b = built(
         STRICT,
         &format!(
-            "@unverified(bounded_size = \"{WHY}\")\ntype Blob = string\n\n\
+            "@waives(bounded_size = \"{WHY}\")\ntype Blob = string\n\n\
              protocol P {{\n    function f(a: Blob, b: Blob);\n}}\n"
         ),
     );
@@ -320,18 +320,18 @@ fn strict_a_marker_on_a_type_used_twice_is_innermost() {
         STRICT,
         &format!(
             "type Blob = string\n\n\
-             protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") a: Blob, \
-             @unverified(bounded_size = \"{WHY}\") b: Blob);\n}}\n"
+             protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") a: Blob, \
+             @waives(bounded_size = \"{WHY}\") b: Blob);\n}}\n"
         ),
     );
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(err.contains("type `Blob`"), "{err}");
 
     // So is the protocol's.
     let err = error(
         STRICT,
         &format!(
-            "type Blob = string\n\n@unverified(bounded_size = \"{WHY}\")\n\
+            "type Blob = string\n\n@waives(bounded_size = \"{WHY}\")\n\
              protocol P {{\n    function f(a: Blob, b: Blob);\n}}\n"
         ),
     );
@@ -340,7 +340,7 @@ fn strict_a_marker_on_a_type_used_twice_is_innermost() {
 
 #[test]
 fn strict_a_type_in_another_schema_of_the_package_is_judged_where_it_is_declared() {
-    let models = format!("@unverified(bounded_size = \"{WHY}\")\ntype Blob = string\n");
+    let models = format!("@waives(bounded_size = \"{WHY}\")\ntype Blob = string\n");
     let api = "use package::models::Blob\n\nprotocol Orders {\n    function send(b: Blob);\n}\n";
     PackageSources::new()
         .config(config(STRICT))
@@ -357,12 +357,12 @@ fn strict_keyed_handshake_guarantees_on_the_protocol_pass() {
     let b = built(
         STRICT,
         "@handshake = \"none\"\n\
-         @unverified = {\n    schema_agreement = \"the gateway pins schemas\",\n    \
+         @waives = {\n    schema_agreement = \"the gateway pins schemas\",\n    \
          wire_agreement = \"the gateway speaks one wire entry\"\n}\n\
          protocol P {\n    function f();\n}\n",
     );
     assert_eq!(
-        unverified::frozen_set(params(&b.units, "P")),
+        waiver::frozen_set(params(&b.units, "P")),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
     assert!(b.hints.is_empty(), "{:?}", b.hints);
@@ -374,15 +374,15 @@ fn strict_keeps_the_guarantees_each_marker_names_exact() {
     // guarantee left out is still an error.
     let err = error(
         STRICT,
-        "@handshake = \"none\"\n@unverified = { schema_agreement = \"x\" }\nprotocol P {\n    function f();\n}\n",
+        "@handshake = \"none\"\n@waives = { schema_agreement = \"x\" }\nprotocol P {\n    function f();\n}\n",
     );
-    assert!(err.contains("unverified::missing-guarantee"), "{err}");
+    assert!(err.contains("waiver::missing-guarantee"), "{err}");
 }
 
 // (f) Package-default acknowledgements.
 
 const PACKAGE_KEYED: &str =
-    "wire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
+    "wire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
      wire_agreement = \"the gateway pins schemas by contract\"\n}\n";
 
 const BARE: &str = "protocol P {\n    function f();\n}\n";
@@ -391,23 +391,23 @@ const BARE: &str = "protocol P {\n    function f();\n}\n";
 fn strict_package_default_keyed_acknowledgements_pass() {
     let b = built(&format!("{PACKAGE_KEYED}{STRICT}"), BARE);
     assert_eq!(
-        unverified::frozen_set(params(&b.units, "P")),
+        waiver::frozen_set(params(&b.units, "P")),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
-    assert!(unverified::package_scope(params(&b.units, "P")).is_some());
+    assert!(waiver::package_scope(params(&b.units, "P")).is_some());
 }
 
 #[test]
 fn strict_a_plain_package_reason_is_an_error_with_the_keyed_rewrite() {
-    let plain = "wire = { handshake = \"none\" }\nunverified = \"the gateway pins schemas by contract\"\n";
+    let plain = "wire = { handshake = \"none\" }\nwaives = \"the gateway pins schemas by contract\"\n";
     let err = error(&format!("{plain}{STRICT}"), BARE);
-    assert!(has(&err, "unverified::strict-keyed"), "{err}");
+    assert!(has(&err, "waiver::strict-keyed"), "{err}");
     assert!(
-        err.contains("config.idp's `unverified` is a plain reason"),
+        err.contains("config.idp's `waives` is a plain reason"),
         "{err}"
     );
     assert!(
-        err.contains("unverified = { schema_agreement = \"the gateway pins schemas by contract\", wire_agreement = \"the gateway pins schemas by contract\" }"),
+        err.contains("waives = { schema_agreement = \"the gateway pins schemas by contract\", wire_agreement = \"the gateway pins schemas by contract\" }"),
         "{err}"
     );
     // Off, it builds.
@@ -419,10 +419,10 @@ fn strict_what_a_package_setting_gives_up_is_acknowledged_beside_the_setting() {
     // The protocol takes the package's `none` handshake, and says why itself:
     // the innermost scope of that cause is the package.
     let schema =
-        "@unverified = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
+        "@waives = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
                   protocol P {\n    function f();\n}\n";
     let err = error(&format!("wire = {{ handshake = \"none\" }}\n{STRICT}"), schema);
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
     assert!(
         err.contains("`schema_agreement`, `wire_agreement`"),
         "{err}"
@@ -435,7 +435,7 @@ fn strict_what_a_package_setting_gives_up_is_acknowledged_beside_the_setting() {
     // protocol is where it sits, so the protocol's is innermost.
     built(
         &format!("wire = {{ handshake = \"none\" }}\n{STRICT}"),
-        "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
+        "@handshake = \"none\"\n@waives = {\n    schema_agreement = \"x\",\n    wire_agreement = \"y\"\n}\n\
          protocol P {\n    function f();\n}\n",
     );
 }
@@ -447,7 +447,7 @@ fn off_an_outer_marker_that_could_be_narrower_draws_a_hint_and_nothing_else() {
     let b = built(ALLOW, OUTER);
     assert_eq!(
         b.hints,
-        [("unverified::narrower-placement".to_string(), Severity::Hint)]
+        [("waiver::narrower-placement".to_string(), Severity::Hint)]
     );
     // Not a warning: what a build warns of is unchanged.
     assert!(
@@ -480,7 +480,7 @@ fn off_the_hint_names_where_the_marker_could_go() {
         hint.help
             .as_deref()
             .unwrap_or("")
-            .contains("annotations.unverified.strict"),
+            .contains("annotations.waives.strict"),
         "{:?}",
         hint.help
     );
@@ -491,13 +491,13 @@ fn off_a_marker_already_at_the_innermost_scope_draws_no_hint() {
     let b = built(
         ALLOW,
         &format!(
-            "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string);\n}}\n"
+            "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string);\n}}\n"
         ),
     );
     assert!(b.hints.is_empty(), "{:?}", b.hints);
     let b = built(
         ALLOW,
-        &format!("@unverified(bounded_size = \"{WHY}\")\ntype Blob = string\n\nprotocol P {{\n    function f(a: Blob);\n}}\n"),
+        &format!("@waives(bounded_size = \"{WHY}\")\ntype Blob = string\n\nprotocol P {{\n    function f(a: Blob);\n}}\n"),
     );
     assert!(b.hints.is_empty(), "{:?}", b.hints);
 }
@@ -506,24 +506,24 @@ fn off_a_marker_already_at_the_innermost_scope_draws_no_hint() {
 
 #[test]
 fn strict_can_be_set_in_a_schemas_own_settings() {
-    let schema = format!("{OUTER}\nsettings {{\n    annotations.unverified.strict = true\n}}\n");
+    let schema = format!("{OUTER}\nsettings {{\n    annotations.waives.strict = true\n}}\n");
     let err = error(ALLOW, &schema);
-    assert!(has(&err, "unverified::strict-scope"), "{err}");
+    assert!(has(&err, "waiver::strict-scope"), "{err}");
 }
 
 #[test]
 fn strict_can_be_scoped_to_a_declaration_site() {
     // On protocols only: a plain marker on a type is still fine.
-    let settings = "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n        }\n    }\n    \
-                    protocol = {\n        annotations = {\n            unverified = {\n                strict = true\n            }\n        }\n    }\n}\n";
+    let settings = "settings = {\n    annotations = {\n        waives = {\n            allowed = true\n        }\n    }\n    \
+                    protocol = {\n        annotations = {\n            waives = {\n                strict = true\n            }\n        }\n    }\n}\n";
     let err = error(
         settings,
-        "@unverified = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
+        "@waives = \"legacy blob\"\nprotocol P {\n    function f(data: string);\n}\n",
     );
-    assert!(has(&err, "unverified::strict-keyed"), "{err}");
+    assert!(has(&err, "waiver::strict-keyed"), "{err}");
     built(
         settings,
-        "@unverified = \"legacy blob\"\ntype Blob = string\n\nprotocol P {\n    function f(a: Blob);\n}\n",
+        "@waives = \"legacy blob\"\ntype Blob = string\n\nprotocol P {\n    function f(a: Blob);\n}\n",
     );
 }
 
@@ -533,24 +533,24 @@ fn strict_can_be_scoped_to_a_declaration_site() {
 fn the_setting_takes_a_boolean() {
     for value in ["\"yes\"", "1"] {
         let settings = format!(
-            "settings = {{\n    annotations = {{\n        unverified = {{\n            allowed = true\n            strict = {value}\n        }}\n    }}\n}}\n"
+            "settings = {{\n    annotations = {{\n        waives = {{\n            allowed = true\n            strict = {value}\n        }}\n    }}\n}}\n"
         );
         let err = error(&settings, BARE);
         assert!(has(&err, "settings::malformed-value"), "{err}");
-        assert!(err.contains("annotations.unverified.strict"), "{err}");
+        assert!(err.contains("annotations.waives.strict"), "{err}");
     }
 }
 
 #[test]
 fn an_unknown_sibling_key_is_still_an_unknown_key() {
-    let settings = "settings = {\n    annotations = {\n        unverified = {\n            allowed = true\n            stricct = true\n        }\n    }\n}\n";
+    let settings = "settings = {\n    annotations = {\n        waives = {\n            allowed = true\n            stricct = true\n        }\n    }\n}\n";
     let err = error(settings, BARE);
     assert!(has(&err, "settings::unknown-key"), "{err}");
-    assert!(err.contains("annotations.unverified.stricct"), "{err}");
+    assert!(err.contains("annotations.waives.stricct"), "{err}");
 }
 
 #[test]
-fn only_unverified_has_a_strict_key() {
+fn only_waives_has_a_strict_key() {
     let settings = "settings = {\n    annotations = {\n        envelope = {\n            strict = true\n        }\n    }\n}\n";
     let err = error(settings, BARE);
     assert!(has(&err, "settings::unknown-key"), "{err}");

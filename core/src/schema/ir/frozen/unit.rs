@@ -127,12 +127,13 @@ pub enum FrozenUnit {
     /// different thing from the syntactic one.
     Deprecated(DeprecatedValue),
 
-    /// The guarantees a protocol marked `@unverified` gives up, worked out
-    /// by core when it was built (see [`crate::schema::ir::unverified`]).
-    /// Sits in the protocol's `parameters` beside the `@unverified` reason.
+    /// The guarantees a protocol marked `@waives` gives up, worked out
+    /// by core when it was built (see [`crate::schema::ir::waiver`]).
+    /// Sits in the protocol's `parameters` beside the `@waives` reason.
     /// Frozen rather than recomputed so a consumer's acceptance and the
     /// version comparison see exactly what was given up at the time.
-    Unverified(Vec<Guarantee>),
+    #[serde(rename = "Unverified")]
+    GivenUp(Vec<Guarantee>),
 }
 
 use super::unit_items;
@@ -393,7 +394,7 @@ pub struct  FrozenArgument {
     pub name: String,
     pub ty: TypeRef,
     pub span: (usize, usize),
-    /// The argument's annotations (`@unverified`), frozen as a field's
+    /// The argument's annotations (`@waives`), frozen as a field's
     /// are. Left out when there are none, so an argument without any freezes
     /// to the same bytes as before they could be written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -421,8 +422,8 @@ pub fn schema_namespace_as_path(frozen: &[FrozenUnit]) -> Option<String> {
 }
 
 /// A guarantee Comline gives between peers, which a protocol can give up with
-/// `@unverified`. The `snake_case` names are fixed vocabulary: diagnostics,
-/// a consumer's `accept_unverified` lists and generated docs use them.
+/// `@waives`. The `snake_case` names are fixed vocabulary: diagnostics,
+/// a consumer's `accept_waivers` lists and generated docs use them.
 ///
 /// The names and their descriptions are the specification's catalog
 /// (`comline_catalog`). The enum stays written by hand: it's frozen into the

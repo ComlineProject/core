@@ -80,7 +80,7 @@ impl PackageWire {
 
     /// [`freeze_handshake`](Self::freeze_handshake), then
     /// [`freeze_envelope`](Self::freeze_envelope). The compiler freezes
-    /// `@unverified` between the two; a caller that freezes it too does the
+    /// `@waives` between the two; a caller that freezes it too does the
     /// same, for the same order of parameters.
     pub fn freeze(&self, units: &mut [FrozenUnit]) {
         self.freeze_handshake(units);

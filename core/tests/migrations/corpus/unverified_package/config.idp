@@ -1,11 +1,11 @@
 congregation unverified_package
 specification_version = 1
 
-settings = { annotations = { unverified = { allowed = true } } }
+settings = { annotations = { waives = { allowed = true } } }
 
 wire = { handshake = "none" format = "json@1" envelope = "comline.call@3" }
 
-unverified = {
+waives = {
     schema_agreement = "the gateway pins schemas by contract"
     wire_agreement = "the gateway pins schemas by contract"
 }

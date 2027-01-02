@@ -1,4 +1,4 @@
-//! `@unverified`: required where a protocol gives up a guarantee, gated off
+//! `@waives`: required where a protocol gives up a guarantee, gated off
 //! by default, frozen with the set core works out, and compared by the diff.
 
 use comline_core::package::build::PackageSources;
@@ -9,9 +9,9 @@ use comline_core::schema::ir::diff::{
 };
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::unverified;
+use comline_core::schema::ir::waiver;
 
-const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const ALLOW: &str = "settings = { annotations = { waives = { allowed = true } } }\n";
 
 fn config(extra: &str) -> String {
     format!(
@@ -42,11 +42,11 @@ fn protocol_params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUn
 }
 
 const NONE_MARKED: &str =
-    "@handshake = \"none\"\n@unverified = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n";
+    "@handshake = \"none\"\n@waives = \"the gateway predates Comline\"\nprotocol P {\n    function f();\n}\n";
 
 /// `NONE_MARKED`, with a reason for each guarantee a `none` handshake gives up.
 const NONE_KEYED: &str = "@handshake = \"none\"\n\
-     @unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    \
+     @waives = {\n    schema_agreement = \"the gateway predates Comline\",\n    \
      wire_agreement = \"the gateway only speaks one wire entry\"\n}\n\
      protocol P {\n    function f();\n}\n";
 
@@ -54,14 +54,60 @@ const NONE_KEYED: &str = "@handshake = \"none\"\n\
 fn giving_something_up_without_the_marker_is_an_error() {
     let schema = "@handshake = \"none\"\nprotocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile(&config(ALLOW), schema).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
     assert!(err.contains("schema agreement and wire agreement"), "{err}");
 }
 
 #[test]
 fn the_marker_is_off_by_default() {
     let err = format!("{:?}", compile(&config(""), NONE_MARKED).unwrap_err());
-    assert!(err.contains("annotations.unverified.allowed"), "{err}");
+    assert!(err.contains("annotations.waives.allowed"), "{err}");
+}
+
+// The names before core#370. None is an alias: each one left behind stops the
+// build, so nothing given up slips through on it.
+
+#[test]
+fn the_old_marker_is_no_annotation() {
+    // Whether it would have given something up or not.
+    for handshake in ["@handshake = \"none\"\n", ""] {
+        let schema = format!("{handshake}@unverified = \"the gateway predates Comline\"\nprotocol P {{\n    function f();\n}}\n");
+        let err = format!("{:?}", compile(&config(ALLOW), &schema).unwrap_err());
+        assert!(err.contains("there is no annotation `@unverified`"), "{err}");
+    }
+    let field = "struct S {\n    @unverified(bounded_size = \"free text\")\n    body: string\n}\n";
+    let err = format!("{:?}", compile(&config(ALLOW), field).unwrap_err());
+    assert!(err.contains("there is no annotation `@unverified`"), "{err}");
+}
+
+#[test]
+fn the_old_keys_of_config_idp_are_no_keys() {
+    let schema = "struct S {\n    x: u32\n}\n";
+    for (key, place, text) in [
+        ("unverified", "config.idp", "wire = { handshake = \"none\" }\nunverified = \"the gateway predates Comline\"\n"),
+        (
+            "unverified",
+            "connections.admin",
+            "connections = { admin = { wire = { handshake = \"none\" } unverified = \"a console\" } }\n",
+        ),
+        (
+            "accept_unverified",
+            "dependencies.billing",
+            "dependencies = {\n    billing = {\n        path = \"../billing\"\n        \
+             accept_unverified = { Billing = [\"schema_agreement\"] }\n    }\n}\n",
+        ),
+    ] {
+        let err = format!("{:?}", compile(&config(&format!("{text}{ALLOW}")), schema).unwrap_err());
+        let refusal = format!("`{key}` isn't allowed in '{place}'");
+        assert!(err.contains("config::unknown-key") && err.contains(&refusal), "{refusal}: {err}");
+    }
+}
+
+#[test]
+fn the_old_setting_allows_nothing() {
+    let old = "settings = { annotations = { unverified = { allowed = true } } }\n";
+    let err = format!("{:?}", compile(&config(old), NONE_MARKED).unwrap_err());
+    assert!(err.contains("settings::forbidden") && err.contains("annotations.waives.allowed"), "{err}");
 }
 
 #[test]
@@ -69,12 +115,12 @@ fn a_marked_protocol_freezes_what_it_gives_up() {
     let (units, warnings) = compile(&config(ALLOW), NONE_MARKED).unwrap();
     let params = protocol_params(&units, "P");
     assert_eq!(
-        unverified::frozen_set(params),
+        waiver::frozen_set(params),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
-    assert_eq!(unverified::reason(params), Some("the gateway predates Comline"));
-    assert!(warnings.contains(&"unverified::schema-agreement".to_string()), "{warnings:?}");
-    assert!(warnings.contains(&"unverified::wire-agreement".to_string()), "{warnings:?}");
+    assert_eq!(waiver::reason(params), Some("the gateway predates Comline"));
+    assert!(warnings.contains(&"waiver::schema-agreement".to_string()), "{warnings:?}");
+    assert!(warnings.contains(&"waiver::wire-agreement".to_string()), "{warnings:?}");
 }
 
 #[test]
@@ -82,32 +128,32 @@ fn the_package_default_handshake_counts_too() {
     let config = config(&format!("wire = {{ handshake = \"none\" }}\n{ALLOW}"));
     let bare = "protocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile(&config, bare).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
 
-    let marked = "@unverified = \"legacy\"\nprotocol P {\n    function f();\n}\n";
+    let marked = "@waives = \"legacy\"\nprotocol P {\n    function f();\n}\n";
     let (units, _) = compile(&config, marked).unwrap();
-    assert_eq!(unverified::frozen_set(protocol_params(&units, "P")).len(), 2);
+    assert_eq!(waiver::frozen_set(protocol_params(&units, "P")).len(), 2);
 }
 
 #[test]
 fn a_reason_is_required() {
-    let schema = "@handshake = \"none\"\n@unverified = \"  \"\nprotocol P {\n    function f();\n}\n";
+    let schema = "@handshake = \"none\"\n@waives = \"  \"\nprotocol P {\n    function f();\n}\n";
     let err = format!("{:?}", compile(&config(ALLOW), schema).unwrap_err());
-    assert!(err.contains("unverified::missing-reason"), "{err}");
+    assert!(err.contains("waiver::missing-reason"), "{err}");
 }
 
 #[test]
 fn a_marker_where_nothing_is_given_up_is_a_warning() {
-    let schema = "@unverified = \"just in case\"\nprotocol P {\n    function f();\n}\n";
+    let schema = "@waives = \"just in case\"\nprotocol P {\n    function f();\n}\n";
     let (units, warnings) = compile(&config(ALLOW), schema).unwrap();
-    assert_eq!(warnings, ["unverified::nothing-given-up"]);
-    assert!(unverified::frozen_set(protocol_params(&units, "P")).is_empty());
+    assert_eq!(warnings, ["waiver::nothing-given-up"]);
+    assert!(waiver::frozen_set(protocol_params(&units, "P")).is_empty());
 }
 
 /// The diff reads the frozen set, which a build writes; do the same here.
 fn frozen(source: &str) -> Vec<FrozenUnit> {
     let mut units = IncrementalInterpreter::from_source(source);
-    unverified::freeze(&mut units, &Default::default());
+    waiver::freeze(&mut units, &Default::default());
     units
 }
 
@@ -132,7 +178,7 @@ fn giving_up_is_major_restoring_is_minor_rewording_is_a_patch() {
     assert!(changes.breaking_changes.is_empty(), "{:?}", changes.breaking_changes);
     assert!(matches!(
         changes.modifications.as_slice(),
-        [Modification::ChangedAnnotation { key, .. }] if key == "unverified"
+        [Modification::ChangedAnnotation { key, .. }] if key == "waives"
     ));
 
     // The keyed form: rewording a reason, or switching between the forms,
@@ -144,7 +190,7 @@ fn giving_up_is_major_restoring_is_minor_rewording_is_a_patch() {
         assert!(changes.new_features.is_empty(), "{:?}", changes.new_features);
         assert!(matches!(
             changes.modifications.as_slice(),
-            [Modification::ChangedAnnotation { key, .. }] if key == "unverified"
+            [Modification::ChangedAnnotation { key, .. }] if key == "waives"
         ));
     }
 
@@ -157,24 +203,24 @@ fn giving_up_is_major_restoring_is_minor_rewording_is_a_patch() {
 
 #[test]
 fn comline_and_none_give_up_what_they_always_did() {
-    let wire_entries = unverified::WireEntries::default();
+    let wire_entries = waiver::WireEntries::default();
     let params = |handshake: &str| {
         vec![FrozenUnit::Property {
             name: "handshake".into(),
             value: comline_core::schema::ir::frozen::unit::ConfigValue::Str(handshake.into()),
         }]
     };
-    assert!(unverified::given_up(&[], &wire_entries).is_empty());
-    assert!(unverified::given_up(&params("comline.handshake@1"), &wire_entries).is_empty());
-    assert_eq!(unverified::cause(&params("comline.handshake@1"), &wire_entries), "handshake `comline.handshake@1`");
+    assert!(waiver::given_up(&[], &wire_entries).is_empty());
+    assert!(waiver::given_up(&params("comline.handshake@1"), &wire_entries).is_empty());
+    assert_eq!(waiver::cause(&params("comline.handshake@1"), &wire_entries), "handshake `comline.handshake@1`");
     assert_eq!(
-        unverified::given_up(&params("none"), &wire_entries),
+        waiver::given_up(&params("none"), &wire_entries),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
-    assert_eq!(unverified::cause(&params("none"), &wire_entries), "handshake `none`");
+    assert_eq!(waiver::cause(&params("none"), &wire_entries), "handshake `none`");
 }
 
-// The keyed form, `@unverified = { <guarantee> = "<reason>" }`: a reason for
+// The keyed form, `@waives = { <guarantee> = "<reason>" }`: a reason for
 // each guarantee given up, under its id in the specification's catalog.
 
 #[test]
@@ -183,11 +229,11 @@ fn the_keyed_form_covering_exactly_the_set_is_accepted() {
     let params = protocol_params(&units, "P");
     // The frozen set is what core works out; the reasons stay in the annotation.
     assert_eq!(
-        unverified::frozen_set(params),
+        waiver::frozen_set(params),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
     assert_eq!(
-        unverified::marker(params),
+        waiver::marker(params),
         Some(&ConfigValue::Dict(vec![
             ("schema_agreement".into(), ConfigValue::Str("the gateway predates Comline".into())),
             (
@@ -196,13 +242,13 @@ fn the_keyed_form_covering_exactly_the_set_is_accepted() {
             ),
         ]))
     );
-    assert_eq!(unverified::reason(params), None);
+    assert_eq!(waiver::reason(params), None);
     assert_eq!(
-        unverified::reason_for(params, Guarantee::WireAgreement),
+        waiver::reason_for(params, Guarantee::WireAgreement),
         Some("the gateway only speaks one wire entry")
     );
-    assert_eq!(unverified::reason_for(params, Guarantee::BoundedSize), None);
-    assert_eq!(warnings, ["unverified::schema-agreement", "unverified::wire-agreement"]);
+    assert_eq!(waiver::reason_for(params, Guarantee::BoundedSize), None);
+    assert_eq!(warnings, ["waiver::schema-agreement", "waiver::wire-agreement"]);
 }
 
 #[test]
@@ -211,11 +257,11 @@ fn the_keyed_form_is_shown_with_each_guarantees_own_reason() {
     let (keyed, _) = compile(&config(ALLOW), NONE_KEYED).unwrap();
     let set = [Guarantee::SchemaAgreement, Guarantee::WireAgreement];
     assert_eq!(
-        unverified::protocols(&plain),
+        waiver::protocols(&plain),
         [("P", &set[..], Some("\"the gateway predates Comline\"".to_string()))]
     );
     assert_eq!(
-        unverified::protocols(&keyed),
+        waiver::protocols(&keyed),
         [(
             "P",
             &set[..],
@@ -232,7 +278,7 @@ fn the_keyed_form_is_shown_with_each_guarantees_own_reason() {
 fn an_unknown_key_is_an_error_with_a_suggestion() {
     let schema = NONE_KEYED.replace("\n}\nprotocol", ",\n    bounded_sise = \"x\"\n}\nprotocol");
     let err = format!("{:?}", compile(&config(ALLOW), &schema).unwrap_err());
-    assert!(err.contains("unverified::unknown-guarantee"), "{err}");
+    assert!(err.contains("waiver::unknown-guarantee"), "{err}");
     assert!(err.contains("`bounded_sise` isn't a guarantee - did you mean `bounded_size`?"), "{err}");
     assert!(!err.contains("missing-guarantee"), "{err}");
 
@@ -245,9 +291,9 @@ fn an_unknown_key_is_an_error_with_a_suggestion() {
 fn a_guarantee_given_up_and_not_listed_is_an_error() {
     let schema = NONE_KEYED.replace(",\n    wire_agreement = \"the gateway only speaks one wire entry\"", "");
     let err = format!("{:?}", compile(&config(ALLOW), &schema).unwrap_err());
-    assert!(err.contains("unverified::missing-guarantee"), "{err}");
+    assert!(err.contains("waiver::missing-guarantee"), "{err}");
     assert!(err.contains("gives up wire agreement (handshake `none`)"), "{err}");
-    assert!(err.contains("add `wire_agreement = \"...\"` to `@unverified`"), "{err}");
+    assert!(err.contains("add `wire_agreement = \"...\"` to `@waives`"), "{err}");
     assert!(!err.contains("schema agreement (handshake"), "{err}");
 }
 
@@ -255,9 +301,9 @@ fn a_guarantee_given_up_and_not_listed_is_an_error() {
 fn a_guarantee_listed_and_not_given_up_is_a_warning() {
     let schema = NONE_KEYED.replace("\n}\nprotocol", ",\n    version_honesty = \"just in case\"\n}\nprotocol");
     let (units, warnings) = compile(&config(ALLOW), &schema).unwrap();
-    assert!(warnings.contains(&"unverified::not-given-up".to_string()), "{warnings:?}");
+    assert!(warnings.contains(&"waiver::not-given-up".to_string()), "{warnings:?}");
     assert_eq!(
-        unverified::frozen_set(protocol_params(&units, "P")),
+        waiver::frozen_set(protocol_params(&units, "P")),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
 }
@@ -267,7 +313,7 @@ fn a_keyed_reason_has_to_be_a_string_that_says_something() {
     for reason in ["\"  \"", "\"\"", "true"] {
         let schema = NONE_KEYED.replace("\"the gateway predates Comline\"", reason);
         let err = format!("{:?}", compile(&config(ALLOW), &schema).unwrap_err());
-        assert!(err.contains("unverified::missing-reason"), "{reason}: {err}");
+        assert!(err.contains("waiver::missing-reason"), "{reason}: {err}");
         assert!(err.contains("needs a reason for `schema_agreement`"), "{reason}: {err}");
     }
 }
@@ -276,7 +322,7 @@ fn a_keyed_reason_has_to_be_a_string_that_says_something() {
 fn a_guarantee_listed_twice_is_an_error() {
     let schema = NONE_KEYED.replace("\n}\nprotocol", ",\n    schema_agreement = \"again\"\n}\nprotocol");
     let err = format!("{:?}", compile(&config(ALLOW), &schema).unwrap_err());
-    assert!(err.contains("unverified::duplicate-guarantee"), "{err}");
+    assert!(err.contains("waiver::duplicate-guarantee"), "{err}");
 }
 
 #[test]
@@ -284,15 +330,15 @@ fn bounded_size_has_to_be_listed_where_a_string_has_no_maximum() {
     let unbounded = |marker: &str| {
         format!("{marker}protocol P {{\n    function put(s: string);\n}}\n")
     };
-    let keyed = unbounded("@unverified = { bounded_size = \"the uploader streams whatever it's given\" }\n");
+    let keyed = unbounded("@waives = { bounded_size = \"the uploader streams whatever it's given\" }\n");
     let (units, warnings) = compile(&config(ALLOW), &keyed).unwrap();
-    assert_eq!(unverified::frozen_set(protocol_params(&units, "P")), [Guarantee::BoundedSize]);
-    assert!(warnings.contains(&"unverified::bounded-size".to_string()), "{warnings:?}");
+    assert_eq!(waiver::frozen_set(protocol_params(&units, "P")), [Guarantee::BoundedSize]);
+    assert!(warnings.contains(&"waiver::bounded-size".to_string()), "{warnings:?}");
 
     // Listing something else doesn't cover it.
-    let other = unbounded("@unverified = { version_honesty = \"not this\" }\n");
+    let other = unbounded("@waives = { version_honesty = \"not this\" }\n");
     let err = format!("{:?}", compile(&config(ALLOW), &other).unwrap_err());
-    assert!(err.contains("unverified::missing-guarantee"), "{err}");
+    assert!(err.contains("waiver::missing-guarantee"), "{err}");
     assert!(err.contains("bounded size") && err.contains("add `bounded_size = \"...\"`"), "{err}");
 }
 
@@ -300,12 +346,12 @@ fn bounded_size_has_to_be_listed_where_a_string_has_no_maximum() {
 fn the_frozen_reasons_are_what_the_build_recorded() {
     let reasons = |schema: &str| {
         let (units, _) = compile(&config(ALLOW), schema).unwrap();
-        unverified::frozen_reasons(protocol_params(&units, "P"))
+        waiver::frozen_reasons(protocol_params(&units, "P"))
     };
     let some = |g, why: &str| (g, Some(why.to_string()));
 
     // Given up only for `bounded_size`: its reason, never a handshake's.
-    let bounded = "@unverified = \"the uploader streams whatever it's given\"\n\
+    let bounded = "@waives = \"the uploader streams whatever it's given\"\n\
                    protocol P {\n    function put(s: string);\n}\n";
     assert_eq!(reasons(bounded), [some(Guarantee::BoundedSize, "the uploader streams whatever it's given")]);
 
@@ -330,16 +376,16 @@ fn the_frozen_reasons_are_what_the_build_recorded() {
     // Nothing given up, nothing to say, marked or not.
     let unmarked = "protocol P {\n    function f();\n}\n";
     assert!(reasons(unmarked).is_empty());
-    assert!(reasons("@unverified = \"just in case\"\nprotocol P {\n    function f();\n}\n").is_empty());
+    assert!(reasons("@waives = \"just in case\"\nprotocol P {\n    function f();\n}\n").is_empty());
 }
 
 #[test]
 fn a_bounded_size_the_build_recorded_no_reason_for_reads_as_inspect_shows_it() {
     // A frozen set with no reason beside it (an older or hand-built version).
-    let params = [FrozenUnit::Unverified(vec![Guarantee::BoundedSize, Guarantee::SchemaAgreement])];
+    let params = [FrozenUnit::GivenUp(vec![Guarantee::BoundedSize, Guarantee::SchemaAgreement])];
     assert_eq!(
-        unverified::frozen_reasons(&params),
-        [(Guarantee::BoundedSize, Some(unverified::UNBOUNDED_CAUSE.to_string())), (Guarantee::SchemaAgreement, None)]
+        waiver::frozen_reasons(&params),
+        [(Guarantee::BoundedSize, Some(waiver::UNBOUNDED_CAUSE.to_string())), (Guarantee::SchemaAgreement, None)]
     );
 }
 
@@ -348,7 +394,7 @@ fn a_bounded_size_the_build_recorded_no_reason_for_reads_as_inspect_shows_it() {
 // Wherever it's used, it's held to the same rule.
 
 const MODELS: &str = "struct Blob {\n    data: string\n}\n\n\
-     @unverified = \"the uploader streams whatever it's given\"\n\
+     @waives = \"the uploader streams whatever it's given\"\n\
      protocol Upload {\n    function put(b: Blob);\n}\n";
 
 /// `api`, then the schemas it uses: `api` is added first, so it builds
@@ -368,7 +414,7 @@ fn compile_with(schemas: &[(&str, &str)], api: &str) -> eyre::Result<Vec<FrozenU
 
 const ORDERS: &str = "protocol Orders {\n    function send(b: Blob);\n}\n";
 const MARKED_ORDERS: &str =
-    "@unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
+    "@waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
 
 #[test]
 fn an_unbounded_type_from_another_schema_is_unbounded_where_used() {
@@ -392,7 +438,7 @@ fn a_marked_protocol_using_it_gives_up_bounded_size() {
     )
     .unwrap();
     assert_eq!(
-        unverified::frozen_set(protocol_params(&units, "Orders")),
+        waiver::frozen_set(protocol_params(&units, "Orders")),
         [Guarantee::BoundedSize]
     );
 }
@@ -405,7 +451,7 @@ fn a_type_bounded_where_declared_is_bounded_where_used() {
         &format!("use package::models::Blob\n\n{ORDERS}"),
     )
     .unwrap();
-    assert!(unverified::frozen_set(protocol_params(&units, "Orders")).is_empty());
+    assert!(waiver::frozen_set(protocol_params(&units, "Orders")).is_empty());
 }
 
 #[test]
@@ -434,7 +480,7 @@ fn it_stays_unbounded_through_a_rename_a_struct_and_another_schema() {
     // `wrap` holds it in `Wrapper`, reached only by its own marked
     // protocol; `api` uses `Wrapper`.
     let wrap = "use package::models::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n\
-         @unverified = \"wraps uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n";
+         @waives = \"wraps uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n";
     let api = "use package::wrap::Wrapper\n\nprotocol Orders {\n    function send(w: Wrapper);\n}\n";
     let err = compile_with(&[("wrap", wrap), ("models", MODELS)], api)
         .unwrap_err()
@@ -445,19 +491,19 @@ fn it_stays_unbounded_through_a_rename_a_struct_and_another_schema() {
     );
 }
 
-// The package's own `unverified`, in `config.idp`: why the package gives up
+// The package's own `waives`, in `config.idp`: why the package gives up
 // what its own settings give up, once for every protocol that takes them.
 
 const WHY: &str = "the gateway pins schemas by contract";
 
-/// A package with no handshake, its `unverified` as given.
-fn without_handshake(unverified: &str) -> String {
-    config(&format!("wire = {{ handshake = \"none\" }}\n{unverified}{ALLOW}"))
+/// A package with no handshake, its `waives` as given.
+fn without_handshake(waives: &str) -> String {
+    config(&format!("wire = {{ handshake = \"none\" }}\n{waives}{ALLOW}"))
 }
 
-/// `unverified`, keyed, with `WHY` for what a `none` handshake gives up.
+/// `waives`, keyed, with `WHY` for what a `none` handshake gives up.
 const PACKAGE_KEYED: &str =
-    "unverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
+    "waives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    \
      wire_agreement = \"the gateway pins schemas by contract\"\n}\n";
 
 const BARE: &str = "protocol P {\n    function f();\n}\n";
@@ -475,18 +521,18 @@ fn a_package_acknowledgement_covers_a_protocol_that_takes_the_package_handshake(
     let params = protocol_params(&units, "P");
     // What's given up is what core works out, marker or not.
     assert_eq!(
-        unverified::frozen_set(params),
+        waiver::frozen_set(params),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement]
     );
-    assert_eq!(unverified::marker(params), None);
-    assert_eq!(unverified::package_scope(params), Some(&package_reasons()));
-    assert_eq!(unverified::reason_for(params, Guarantee::SchemaAgreement), Some(WHY));
-    assert_eq!(warnings, ["unverified::schema-agreement", "unverified::wire-agreement"]);
+    assert_eq!(waiver::marker(params), None);
+    assert_eq!(waiver::package_scope(params), Some(&package_reasons()));
+    assert_eq!(waiver::reason_for(params, Guarantee::SchemaAgreement), Some(WHY));
+    assert_eq!(warnings, ["waiver::schema-agreement", "waiver::wire-agreement"]);
 
     // Consumers are shown the package's reasons.
     let set = [Guarantee::SchemaAgreement, Guarantee::WireAgreement];
     assert_eq!(
-        unverified::protocols(&units),
+        waiver::protocols(&units),
         [(
             "P",
             &set[..],
@@ -497,12 +543,12 @@ fn a_package_acknowledgement_covers_a_protocol_that_takes_the_package_handshake(
 
 #[test]
 fn the_plain_form_covers_every_guarantee_a_package_setting_gives_up() {
-    let config = without_handshake(&format!("unverified = \"{WHY}\"\n"));
+    let config = without_handshake(&format!("waives = \"{WHY}\"\n"));
     let (units, _) = compile(&config, BARE).unwrap();
     let params = protocol_params(&units, "P");
-    assert_eq!(unverified::frozen_set(params).len(), 2);
+    assert_eq!(waiver::frozen_set(params).len(), 2);
     // Frozen as the dictionary, the plain reason for each guarantee covered.
-    assert_eq!(unverified::package_scope(params), Some(&package_reasons()));
+    assert_eq!(waiver::package_scope(params), Some(&package_reasons()));
 }
 
 #[test]
@@ -510,17 +556,17 @@ fn a_protocol_with_its_own_handshake_is_not_covered() {
     let own = "@handshake = \"none\"\nprotocol Q {\n    function g();\n}\n";
     let schema = format!("{BARE}\n{own}");
     let err = format!("{:?}", compile(&without_handshake(PACKAGE_KEYED), &schema).unwrap_err());
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
     assert!(err.contains("protocol `Q` gives up schema agreement and wire agreement"), "{err}");
     assert!(!err.contains("protocol `P` gives up"), "{err}");
 
     // A protocol can't write the property the compiler freezes the package's
     // reasons in: only the compiler says what the package covers.
     let forged = "@handshake = \"none\"\n\
-         @unverified_package = {\n    schema_agreement = \"mine\",\n    wire_agreement = \"mine\"\n}\n\
+         @package_waivers = {\n    schema_agreement = \"mine\",\n    wire_agreement = \"mine\"\n}\n\
          protocol Q {\n    function g();\n}\n";
     let err = format!("{:?}", compile(&without_handshake(PACKAGE_KEYED), forged).unwrap_err());
-    assert!(err.contains("there is no annotation `@unverified_package`"), "{err}");
+    assert!(err.contains("there is no annotation `@package_waivers`"), "{err}");
 }
 
 #[test]
@@ -530,9 +576,9 @@ fn bounded_size_is_not_the_packages_to_acknowledge() {
     let err = format!("{:?}", compile(&without_handshake(PACKAGE_KEYED), unbounded).unwrap_err());
     assert!(err.contains("argument `s`: `string` has no maximum"), "{err}");
 
-    let keyed = format!("unverified = {{ bounded_size = \"{WHY}\" }}\n");
+    let keyed = format!("waives = {{ bounded_size = \"{WHY}\" }}\n");
     let err = format!("{:?}", compile(&without_handshake(&keyed), BARE).unwrap_err());
-    assert!(err.contains("unverified::wrong-scope"), "{err}");
+    assert!(err.contains("waiver::wrong-scope"), "{err}");
     assert!(
         err.contains("`bounded_size` can't be acknowledged at package scope; the scopes it allows are protocol, function, argument, field, type"),
         "{err}"
@@ -541,78 +587,78 @@ fn bounded_size_is_not_the_packages_to_acknowledge() {
 
 #[test]
 fn the_package_acknowledgement_is_checked_like_a_marker() {
-    let err = format!("{:?}", compile(&without_handshake("unverified = { schema_agreemnt = \"x\" }\n"), BARE).unwrap_err());
-    assert!(err.contains("unverified::unknown-guarantee"), "{err}");
+    let err = format!("{:?}", compile(&without_handshake("waives = { schema_agreemnt = \"x\" }\n"), BARE).unwrap_err());
+    assert!(err.contains("waiver::unknown-guarantee"), "{err}");
     assert!(err.contains("`schema_agreemnt` isn't a guarantee - did you mean `schema_agreement`?"), "{err}");
 
     for reason in ["\"\"", "\"  \"", "true"] {
-        let keyed = format!("unverified = {{ schema_agreement = {reason} }}\n");
+        let keyed = format!("waives = {{ schema_agreement = {reason} }}\n");
         let err = format!("{:?}", compile(&without_handshake(&keyed), BARE).unwrap_err());
-        assert!(err.contains("unverified::missing-reason"), "{reason}: {err}");
+        assert!(err.contains("waiver::missing-reason"), "{reason}: {err}");
         assert!(err.contains("needs a reason for `schema_agreement`"), "{reason}: {err}");
     }
-    let err = format!("{:?}", compile(&without_handshake("unverified = \"\"\n"), BARE).unwrap_err());
-    assert!(err.contains("unverified::missing-reason"), "{err}");
+    let err = format!("{:?}", compile(&without_handshake("waives = \"\"\n"), BARE).unwrap_err());
+    assert!(err.contains("waiver::missing-reason"), "{err}");
 
-    let twice = "unverified = { schema_agreement = \"a\" schema_agreement = \"b\" }\n";
+    let twice = "waives = { schema_agreement = \"a\" schema_agreement = \"b\" }\n";
     let err = format!("{:?}", compile(&without_handshake(twice), BARE).unwrap_err());
-    assert!(err.contains("unverified::duplicate-guarantee"), "{err}");
+    assert!(err.contains("waiver::duplicate-guarantee"), "{err}");
 }
 
 #[test]
 fn a_guarantee_no_protocol_gives_up_through_the_package_is_a_warning() {
     let keyed = format!(
-        "unverified = {{\n    schema_agreement = \"{WHY}\"\n    wire_agreement = \"{WHY}\"\n    \
+        "waives = {{\n    schema_agreement = \"{WHY}\"\n    wire_agreement = \"{WHY}\"\n    \
          version_honesty = \"just in case\"\n}}\n"
     );
     let (units, warnings) = compile(&without_handshake(&keyed), BARE).unwrap();
-    assert!(warnings.contains(&"unverified::not-given-up".to_string()), "{warnings:?}");
+    assert!(warnings.contains(&"waiver::not-given-up".to_string()), "{warnings:?}");
     // It isn't in what the protocol is covered for.
-    assert_eq!(unverified::package_reason_for(protocol_params(&units, "P"), Guarantee::VersionHonesty), None);
+    assert_eq!(waiver::package_reason_for(protocol_params(&units, "P"), Guarantee::VersionHonesty), None);
 
     // The handshake is the default one: there's nothing for it to cover.
     let (units, warnings) = compile(&config(&format!("{PACKAGE_KEYED}{ALLOW}")), BARE).unwrap();
-    assert_eq!(warnings.iter().filter(|w| *w == "unverified::not-given-up").count(), 2, "{warnings:?}");
-    assert_eq!(unverified::package_scope(protocol_params(&units, "P")), None);
-    assert!(unverified::frozen_set(protocol_params(&units, "P")).is_empty());
+    assert_eq!(warnings.iter().filter(|w| *w == "waiver::not-given-up").count(), 2, "{warnings:?}");
+    assert_eq!(waiver::package_scope(protocol_params(&units, "P")), None);
+    assert!(waiver::frozen_set(protocol_params(&units, "P")).is_empty());
 }
 
 #[test]
 fn a_keyed_marker_need_not_list_what_the_package_covers() {
     let unbounded = |marker: &str| format!("{marker}protocol P {{\n    function put(s: string);\n}}\n");
-    let only_bounded = unbounded("@unverified = { bounded_size = \"the uploader streams whatever it's given\" }\n");
+    let only_bounded = unbounded("@waives = { bounded_size = \"the uploader streams whatever it's given\" }\n");
     let (units, _) = compile(&without_handshake(PACKAGE_KEYED), &only_bounded).unwrap();
     let params = protocol_params(&units, "P");
     assert_eq!(
-        unverified::frozen_set(params),
+        waiver::frozen_set(params),
         [Guarantee::SchemaAgreement, Guarantee::WireAgreement, Guarantee::BoundedSize]
     );
     // Its own reason for one, the package's for the rest.
     assert_eq!(
-        unverified::reason_for(params, Guarantee::BoundedSize),
+        waiver::reason_for(params, Guarantee::BoundedSize),
         Some("the uploader streams whatever it's given")
     );
-    assert_eq!(unverified::reason_for(params, Guarantee::WireAgreement), Some(WHY));
+    assert_eq!(waiver::reason_for(params, Guarantee::WireAgreement), Some(WHY));
 
     // Listing one the package covers is fine too, and its own reason wins.
     let both = unbounded(
-        "@unverified = {\n    schema_agreement = \"mine\",\n    bounded_size = \"the uploader streams whatever it's given\"\n}\n",
+        "@waives = {\n    schema_agreement = \"mine\",\n    bounded_size = \"the uploader streams whatever it's given\"\n}\n",
     );
     let (units, warnings) = compile(&without_handshake(PACKAGE_KEYED), &both).unwrap();
-    assert!(!warnings.contains(&"unverified::not-given-up".to_string()), "{warnings:?}");
-    assert_eq!(unverified::reason_for(protocol_params(&units, "P"), Guarantee::SchemaAgreement), Some("mine"));
+    assert!(!warnings.contains(&"waiver::not-given-up".to_string()), "{warnings:?}");
+    assert_eq!(waiver::reason_for(protocol_params(&units, "P"), Guarantee::SchemaAgreement), Some("mine"));
 
     // Without the package, the same marker leaves them unsaid.
     let err = format!("{:?}", compile(&config(&format!("wire = {{ handshake = \"none\" }}\n{ALLOW}")), &only_bounded).unwrap_err());
-    assert!(err.contains("unverified::missing-guarantee"), "{err}");
+    assert!(err.contains("waiver::missing-guarantee"), "{err}");
 }
 
 #[test]
 fn a_package_acknowledgement_is_off_without_the_gate() {
     let config = config(&format!("wire = {{ handshake = \"none\" }}\n{PACKAGE_KEYED}"));
     let err = format!("{:?}", compile(&config, BARE).unwrap_err());
-    assert!(err.contains("annotations.unverified.allowed"), "{err}");
-    assert!(err.contains("config.idp's `unverified`"), "{err}");
+    assert!(err.contains("annotations.waives.allowed"), "{err}");
+    assert!(err.contains("config.idp's `waives`"), "{err}");
 }
 
 #[test]
@@ -625,7 +671,7 @@ fn rewording_the_package_reason_is_a_patch_and_moving_it_is_too() {
     assert!(changes.new_features.is_empty(), "{:?}", changes.new_features);
     assert!(matches!(
         changes.modifications.as_slice(),
-        [Modification::ChangedAnnotation { key, .. }] if key == "unverified_package"
+        [Modification::ChangedAnnotation { key, .. }] if key == "package_waivers"
     ));
 
     // The protocol says it itself, as it could before: the same set is given
@@ -636,7 +682,7 @@ fn rewording_the_package_reason_is_a_patch_and_moving_it_is_too() {
     assert!(changes.new_features.is_empty(), "{:?}", changes.new_features);
     assert!(matches!(
         changes.modifications.as_slice(),
-        [Modification::ChangedAnnotation { key, .. }] if key == "unverified_package"
+        [Modification::ChangedAnnotation { key, .. }] if key == "package_waivers"
     ));
 
     // What's given up decides major and minor, not who says why.

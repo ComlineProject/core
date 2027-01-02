@@ -28,7 +28,7 @@ pub fn spec() -> Spec {
     let package = PackageSpec {
         gate: true,
         handshake: Handshake::Default,
-        unverified: AckSpec::Nothing,
+        waives: AckSpec::Nothing,
         schemas: vec![schema],
         deps: vec![],
     };

@@ -272,7 +272,7 @@ fn a_hop_with_neither_stays_a_namespaced_value() {
 #[test]
 fn a_pinned_acceptance_parses_as_lists_of_hops_and_cause_tokens() {
     let value = first_value(
-        "accept_unverified = {\n    Orders = {\n        bounded_size = [\n            \
+        "accept_waivers = {\n    Orders = {\n        bounded_size = [\n            \
          [shop::orders::Order.blob, uploads::api::Upload.data, blobs::api::Blob],\n            \
          [\"Orders.send(note)\"]\n        ]\n    }\n}",
     );
@@ -294,7 +294,7 @@ fn a_pinned_acceptance_parses_as_lists_of_hops_and_cause_tokens() {
 fn a_hop_nests_inside_a_dictionary_among_other_assignments() {
     let code = "congregation T\n\
                 dependencies = {\n    shop = {\n        path = \"../shop\"\n        \
-                accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob]] } }\n    }\n}\n\
+                accept_waivers = { Orders = { bounded_size = [[shop::orders::Order.blob]] } }\n    }\n}\n\
                 wire = { handshake = \"none\" }\n";
     let congregation = grammar::parse(code).expect("should parse");
     assert_eq!(congregation.assignments.len(), 2);

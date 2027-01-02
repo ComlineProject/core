@@ -13,7 +13,7 @@ pub mod validation;
 pub mod provenance;
 pub mod resolve;
 pub mod size;
-pub mod unverified;
+pub mod waiver;
 pub mod package_wire;
 
 // Standard Uses

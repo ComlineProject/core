@@ -72,10 +72,10 @@ pub fn check_settings_enforcement(
                             &schema_effective, &schema_effective_spans, &schema, DeclPath::ProtocolFunction, fp,
                             &format!("protocol '{name}', function '{fname}'"), Some(*fs), &mut errors,
                         );
-                        // An argument's `@unverified` is held to the gate its
+                        // An argument's `@waives` is held to the gate its
                         // function's annotations are under.
                         for argument in arguments {
-                            check_unverified_gate(
+                            check_waives_gate(
                                 &schema_effective, &schema_effective_spans, &schema, DeclPath::ProtocolFunction,
                                 &argument.parameters,
                                 &format!("protocol '{name}', function '{fname}', argument '{}'", argument.name),
@@ -89,7 +89,7 @@ pub fn check_settings_enforcement(
             // validators are checked where they're used), but a marker on one
             // is held to the gate a struct's annotations are under.
             FrozenUnit::TypeAlias(unit_items::TypeAlias { name, parameters, span, .. }) => {
-                check_unverified_gate(
+                check_waives_gate(
                     &schema_effective, &schema_effective_spans, &schema, DeclPath::Struct, parameters,
                     &format!("type alias '{name}'"), Some(*span), &mut errors,
                 );
@@ -101,11 +101,11 @@ pub fn check_settings_enforcement(
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
-/// Only the `@unverified` among `parameters`, held to `annotations.unverified.allowed`
+/// Only the `@waives` among `parameters`, held to `annotations.waives.allowed`
 /// at `decl`, for a site (an argument, a type alias) that has no other
 /// governed annotation checked.
 #[allow(clippy::too_many_arguments)]
-fn check_unverified_gate(
+fn check_waives_gate(
     schema_effective: &SettingsDict,
     schema_effective_spans: &SettingsSpans,
     schema: &SchemaSettings,
@@ -115,20 +115,20 @@ fn check_unverified_gate(
     span: Option<(usize, usize)>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if crate::schema::ir::unverified::marker(parameters).is_none() {
+    if crate::schema::ir::waiver::marker(parameters).is_none() {
         return;
     }
     let settings_name = settings_annotation_of(parameters);
     let effective = effective_declaration_settings(schema_effective, schema, settings_name);
     let effective_spans = effective_declaration_settings_spans(schema_effective_spans, schema, settings_name);
     check_governed(
-        keys::annotations_allowed(), &effective, &effective_spans, decl, crate::schema::ir::unverified::KEY,
+        keys::annotations_allowed(), &effective, &effective_spans, decl, crate::schema::ir::waiver::KEY,
         decl_label, span, errors,
     );
 }
 
 /// A package-level use of an annotation's name, such as `config.idp`'s
-/// `unverified`, held to the gate the annotation is under on a protocol:
+/// `waives`, held to the gate the annotation is under on a protocol:
 /// what the package's settings say of `annotations.<name>.allowed`. `label`
 /// says what's using it.
 pub fn check_package_annotation(
@@ -200,11 +200,11 @@ fn check_declaration(
         match param {
             // The preset selector itself, not a policy-governed feature.
             FrozenUnit::Property { name, .. } if name == "settings" => {}
-            // Written by the compiler for what the package's `unverified`
+            // Written by the compiler for what the package's `waives`
             // covers, which is gated where the package says it.
-            FrozenUnit::Property { name, .. } if name == crate::schema::ir::unverified::PACKAGE_KEY => {}
+            FrozenUnit::Property { name, .. } if name == crate::schema::ir::waiver::PACKAGE_KEY => {}
             // Written by the compiler: where each guarantee was acknowledged.
-            FrozenUnit::Property { name, .. } if name == crate::schema::ir::unverified::SCOPES_KEY => {}
+            FrozenUnit::Property { name, .. } if name == crate::schema::ir::waiver::ALL_KEY => {}
             FrozenUnit::Property { name, .. } => {
                 check_governed(
                     keys::annotations_allowed(), &effective, &effective_spans, decl, name,

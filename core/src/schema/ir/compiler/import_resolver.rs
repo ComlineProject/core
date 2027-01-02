@@ -293,10 +293,10 @@ impl ImportLookup for ProjectImports<'_> {
     fn wire_declared(&self, kind: crate::wire::WireKind, name: &str) -> bool {
         crate::wire::is_declared(self.project, kind, name)
     }
-    fn wire_entries(&self) -> crate::schema::ir::unverified::WireEntries<'_> {
-        crate::schema::ir::unverified::WireEntries::of(self.project)
+    fn wire_entries(&self) -> crate::schema::ir::waiver::WireEntries<'_> {
+        crate::schema::ir::waiver::WireEntries::of(self.project)
     }
-    fn protocol_chains(&self, protocol: &str) -> Option<crate::schema::ir::unverified::chain::Chains> {
+    fn protocol_chains(&self, protocol: &str) -> Option<crate::schema::ir::waiver::chain::Chains> {
         self.project.protocol_chains(self.namespace, protocol)
     }
     fn reaches(&self, name: &str) -> bool {

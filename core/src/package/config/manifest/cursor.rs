@@ -490,7 +490,7 @@ mod tests {
             ("wire = { handshake = { scope = | } }", &["protocol", "package"]),
             ("publish_registries = { main = { | } }", &["uri"]),
             ("publish_registries = { main = { uri = | } }", &["\"https://\"", "\"local://\""]),
-            ("dependencies = { a = { version = \"1\" | uri = \"x\" } }", &["path", "commit", "hash", "signature", "accept_unverified"]),
+            ("dependencies = { a = { version = \"1\" | uri = \"x\" } }", &["path", "commit", "hash", "signature", "accept_waivers"]),
             ("code_generation = { languages = { rust#1.70.0 = { | } } }", &["generator"]),
             ("wire = |", &["{}"]),
         ] {
@@ -498,9 +498,9 @@ mod tests {
         }
 
         // A list's items, and what's after it.
-        let accepted = suggested("dependencies = { a = { accept_unverified = { P = [\"wire_agreement\", |] } } }");
+        let accepted = suggested("dependencies = { a = { accept_waivers = { P = [\"wire_agreement\", |] } } }");
         assert!(accepted.contains(&"\"schema_agreement\"".to_string()), "{accepted:?}");
-        let after = suggested("dependencies = { a = { accept_unverified = { P = [[x::y]] } | } }");
+        let after = suggested("dependencies = { a = { accept_waivers = { P = [[x::y]] } | } }");
         assert!(after.contains(&"path".to_string()), "{after:?}");
     }
 

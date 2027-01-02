@@ -11,7 +11,7 @@ use crate::package::config::manifest::read::{any_of, Entries, FromConfig, Map, N
 use crate::package::config::manifest::DependencyName;
 use crate::schema::ir::frozen::unit::Guarantee;
 use crate::{config, config_names};
-pub use crate::schema::ir::unverified::pin::{Acceptance, ChainPin, Pins};
+pub use crate::schema::ir::waiver::pin::{Acceptance, ChainPin, Pins};
 
 /// Where a package kept its `Git` dependencies' checkouts before they moved
 /// to the shared cache (core#346), relative to the package's own directory.
@@ -85,13 +85,13 @@ pub fn git_db_dir(cache_root: &Path, uri: &str) -> PathBuf {
 pub struct DependencyConfig {
     pub name: String,
     pub source: DependencySource,
-    /// `accept_unverified = { Billing = { bounded_size = [[...]] } }`: the
-    /// dependency's `@unverified` protocols this package accepts, each pinned
+    /// `accept_waivers = { Billing = { bounded_size = [[...]] } }`: the
+    /// dependency's `@waives` protocols this package accepts, each pinned
     /// to the chains to the causes it was accepted for, or, in the set form
     /// of format 3 (`Billing = ["schema_agreement"]`), to the guarantees
     /// alone. A snapshot: if the dependency gives up more, the build stops
     /// until it's accepted again.
-    pub accept_unverified: BTreeMap<String, Acceptance>,
+    pub accept_waivers: BTreeMap<String, Acceptance>,
 }
 
 /// Source of a dependency
@@ -240,12 +240,12 @@ impl DependencyConfig {
 #[derive(Debug, Clone)]
 pub struct DependencyEntry {
     pub source: DependencySource,
-    pub accept_unverified: BTreeMap<String, Acceptance>,
+    pub accept_waivers: BTreeMap<String, Acceptance>,
 }
 
 impl DependencyEntry {
     pub fn named(self, name: String) -> DependencyConfig {
-        DependencyConfig { name, source: self.source, accept_unverified: self.accept_unverified }
+        DependencyConfig { name, source: self.source, accept_waivers: self.accept_waivers }
     }
 }
 
@@ -285,7 +285,7 @@ config! {
         /// It can't be given with `path` or `commit`.
         pub signature: Option<String> = None,
 
-        /// The dependency's unverified protocols this package accepts.
+        /// The waivers of the dependency's protocols this package accepts.
         ///
         /// Each is pinned to the chain to every cause of every guarantee it gives up. A
         /// chain is a list of hops, written as core prints them
@@ -294,13 +294,13 @@ config! {
         /// share a name), or, where it has no hops, one quoted cause:
         /// `"wire.handshake = none"`, `"envelope com.acme.fr@1"`, or for a value written
         /// in an argument its entry, `"Orders.send(note)"`:
-        /// `accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob, blobs::api::Blob], ["Orders.send(note)"]] schema_agreement = [["wire.handshake = none"]] } }`.
+        /// `accept_waivers = { Orders = { bounded_size = [[shop::orders::Order.blob, blobs::api::Blob], ["Orders.send(note)"]] schema_agreement = [["wire.handshake = none"]] } }`.
         /// If the dependency gives up through a cause that isn't listed, the build stops
         /// until it's accepted again; a chain listed that it no longer has is only a
         /// warning. `comline deps accept` writes it, and nobody is expected to type it.
         /// The older form, `Billing = ["schema_agreement"]`, accepts the guarantees alone
         /// and pins no chain: it keeps working while format 3 is current.
-        pub accept_unverified: Accepted = Accepted::default(),
+        pub accept_waivers: Accepted = Accepted::default(),
     }
 }
 
@@ -314,7 +314,7 @@ impl FromConfig for DependencyEntry {
     /// rather than dropped, since a pin nobody reads no longer describes what was
     /// built (core#180).
     fn read(written: &Written) -> Read<Self> {
-        let DependencyKeys { path, version, uri, commit, hash, signature, accept_unverified } =
+        let DependencyKeys { path, version, uri, commit, hash, signature, accept_waivers } =
             DependencyKeys::read(written)?;
 
         let given = [
@@ -361,7 +361,7 @@ impl FromConfig for DependencyEntry {
                 signature,
             },
         };
-        Ok(DependencyEntry { source, accept_unverified: accept_unverified.0 })
+        Ok(DependencyEntry { source, accept_waivers: accept_waivers.0 })
     }
 }
 
@@ -579,16 +579,16 @@ mod tests {
         assert_eq!(deps["hosted"].package_dir(root), None);
     }
 
-    /// The `accept_unverified` entry of a dependency `shop`, as the reader
+    /// The `accept_waivers` entry of a dependency `shop`, as the reader
     /// takes it.
     fn accepted(entry: &str) -> Result<BTreeMap<String, Acceptance>, String> {
         let source = format!(
             "congregation app\nspecification_version = 1\ndependencies = {{\n    shop = {{\n        \
-             path = \"../shop\"\n        accept_unverified = {entry}\n    }}\n}}\n"
+             path = \"../shop\"\n        accept_waivers = {entry}\n    }}\n}}\n"
         );
         let congregation = grammar::parse(&source).expect("parses");
         DependencyConfig::parse_dependencies(&congregation.assignments)
-            .map(|mut deps| deps.remove("shop").expect("declared").accept_unverified)
+            .map(|mut deps| deps.remove("shop").expect("declared").accept_waivers)
     }
 
     fn hops(hops: &[&str]) -> ChainPin {
@@ -651,12 +651,12 @@ mod tests {
         let err = |entry: &str| accepted(entry).unwrap_err();
         let e = err("{ Orders = { bounded_sise = [[a::b::C.d]] } }");
         assert!(
-            e.contains("accept_unverified.Orders' has 'bounded_sise', which isn't a guarantee"),
+            e.contains("accept_waivers.Orders' has 'bounded_sise', which isn't a guarantee"),
             "{e}"
         );
         let e = err("{ Orders = { bounded_size = [] } }");
         assert!(
-            e.contains("accept_unverified.Orders.bounded_size' lists no chain"),
+            e.contains("accept_waivers.Orders.bounded_size' lists no chain"),
             "{e}"
         );
         let e = err("{ Orders = { bounded_size = [[]] } }");
@@ -709,7 +709,7 @@ config_names! {
     pub struct GuaranteeName = "<guarantee>";
 }
 
-/// `accept_unverified = { Proto = ["schema_agreement", ...] Other = { bounded_size
+/// `accept_waivers = { Proto = ["schema_agreement", ...] Other = { bounded_size
 /// = [[a::b::C.d, e::f::G]] schema_agreement = [["wire.handshake = none"]] } }`: each
 /// protocol as the set form of format 3, or pinned to chains (core#317).
 #[derive(Debug, Clone, Default)]
@@ -775,7 +775,7 @@ fn guarantee_named(written: &Written, name: &str) -> Read<Guarantee> {
 /// `a::b::C` or `a::b::C.d`, with a short id after the package where two share
 /// a name) or one quoted cause token.
 fn read_pins(protocol: &Written, entries: &Entries) -> Read<Pins> {
-    use crate::schema::ir::unverified::chain::MAX_CHAINS;
+    use crate::schema::ir::waiver::chain::MAX_CHAINS;
 
     let mut pins = Pins::new();
     for (key, written) in entries.iter() {

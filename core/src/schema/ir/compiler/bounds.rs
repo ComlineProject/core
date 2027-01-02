@@ -27,7 +27,7 @@ use crate::schema::ir::compiler::references::Scope;
 use crate::schema::ir::frozen::types::{PrimitiveType, TypeRef};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
-pub use crate::schema::ir::unverified::chain::Tails;
+pub use crate::schema::ir::waiver::chain::Tails;
 use crate::schema::ir::validation::validator::{alias_targets, leads_back};
 use crate::settings::effective::{
     effective_declaration_settings, effective_schema_settings, schema_settings, settings_annotation_of,
@@ -447,7 +447,7 @@ const UNBOUNDED_DEPTH: DiagnosticCode = DiagnosticCode::error("bounds::unbounded
 ///
 /// The one way past it is giving up bounded size, per protocol: a position
 /// may go without a maximum when every protocol that reaches it is marked
-/// `@unverified`, and each of those then gives up `bounded_size`, frozen
+/// `@waives`, and each of those then gives up `bounded_size`, frozen
 /// beside what else it gives up, for its consumers to accept. A position
 /// no protocol reaches is a type another package can use, and has to be
 /// bounded.
@@ -469,10 +469,10 @@ pub struct Bounded {
     /// A marker below the protocol that covers nothing.
     pub warnings: Vec<Diagnostic>,
     /// Strict mode: a `bounded_size` acknowledgement wider than the innermost
-    /// scope its cause allows (`unverified::strict-scope`).
+    /// scope its cause allows (`waiver::strict-scope`).
     pub strict: Vec<Diagnostic>,
     /// Where strict isn't in force, the same finding as advice
-    /// (`unverified::narrower-placement`): it never fails a build.
+    /// (`waiver::narrower-placement`): it never fails a build.
     pub hints: Vec<Diagnostic>,
     /// The chains to each cause of `bounded_size`, where they were asked for
     /// ([`check_bounded_chained`]); empty otherwise. Never frozen.
@@ -489,16 +489,16 @@ pub struct Bounded {
 /// that names the path from the protocol, and a marker never takes one out of
 /// the set. Each protocol that gives up bounded size is frozen as such, with
 /// where each cause was acknowledged
-/// ([`unverified::SCOPES_KEY`]).
+/// ([`waiver::ALL_KEY`]).
 pub fn check_bounded_in(units: &mut [FrozenUnit], foreign: &dyn Fn(&str) -> Foreign) -> Bounded {
     check_bounded_with(units, foreign, &Strict::default())
 }
 
 /// [`check_bounded_in`], with where strict mode is in force
-/// (`annotations.unverified.strict`, [`Strict::of`]): there a `bounded_size`
+/// (`annotations.waives.strict`, [`Strict::of`]): there a `bounded_size`
 /// marker has to sit at the innermost scope the catalog allows on the path to
-/// its cause, and one that doesn't is `unverified::strict-scope`. Where it
-/// isn't, the same marker only draws the hint `unverified::narrower-placement`.
+/// its cause, and one that doesn't is `waiver::strict-scope`. Where it
+/// isn't, the same marker only draws the hint `waiver::narrower-placement`.
 pub fn check_bounded_with(units: &mut [FrozenUnit], foreign: &dyn Fn(&str) -> Foreign, strict: &Strict) -> Bounded {
     let outcome = coverage::analyze(units, foreign, strict);
     freeze_bounded(units, outcome, ChainsOutcome::default())
@@ -538,21 +538,21 @@ pub fn check_bounded_chained_in(
 
 fn freeze_bounded(units: &mut [FrozenUnit], outcome: coverage::Outcome, chains: ChainsOutcome) -> Bounded {
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified;
+    use crate::schema::ir::waiver;
 
     // Each protocol giving up bounded size says so, beside the rest.
     for unit in units.iter_mut() {
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
         let Some(given) = outcome.protocols.get(name.as_str()) else { continue };
         match parameters.iter_mut().find_map(|p| match p {
-            FrozenUnit::Unverified(set) => Some(set),
+            FrozenUnit::GivenUp(set) => Some(set),
             _ => None,
         }) {
             Some(set) if !set.contains(&Guarantee::BoundedSize) => set.push(Guarantee::BoundedSize),
             Some(_) => {}
-            None => parameters.push(FrozenUnit::Unverified(vec![Guarantee::BoundedSize])),
+            None => parameters.push(FrozenUnit::GivenUp(vec![Guarantee::BoundedSize])),
         }
-        unverified::acknowledge(parameters, given.acknowledgements.iter().cloned());
+        waiver::acknowledge(parameters, given.acknowledgements.iter().cloned());
     }
     Bounded { errors: outcome.errors, warnings: outcome.warnings, strict: outcome.strict, hints: outcome.hints, chains }
 }

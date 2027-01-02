@@ -930,7 +930,7 @@ pub mod grammar {
 
     /// Function argument: optional annotations, an optional `name:` prefix,
     /// then the type - e.g. `string` (bare), `value: string` (named) or
-    /// `@unverified(bounded_size = "legacy blob") data: u8[]` (annotated).
+    /// `@waives(bounded_size = "legacy blob") data: u8[]` (annotated).
     #[derive(Debug, Clone)]
     pub struct Argument {
         #[rust_sitter::repeat(non_empty = false)]
