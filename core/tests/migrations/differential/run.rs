@@ -155,23 +155,12 @@ pub fn run_with<O: Into<Outcome>>(
     history: &History,
     old: impl Fn(u64, &Path, Command) -> O,
 ) -> Result<Seen, String> {
-    run_with_sources(history, |files| (files.clone(), files), old)
-}
-
-/// [`run_with`], with the sources each side is given made from the
-/// history's by `sources`: (the old side's, the current core's).
-pub fn run_with_sources<O: Into<Outcome>>(
-    history: &History,
-    sources: impl Fn(Vec<(String, String)>) -> (Vec<(String, String)>, Vec<(String, String)>),
-    old: impl Fn(u64, &Path, Command) -> O,
-) -> Result<Seen, String> {
     let root = history.root();
     let (mut before, mut after) = (Graph::new(), Graph::new());
     let mut seen = Seen::default();
     for (n, step) in history.steps().into_iter().enumerate() {
-        let (old_files, new_files) = sources(step.files);
-        before.lay(old_files);
-        after.lay(new_files);
+        before.lay(step.files.clone());
+        after.lay(step.files);
         let (had, has): (Outcome, Outcome) = (
             old(n as u64 + 1, &before.package(root), step.command).into(),
             current::run(&after.package(root), step.command).into(),
@@ -223,11 +212,10 @@ pub fn run_with_sources<O: Into<Outcome>>(
     Ok(seen)
 }
 
-/// Both sides, the old one being the recorded CLI, which is given the
-/// sources in the names it knows (`legacy`, until core#319).
+/// Both sides, the old one being the recorded CLI.
 pub fn run(bin: &Path, home: &Path, history: &History) -> Result<Seen, String> {
-    run_with_sources(history, super::legacy::sources, |step, package, command| {
-        let mut args = vec![];
+    run_with(history, |step, package, command| {
+        let mut args = vec!["package"];
         match command {
             Command::Build => args.push("build"),
             Command::Release(how) => {

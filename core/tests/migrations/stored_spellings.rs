@@ -1,10 +1,11 @@
 // The envelope rename (core#341) and the stored IR: in memory everything has
 // the names of specification 0.17, on disk format 3 keeps the spellings it
 // was written with (`comline_core::wire::frozen`, until core#319's 3 -> 4
-// step). Three ways of looking: a store an older core wrote reads back with
+// step). Three ways of looking: a store the recorded CLI wrote reads back with
 // the new names; a fresh build writes the old spellings; and what the
 // golden files and `live_frozen` hold (every byte core writes, unchanged) is
-// theirs.
+// theirs. The recorded CLI is from after the rename (core#421), and stores the
+// same spellings as the one from before it did.
 
 use std::fs;
 
@@ -18,7 +19,7 @@ use comline_core::settings::SettingsValue;
 
 use super::corpus::{self, Built};
 
-/// The head of a committed store, `stores/format-3/<name>`, an older core's.
+/// The head of a committed store, `stores/format-3/<name>`, the recorded CLI's.
 fn stored_head(name: &str) -> (ObjectStore, Tree) {
     let dir = corpus::tests_dir().join("migrations/stores/format-3").join(name);
     let store = ObjectStore::at(&dir);
@@ -89,11 +90,11 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
-/// (a) A store the CLI of format 3 wrote, before the rename, reads back with
+/// (a) A store the CLI of format 3 wrote, in the old spellings, reads back with
 /// the new names: the package's `wire` and handshake, the envelope core froze
 /// into each protocol, `settings.annotations.envelope`.
 #[test]
-fn a_store_built_before_the_rename_reads_with_the_new_names() {
+fn a_committed_store_reads_with_the_new_names() {
     let (store, tree) = stored_head("connection");
     let config = config_of(&store, &tree);
     assert!(config.contains(&ConfigUnit::Handshake("comline.handshake@2".into())), "{config:?}");
@@ -113,10 +114,10 @@ fn a_store_built_before_the_rename_reads_with_the_new_names() {
     assert!(contains(&raw, "datagram@3") && !contains(&raw, "comline.call@3"));
 }
 
-/// (a) The guarantees and their keys an older core stored as
+/// (a) The guarantees and their keys a store holds as
 /// `EncodingAgreement` and `encoding_agreement` read as `wire_agreement`.
 #[test]
-fn a_store_built_before_the_rename_reads_its_guarantees_by_their_new_names() {
+fn a_committed_store_reads_its_guarantees_by_their_new_names() {
     let (store, tree) = stored_head("unverified");
     let (mut units, mut raw) = (vec![], vec![]);
     walk(&store, &tree, false, &mut units, &mut raw);

@@ -4,12 +4,11 @@ specification_version = 1
 
 settings = { annotations = { unverified = { allowed = true } } }
 
-handshake = "none"
-wire = { format = "json@1" framing = "datagram@3" }
+wire = { handshake = "none" format = "json@1" envelope = "comline.call@3" }
 
 unverified = {
     schema_agreement = "the gateway pins schemas by contract, and a review checks them each release"
-    encoding_agreement = "the gateway pins the encodings with its schemas"
+    wire_agreement = "the gateway pins the encodings with its schemas"
 }
 
 code_generation = {

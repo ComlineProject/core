@@ -1,6 +1,7 @@
 // The current side: the core the test is linked with builds the same history
-// in process, with what the CLI does for the same commands (`comline build`
-// is `build`, and `comline release` is a `build` and then a `release`).
+// in process, with what the CLI does for the same commands (`comline package
+// build` is `build`, and `comline package release` is a `build` and then a
+// `release`).
 // Its commits carry the real author and time, which nothing compares.
 
 use std::path::Path;

@@ -1,13 +1,12 @@
 # The core revision whose core/tests a format's scripted histories read their
-# `from` sources at, one `<format> <full commit hash>` line per format: the
-# commit that committed the format's stores (core#341). The corpus sources
-# follow core's current syntax, which an older CLI can't parse; at this
-# revision they are what the format's CLI read when the stores were written,
+# `from` sources at, one `<format> <full commit hash>` line per format: a
+# commit that has them as they were when the format's stores were written
+# (core#341). The corpus sources follow core's current syntax, which an older
+# CLI can't parse; at this revision they are what the format's CLI read,
 # so generate.sh (--check and --self-check included) reads them from git
 # there, not from the working tree. A format with no line reads the working
 # tree: its stores are being written now, from today's sources.
 #
-# Format 3's is #336, "Format 3 fixtures from the closing core": nothing in
-# the corpus changed after it until the envelope rename moved it to the new
-# wire syntax.
-3 521fbe77be3e4b323c774dac052949576f0cf396
+# Format 3's is the commit its stores were last recorded from (core#421), with
+# the sources in the names of the envelope rename (core#341).
+3 7346b8cfe54a4464a003e6e3670050944eabeaa6

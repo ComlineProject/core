@@ -5,7 +5,14 @@
 # installs `comline` at it with `cargo install --locked` and records it,
 # the core it links and the lockfile's digest in the format's PRODUCED_BY.
 #
-# Format 3's line is the CLI at core 76c34d8, format 3's closing core (core
-# master when the format 4 work was frozen for it, #318): the CLI whose
-# lockfile pins that core, and the one that wrote format 3's committed stores.
-3 901cac34a392d4d9b01950552d35c2b8b8026e66
+# A CLI with no generator built in refuses to build a package that declares a
+# language until that language's is installed. After the revision, a line names
+# the one to install, `<name> <version> <hash>`. It only has to be there: which
+# one it is changes nothing in a store.
+#
+# Format 3's line is the CLI at core e79ddc4, recorded again for core#421: the
+# one before it, at 76c34d8 (#318), missed changes that core has compared since
+# (core#400, core#401), and made pins that core no longer takes (core#390).
+# What format 4's pull request branches from is format 3's closing core, so
+# when a build writes something else by then, this is recorded once more.
+3 2e6d4a560eed98614806c9c34a61b60a42fbd15f comline/rust 0.5.0 blake3:66eaec515ba928bf2668f0f18be6f5f24f2f249e0798fc26145415fcc90ea039

@@ -37,7 +37,9 @@
 # rust-toolchain.toml names (installed with rustup when it is missing; a
 # revision without the file is an error), and runs each scripted history in
 # corpus/histories/ as real commands. A format's CLI revision is the one
-# whose lockfile pins the core that wrote that format.
+# whose lockfile pins the core that wrote that format. CLI_REV also names the
+# generator that CLI needs to build a package that declares a language, which
+# the script installs by its version and hash.
 #
 # --check installs the CLI of every format CLI_REV records, even one with no
 # committed store, which it then says has nothing to compare: a revision or a
@@ -151,6 +153,37 @@ cli_binary() {
   echo "$root/bin/comline"
 }
 
+# The generator CLI_REV records for the format, `<name> <version> <hash>`, if
+# it does.
+generator_of() {
+  recorded | awk -v f="$1" '$1 == f && NF > 2 { print $3, $4, $5 }'
+}
+
+# The directory of the components the format's CLI builds with, where the
+# generator CLI_REV records is installed, once. It is a directory of its own,
+# and not the user's, so that no other installed generator is used.
+components_of() {
+  local format="$1" name version hash dir bin
+  read -r name version hash <<< "$(generator_of "$format")"
+  if [[ -z "$name" ]]; then
+    mkdir -p "$scratch/no-components"
+    echo "$scratch/no-components"
+    return
+  fi
+  [[ "$hash" =~ ^blake3:[0-9a-f]{64}$ ]] || die "CLI_REV: '$hash' is not the hash of a generator"
+  dir="$cache/components-${hash#blake3:}"
+  if [[ ! -d "$dir" ]]; then
+    bin="$(cli_binary "$format")"
+    rm -rf "$dir.partial"
+    mkdir -p "$dir.partial" "$scratch/home"
+    HOME="$scratch/home" COMLINE_COMPONENTS="$dir.partial" \
+      "$bin" --plain component add "$name" --version "$version" --hash "$hash" >&2 \
+      || die "$name $version can't be installed"
+    mv "$dir.partial" "$dir"
+  fi
+  echo "$dir"
+}
+
 # The core revision a binary links: `comline --version` says.
 core_rev() {
   "$1" --version | sed -n 's/^core-rev: //p'
@@ -226,6 +259,7 @@ run_history() {
   # Everything a build reads from outside the sources, fixed.
   local -a fixed_env=(
     USER=comline-fixtures HOME="$scratch/home" LC_ALL=C TZ=UTC NO_COLOR=1
+    COMLINE_COMPONENTS="$components"
   )
   comline() {
     step=$((step + 1))
@@ -261,11 +295,11 @@ run_history() {
         done < <(find "$dir/$arg" -name config.idp -type f | sort)
         ;;
       remove) inside "$arg"; rm -rf "${work:?}/$arg" ;;
-      build) comline build ;;
-      release) comline release --yes ${arg:+"$arg"} ${rest:+$rest} ;;
+      build) comline package build ;;
+      release) comline package release --yes ${arg:+"$arg"} ${rest:+$rest} ;;
       mark) cp "$work/$package/.comline/refs/heads/main" "$marks/$arg" ;;
       rewind) cp "$marks/$arg" "$work/$package/.comline/refs/heads/main" ;;
-      reconcile) comline build --reconcile "$(tr -d '[:space:]' < "$marks/$arg")" ;;
+      reconcile) comline package build --reconcile "$(tr -d '[:space:]' < "$marks/$arg")" ;;
       *) die "history $name: unknown action '$verb'" ;;
     esac
   done < "$dir/history"
@@ -342,7 +376,7 @@ pin_of() {
   mkdir -p "$scratch/home"
   start_tree "$dir" "$work"
   if ! env -u USERNAME -u LOGNAME USER=comline-fixtures HOME="$scratch/home" LC_ALL=C TZ=UTC NO_COLOR=1 \
-    SOURCE_DATE_EPOCH="$epoch_start" "$bin" --plain --path "$work/$dependant" deps pin "$dep" > "$log" 2>&1; then
+    COMLINE_COMPONENTS="$components" SOURCE_DATE_EPOCH="$epoch_start" "$bin" --plain --path "$work/$dependant" deps pin "$dep" > "$log" 2>&1; then
     echo "history $name: comline deps pin $dep (in $dependant) failed:" >&2
     cat "$log" >&2
     exit 1
@@ -360,6 +394,7 @@ write_pins() {
   local format="$1" out="$2" scratch="$3"; shift 3
   local bin dir name config dependant dep path hash pin lines="$scratch/pins.tsv"
   bin="$(cli_binary "$format")"
+  components="$(components_of "$format")"
   use_sources_of "$format"
   : > "$lines"
   for dir in "$@"; do
@@ -401,6 +436,7 @@ generate_into() {
   local format="$1" out="$2" scratch="$3"; shift 3
   local bin dir
   bin="$(cli_binary "$format")"
+  components="$(components_of "$format")"
   use_sources_of "$format"
   mkdir -p "$out"
   for dir in "$@"; do
@@ -473,6 +509,8 @@ case "$mode" in
       echo "core-rev: $(core_rev "$bin")"
       echo "cli-lock-sha256: $(sha256 "$cache/cli-$rev/Cargo.lock")"
       echo "toolchain: $(cat "$cache/cli-$rev/TOOLCHAIN")"
+      generator="$(generator_of "$format")"
+      [[ -z "$generator" ]] || echo "generator: $generator"
       echo "command: core/tests/migrations/fixtures/generate.sh --format $format"
     } > "$scratch/out/PRODUCED_BY"
     mkdir -p "$stores"
