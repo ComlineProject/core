@@ -1,5 +1,6 @@
 use super::value::{SettingsDict, SettingsValue};
 
+
 /// Two dotted settings keys in the same block that can't coexist: either
 /// one path is used as both a leaf and a nested group (`a.b = true` and
 /// `a.b.c = 1`), or the exact same leaf path is written twice.
@@ -7,6 +8,7 @@ use super::value::{SettingsDict, SettingsValue};
 pub struct DesugarConflict {
     /// The path already committed to one shape, as written.
     pub existing_path: String,
+
     /// The path that conflicts with it, as written.
     pub conflicting_path: String,
 }
@@ -25,6 +27,7 @@ pub fn desugar(
             conflicts.push(c);
         }
     }
+
     if conflicts.is_empty() {
         Ok(root)
     } else {
@@ -43,6 +46,7 @@ pub fn desugar_lenient(entries: &[(Vec<String>, SettingsValue)]) -> SettingsDict
     for (path, value) in entries {
         let _ = insert_path(&mut root, path, value.clone());
     }
+
     root
 }
 
@@ -73,6 +77,7 @@ fn insert_path(
                 .0
                 .entry(first.clone())
                 .or_insert_with(|| SettingsValue::Dict(SettingsDict::new()));
+            
             match entry {
                 SettingsValue::Dict(sub) => insert_path(sub, rest, value).map_err(|c| {
                     DesugarConflict {
@@ -88,6 +93,7 @@ fn insert_path(
         }
     }
 }
+
 
 #[cfg(test)]
 mod tests {

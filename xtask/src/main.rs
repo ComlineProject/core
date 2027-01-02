@@ -1,9 +1,12 @@
 //! `cargo xtask <task>`: the repository's own checks (core#268, step 1.2).
 
+//
 use std::process::ExitCode;
 
+//
 use xtask::repo::Repo;
 use xtask::{bump, seal};
+
 
 const USAGE: &str = "\
 usage: cargo xtask <task>
@@ -26,6 +29,7 @@ fn main() -> ExitCode {
         Some("seal-format") => seal_format(&repo, &args),
         _ => Err(USAGE.to_string()),
     };
+    
     match result {
         Ok(code) => code,
         Err(message) => {
@@ -52,10 +56,13 @@ fn report(what: &str, problems: Vec<String>) -> ExitCode {
         println!("{what}: ok");
         return ExitCode::SUCCESS;
     }
+    
     for problem in &problems {
         eprintln!("error: {problem}");
     }
+    
     eprintln!("{what}: {} problem(s)", problems.len());
+    
     ExitCode::FAILURE
 }
 
@@ -65,7 +72,9 @@ fn seal_format(repo: &Repo, args: &[String]) -> Result<ExitCode, String> {
         .and_then(|n| n.parse().ok())
         .ok_or("seal-format needs a format number")?;
     let why = flag(args, "--why")?.ok_or("a seal is moved with a reason: `--why <text>`")?;
+    
     seal::seal(repo, format, &why)?;
     println!("sealed format {format}");
+
     Ok(ExitCode::SUCCESS)
 }

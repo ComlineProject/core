@@ -67,6 +67,7 @@
 //! the version itself, and an identity only the release that fixed it, so
 //! both are computed on demand.
 
+//
 mod identities;
 
 // Standard Uses
@@ -95,12 +96,14 @@ use crate::schema::ir::frozen::unit::{max_depth, property, schema_namespace, Con
 use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
 use crate::schema::ir::unverified::WireEntries;
+use crate::wire::frozen::{freeze_kind, freeze_name};
 use identities::{identify, protocol_identity, Calls};
 
 // External Uses
 use comline_catalog::fact;
 use eyre::{bail, Result};
 use serde_derive::{Deserialize, Serialize};
+
 
 /// The root tree entry holding a version's [`History`].
 pub const FACTS_ENTRY: &str = "facts";
@@ -113,10 +116,12 @@ pub struct History {
     pub protocols: Vec<ProtocolHistory>,
     /// Protocol numbers the package has had and no protocol holds now,
     /// by number: never assigned again.
+    
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<Retired>,
     /// Whether the numbers were assigned. `false` in a history stored
     /// before there were any: they're computed when it's read.
+    
     #[serde(default)]
     pub numbered: bool,
 }
@@ -127,16 +132,21 @@ pub struct ProtocolHistory {
     /// Its qualified path, `namespace::Protocol`: protocols of the same name
     /// in two schemas are two protocols.
     pub path: String,
+
     /// The release at which it last broke.
     pub line: String,
+    
     /// Its wire number, unique in the package.
     #[serde(default)]
     pub number: u16,
+    
     /// In wire (declaration) order.
     pub functions: Vec<FunctionHistory>,
+    
     /// Function numbers it has had and no function holds now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<Retired>,
+    
     /// The format, envelope and handshake it used, resolved when this version
     /// was built, so a later change to core's defaults can't change what this
     /// version is read as. Empty in a history stored before they were
@@ -150,7 +160,9 @@ pub struct ProtocolHistory {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionHistory {
     pub name: String,
+    
     pub since: String,
+
     /// Its wire number, unique in its protocol.
     #[serde(default)]
     pub number: u16,
@@ -160,6 +172,7 @@ pub struct FunctionHistory {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retired {
     pub number: u16,
+    
     /// The protocol's path, or the function's name.
     pub name: String,
 }
@@ -169,12 +182,16 @@ pub struct Retired {
 pub struct PackageFacts {
     /// `id` in `config.idp`; `None` for a version built without one.
     pub id: Option<String>,
+    
     /// The version these are the facts of.
     pub version: String,
+    
     /// The package's own protocols, in schema and declaration order.
     pub protocols: Vec<ProtocolFacts>,
+    
     /// Every wire entry the protocols use, by kind then name.
     pub wire_entries: Vec<WireEntryFacts>,
+    
     /// The named connection sets of a compiled package, by name. Empty for one
     /// without `@connection`, and for a stored version, which doesn't record
     /// them (core#302): there it doesn't mean that it had none.
@@ -187,11 +204,13 @@ pub struct PackageFacts {
 pub struct ConnectionSetFacts {
     /// Its name in `@connection`.
     pub name: String,
+    
     /// The protocols in it, in schema and declaration order, as they are on the
     /// set's wire. A protocol's path, line, number and identity are those it has
     /// among the package's, and so are its functions' names, numbers and "since";
     /// its shape hash, its functions' identities and its additions may not be.
     pub protocols: Vec<ProtocolFacts>,
+    
     /// Every wire entry of the set, by kind then name.
     pub wire_entries: Vec<WireEntryFacts>,
 }
@@ -200,19 +219,25 @@ pub struct ConnectionSetFacts {
 pub struct ProtocolFacts {
     /// `namespace::Protocol`: what the facts are keyed by.
     pub path: String,
+    
     /// The schema it's declared in.
     pub namespace: String,
     pub name: String,
     pub line: String,
+    
     /// Its wire number, unique in the package.
     pub number: u16,
+    
     /// What the number stands for: blake3, hex, of the path it was first
     /// released under. Two versions that give the number to one protocol
     /// have the same, whatever it's called in each.
     pub identity: String,
+    
     /// blake3, hex, of the protocol's canonical wire shape ([`shape_hash`]).
     pub shape_hash: String,
+    
     pub functions: Vec<FunctionFacts>,
+    
     /// What its functions' calls carry that they didn't as of the release that
     /// fixed each function's identity, by path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -223,10 +248,13 @@ pub struct ProtocolFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionFacts {
     pub name: String,
+    
     /// The release it first appeared in.
     pub since: String,
+    
     /// Its wire number, unique in its protocol.
     pub number: u16,
+    
     /// What the number stands for: blake3, hex, of the function's name and
     /// what its calls carry, as of the release that fixed it. In two versions
     /// that have the protocol at one line, a number with another identity is
@@ -242,13 +270,16 @@ pub struct FunctionFacts {
 pub struct AdditionFacts {
     /// The path of the enum or the error.
     pub path: String,
+    
     /// The same in every version of the package that has the protocol at this
     /// line, whatever the path is there: blake3, hex, of the path the enum had
     /// when a release first carried it, or of `error` and the ordinal.
     pub place: String,
+    
     /// The numbers of the functions whose calls carry it, ascending. Only those
     /// a release had: any other's identity covers all it carries.
     pub functions: Vec<u16>,
+    
     /// Ascending by number.
     pub added: Vec<AddedFacts>,
 }
@@ -258,8 +289,10 @@ pub struct AdditionFacts {
 pub struct AddedFacts {
     /// The variant's or the error's name.
     pub name: String,
+    
     /// The variant's position, or the error's ordinal.
     pub number: u32,
+    
     /// What the number stands for: blake3, hex, of the variant's name, or of
     /// the error's and what it holds, as first released.
     pub identity: String,
@@ -295,13 +328,16 @@ mod stored_wire_facts {
 pub struct WireEntryFacts {
     /// `format`, `envelope` or `handshake`.
     pub kind: String,
+    
     /// The canonical name (`comline.packed@1`, `comline.call@2`, `comline.handshake@1`).
     pub name: String,
+    
     /// Its parameters that aren't at their default: an envelope's
     /// `{ name = ..., k = v }` entries other than `name`, and a handshake's wire
     /// parameters (its policies are each end's own, so two ends differing in
     /// them still agree). Plus `profile`: a declared wire entry's profile hash.
     pub params: BTreeMap<String, String>,
+    
     /// blake3, hex, of the CBOR of `(kind, name, params)`.
     pub param_hash: String,
 }
@@ -311,11 +347,14 @@ pub struct WireEntryFacts {
 /// A version's stored history, if its tree has one.
 pub fn read_history(store: &ObjectStore, tree: &Tree) -> Result<Option<History>> {
     crate::package::build::cas::entries::require_known(store, tree)?;
+    
     let Some(entry) = tree.entries.iter().find(|e| e.name == FACTS_ENTRY && e.mode == EntryMode::Blob)
     else {
         return Ok(None);
     };
+    
     let blob = Blob::from_bytes(&store.read(&entry.hash)?)?;
+    
     Ok(Some(from_cbor(&blob.content)?))
 }
 
@@ -332,7 +371,9 @@ pub fn without_facts(tree: &Tree) -> Tree {
 /// `tree` with `history` as its [`FACTS_ENTRY`], replacing any it had.
 pub fn with_facts(store: &ObjectStore, tree: &Tree, history: &History) -> Result<Tree> {
     let mut tree = without_facts(tree);
+    
     tree.add_entry(EntryMode::Blob, FACTS_ENTRY.to_string(), write_history(store, history)?);
+    
     Ok(tree)
 }
 
@@ -349,6 +390,7 @@ pub fn release_of(version: &str) -> String {
 pub fn history_of_commit(store: &ObjectStore, hash: &Hash) -> Result<History> {
     let commit = Commit::from_bytes(&store.read(hash)?)?;
     let tree = Tree::from_bytes(&store.read(&commit.tree)?)?;
+    
     stored_or(store, &tree, || compute_history_of_commit(store, &commit, &tree))
 }
 
@@ -394,6 +436,7 @@ pub fn compute_history_of_commit(store: &ObjectStore, commit: &Commit, tree: &Tr
         }
         None => None,
     };
+
     history(store, previous.as_ref().map(|(h, t)| (h, t)), tree, &release_of(&commit.version))
 }
 
@@ -410,9 +453,11 @@ pub fn history(
         return first_history(&new, target);
     };
     let old = Loaded::of(store, old_tree)?;
+    
     let comparison = compare(store, old_tree, tree)?;
     let dependency_breaking: Vec<_> =
         comparison.dependency_changes.iter().flat_map(|d| &d.changes.breaking_changes).collect();
+    
     // The package's handshake isn't compared here: core freezes it into
     // every protocol it reaches (where it isn't `comline.handshake@1`, what an absent
     // one means), so each protocol's own diff sees it, read as it was built.
@@ -422,6 +467,7 @@ pub fn history(
 
     let every: Vec<&[Vec<FrozenUnit>]> = old.all().chain(new.all()).collect();
     let names = Names::of((&old.own, &old.dependencies), (&new.own, &new.dependencies));
+    
     // Renames keep a protocol's history: a namespace or a protocol renamed
     // is the same protocol under another path.
     let namespace_renames: Vec<(&str, &str)> = comparison
@@ -433,6 +479,7 @@ pub fn history(
             _ => None,
         })
         .collect();
+    
     let protocol_renames: Vec<(&str, &str)> = comparison
         .schema_changes
         .breaking_changes
@@ -506,8 +553,10 @@ pub fn history(
         });
         earliers.push(earlier);
     }
+    
     let mut history = History { protocols, retired: vec![], numbered: false };
     number(&mut history, Some(before), &earliers, &new)?;
+    
     Ok(history)
 }
 
@@ -528,6 +577,7 @@ fn unnumbered_history(new: &Loaded, target: &str) -> History {
             wire_entries: wire_in_play(parameters, &new.configs),
         })
         .collect();
+    
     History { protocols, retired: vec![], numbered: false }
 }
 
@@ -536,7 +586,9 @@ fn unnumbered_history(new: &Loaded, target: &str) -> History {
 fn first_history(new: &Loaded, target: &str) -> Result<History> {
     let mut history = unnumbered_history(new, target);
     let earliers = vec![None; history.protocols.len()];
+    
     number(&mut history, None, &earliers, new)?;
+    
     Ok(history)
 }
 
@@ -545,15 +597,15 @@ fn first_history(new: &Loaded, target: &str) -> Result<History> {
 /// A history's numbers as [`WireFacts::numbers`] keys them.
 pub fn number_map(history: &History) -> BTreeMap<String, u16> {
     let mut numbers = BTreeMap::new();
-    if !history.numbered {
-        return numbers;
-    }
+    if !history.numbered { return numbers; }
+
     for p in &history.protocols {
         numbers.insert(p.path.clone(), p.number);
         for f in &p.functions {
             numbers.insert(format!("{}.{}", p.path, f.name), f.number);
         }
     }
+    
     numbers
 }
 
@@ -568,38 +620,47 @@ fn number(
     new: &Loaded,
 ) -> Result<()> {
     let declared = new.protocols();
+    
     let mut items = vec![];
     for (d, earlier) in declared.iter().zip(earliers) {
         let path = protocol_path(d.namespace, d.name);
         let explicit = explicit_id(d.parameters, &format!("protocol `{path}`"))?;
         items.push(Item { name: path, earlier: earlier.map(|e| e.path.clone()), explicit });
     }
+
     let (released, retired): (Vec<(String, u16)>, &[Retired]) = match before {
         Some(b) => (b.protocols.iter().map(|p| (p.path.clone(), p.number)).collect(), &b.retired),
         None => (vec![], &[]),
     };
+    
     let (numbers, retired) = number_scope("protocol", "the package", &released, retired, &items)?;
     history.retired = retired;
 
     for (((p, d), earlier), number) in history.protocols.iter_mut().zip(&declared).zip(earliers).zip(numbers) {
         p.number = number;
+        
         let mut items = vec![];
         for (f, parameters) in &d.functions {
             let explicit = explicit_id(parameters, &format!("function `{}.{f}`", p.path))?;
             items.push(Item { name: f.to_string(), earlier: Some(f.to_string()), explicit });
         }
+        
         let (released, retired): (Vec<(String, u16)>, &[Retired]) = match earlier {
             Some(e) => (e.functions.iter().map(|f| (f.name.clone(), f.number)).collect(), &e.retired),
             None => (vec![], &[]),
         };
+        
         let scope = format!("protocol `{}`", p.path);
         let (numbers, retired) = number_scope("function", &scope, &released, retired, &items)?;
         for (f, n) in p.functions.iter_mut().zip(numbers) {
             f.number = n;
         }
+        
         p.retired = retired;
     }
+
     history.numbered = true;
+    
     Ok(())
 }
 
@@ -652,6 +713,7 @@ fn number_scope(
                 item.name
             );
         }
+
         if let Some(was) = owner.get(&id) {
             if *was != item.name && item.earlier.as_deref() != Some(*was) {
                 bail!(
@@ -670,11 +732,13 @@ fn number_scope(
             numbers[i] = Some(id);
             continue;
         }
+
         let kept = item
             .earlier
             .as_ref()
             .and_then(|e| released.iter().find(|(name, _)| name == e))
             .map(|(_, n)| *n);
+        
         if let Some(n) = kept.filter(|n| !used.contains_key(n)) {
             numbers[i] = Some(n);
             used.insert(n, &item.name);
@@ -683,15 +747,16 @@ fn number_scope(
 
     let mut next: u32 = owner.keys().next_back().map_or(0, |n| u32::from(*n) + 1);
     for (i, item) in items.iter().enumerate() {
-        if numbers[i].is_some() {
-            continue;
-        }
+        if numbers[i].is_some() { continue; }
+
         while next <= u32::from(u16::MAX) && used.contains_key(&(next as u16)) {
             next += 1;
         }
+
         if next > u32::from(u16::MAX) {
             bail!("no {what} number is left for `{}` in {scope}: all 65536 have been used", item.name);
         }
+        
         numbers[i] = Some(next as u16);
         used.insert(next as u16, &item.name);
         next += 1;
@@ -702,6 +767,7 @@ fn number_scope(
         .filter(|(n, _)| !used.contains_key(n))
         .map(|(n, name)| Retired { number: *n, name: name.to_string() })
         .collect();
+    
     Ok((numbers.into_iter().map(|n| n.expect("numbered")).collect(), retired))
 }
 
@@ -709,17 +775,21 @@ fn number_scope(
 fn explicit_id(parameters: &[FrozenUnit], what: &str) -> Result<Option<u16>> {
     for p in parameters {
         let FrozenUnit::Property { name, value } = p else { continue };
-        if name != "id" {
-            continue;
-        }
+        if name != "id" { continue; }
+
         return match value {
             ConfigValue::Integer(n) => match u16::try_from(*n) {
                 Ok(n) => Ok(Some(n)),
-                Err(_) => bail!("`@id = {n}` on {what}: an id is a u16, from 0 to 65535"),
+                Err(_) => {
+                    bail!("`@id = {n}` on {what}: an id is a u16, from 0 to 65535");
+                }
             },
-            other => bail!("`@id` on {what} is {other:?}: an id is an integer, from 0 to 65535"),
+            other => {
+                bail!("`@id` on {what} is {other:?}: an id is an integer, from 0 to 65535");
+            }
         };
     }
+    
     Ok(None)
 }
 
@@ -902,19 +972,24 @@ impl Loaded {
 pub fn facts(project_path: &Path, version: Option<&str>) -> Result<PackageFacts> {
     // Read-only, and refuses a store in another format without touching it.
     ensure_compatible_store(project_path)?;
+    
     if !ref_exists(project_path, REF_HEAD_MAIN_FILENAME) {
         bail!("nothing built yet: run `comline package build` first");
     }
     let store = ObjectStore::new(project_path);
     let mut hash = read_ref(project_path, REF_HEAD_MAIN_FILENAME)?;
+
     loop {
         let commit = Commit::from_bytes(&store.read(&hash)?)?;
         if version.map_or(true, |v| v == commit.version) {
             return facts_of_commit(&store, &hash);
         }
+
         match commit.parents.first() {
             Some(parent) => hash = *parent,
-            None => bail!("no version {} in the package's history", version.unwrap_or_default()),
+            None => {
+                bail!("no version {} in the package's history", version.unwrap_or_default());
+            }
         }
     }
 }
@@ -931,9 +1006,11 @@ fn facts_of_commit_with(store: &ObjectStore, hash: &Hash, sets: &[ConnectionSet]
     let history = history_of_commit(store, hash)?;
     let loaded = Loaded::of(store, &tree)?;
     let mut facts = assemble(&loaded, &history, &commit.version, sets);
+    
     if let Some(parent) = commit.parents.first() {
         identify(store, *parent, &loaded, &history, &mut facts)?;
     }
+
     Ok(facts)
 }
 
@@ -950,6 +1027,7 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
     use crate::package::build::cas::reconcile::{plan, read_heads, Heads};
 
     ensure_compatible_store(project_path)?;
+    
     let sets = sets_of(context);
     let store = ObjectStore::scratch(project_path);
     let tree = working_tree(context, &store)?;
@@ -958,6 +1036,7 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
         let history = history(&store, None, &tree, &release_of(&version))?;
         return Ok(assemble(&Loaded::of(&store, &tree)?, &history, &version, &sets));
     }
+
     // After a Git merge, from the head the reconciling build would continue.
     let parent = match read_heads(project_path)? {
         Heads::One(head) => head,
@@ -965,13 +1044,17 @@ pub fn facts_of_working_tree(project_path: &Path, context: &ProjectContext) -> R
     };
     let parent_commit = Commit::from_bytes(&store.read(&parent)?)?;
     let parent_tree = Tree::from_bytes(&store.read(&parent_commit.tree)?)?;
+    
     if tree.hash()? == without_facts(&parent_tree).hash()? {
         return facts_of_commit_with(&store, &parent, &sets);
     }
+    
     let NextBuild { version, history, .. } = next_build(&store, parent, &tree)?;
     let loaded = Loaded::of(&store, &tree)?;
     let mut facts = assemble(&loaded, &history, &version.to_string(), &sets);
+    
     identify(&store, parent, &loaded, &history, &mut facts)?;
+    
     Ok(facts)
 }
 
@@ -1017,13 +1100,16 @@ fn assemble(loaded: &Loaded, history: &History, version: &str, sets: &[Connectio
     let index = Index::of(loaded);
     let mut package = OnAWire::default();
     let mut on_sets: Vec<OnAWire> = sets.iter().map(|_| OnAWire::default()).collect();
+
     for units in &loaded.own {
         let namespace = schema_namespace(units).unwrap_or("");
         for unit in units {
             let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
             let path = protocol_path(namespace, name);
             let h = history.protocols.iter().find(|p| p.path == path);
+            
             package.add(unit, namespace, &index, h, wire_entries_of(h, parameters, &loaded.configs));
+            
             for (set, on_set) in sets.iter().zip(&mut on_sets) {
                 let Some(member) = set.members.iter().find(|m| m.name == *name && m.namespace.join("::") == namespace)
                 else {
@@ -1033,6 +1119,7 @@ fn assemble(loaded: &Loaded, history: &History, version: &str, sets: &[Connectio
             }
         }
     }
+
     let connection_sets = sets
         .iter()
         .zip(on_sets)
@@ -1042,6 +1129,7 @@ fn assemble(loaded: &Loaded, history: &History, version: &str, sets: &[Connectio
             wire_entries: on_set.wire_entries.into_values().collect(),
         })
         .collect();
+    
     PackageFacts {
         id: crate::package::config::ir::frozen::package_id(&loaded.configs.own).map(str::to_string),
         version: version.to_string(),
@@ -1055,6 +1143,7 @@ fn assemble(loaded: &Loaded, history: &History, version: &str, sets: &[Connectio
 #[derive(Default)]
 struct OnAWire {
     protocols: Vec<ProtocolFacts>,
+    
     /// Ordered by their stored spellings, so the facts list them in the order
     /// they had before the rename (`crate::wire::frozen`).
     wire_entries: BTreeMap<(String, String, String), WireEntryFacts>,
@@ -1071,8 +1160,6 @@ impl OnAWire {
         history: Option<&ProtocolHistory>,
         in_play: Vec<WireEntryFacts>,
     ) {
-        use crate::wire::frozen::{freeze_kind, freeze_name};
-
         if let (Some(h), FrozenUnit::Protocol(unit_items::Protocol { name, .. })) = (history, protocol) {
             let calls = Calls::new(protocol, namespace, index, Order::of(&in_play));
             self.protocols.push(ProtocolFacts {
@@ -1131,6 +1218,7 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
     let (envelope, envelope_params) = frozen_envelope(parameters)
         .unwrap_or_else(|| (wire_envelope.unwrap_or(IMPLICIT_ENVELOPE).to_string(), BTreeMap::new()));
+    
     // Where the envelope may be declared out of sight, the format it implies
     // isn't known either: core's default stands in for the name, and the
     // fact says it's a guess.
@@ -1141,6 +1229,7 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
             None => (crate::schema::ir::unverified::default_format(&envelope, &wire_entries).to_string(), true),
         },
     };
+    
     wire_entry_facts((format, format_guessed), (envelope, envelope_params), &HandshakeValue::of_protocol(parameters), &wire_entries)
 }
 
@@ -1237,8 +1326,8 @@ impl WireEntryFacts {
 /// parameters, in their stored spellings ([`crate::wire::frozen`]), so the
 /// hash of a name is the one recorded before the rename.
 pub fn wire_facts(kind: &str, name: &str, params: BTreeMap<String, String>) -> WireEntryFacts {
-    use crate::wire::frozen::{freeze_kind, freeze_name};
     let bytes = to_cbor(&(freeze_kind(kind), freeze_name(name), &params)).expect("CBOR of strings");
+
     WireEntryFacts {
         kind: kind.to_string(),
         name: name.to_string(),
@@ -1621,12 +1710,11 @@ fn shape_hash_with(
     history: &ProtocolHistory,
     order: &Order,
 ) -> String {
-    use crate::wire::frozen::{freeze_kind, freeze_name};
-
     let mut functions: Vec<&unit_items::Function> = functions_of(protocol).collect();
     if !order.calls {
         functions.sort_by_key(|f| f.name.as_str());
     }
+
     let mut builder = Builder::new(index, namespace, order);
     let functions = functions
         .into_iter()
@@ -1635,6 +1723,7 @@ fn shape_hash_with(
             Function { number: numbered.map(|f| f.number), ..builder.function(function) }
         })
         .collect();
+    
     let shape = Shape {
         number: order.by_id.then_some(history.number),
         wire_entries: wire_entries
@@ -1644,6 +1733,7 @@ fn shape_hash_with(
         functions,
         declared: builder.declared(),
     };
+
     blake3::hash(&to_cbor(&shape).expect("CBOR of a shape")).to_hex().to_string()
 }
 

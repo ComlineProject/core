@@ -107,7 +107,7 @@ fn require_config_path(package_path: &Path) -> Result<std::path::PathBuf> {
             "Package at '{}' has no configuration file '{}'",
             package_path.display(),
             config_name
-        )
+        );
     }
 
     Ok(config_path)
@@ -260,7 +260,7 @@ fn glob_schema_sources(package_path: &Path) -> Result<Vec<(Vec<String>, String)>
             bail!(
                 "Expected a schema file but got a directory at '{}'",
                 schema_path.display()
-            )
+            );
         }
 
         let namespace = crate::package::layout::namespace_for_schema_path(
@@ -360,15 +360,14 @@ fn declared_dependencies(context: &ProjectContext) -> Result<Vec<String>> {
 /// built with its imports taken on trust.
 fn reject_unresolvable_dependencies(context: &ProjectContext) -> Result<()> {
     let declared = declared_dependencies(context)?;
-    if declared.is_empty() {
-        return Ok(());
-    }
+    if declared.is_empty() { return Ok(()); }
+
     bail!(
         "this package declares dependencies ({}), but this build of comline-core doesn't have \
          the `deps` feature, so it can't resolve them or check what the package imports from them\n  \
          help: build with the `deps` feature",
         declared.join(", ")
-    )
+    );
 }
 
 #[cfg(feature = "compiler")]
@@ -391,12 +390,14 @@ fn reject_shadowing_namespaces(
         } else {
             continue;
         };
+
         bail!(
             "schema '{}.{SCHEMA_EXTENSION}' is named like {what}\n  help: rename the module '{first}': \
              under that name its imports wouldn't be checked, and its protocols wouldn't count as this package's",
             namespace.join("/"),
-        )
+        );
     }
+
     Ok(())
 }
 
@@ -446,7 +447,7 @@ pub(crate) fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<S
             bail!(
                 "schema '{name}' uses the reserved name '{segment}'\n  help: {}",
                 reason.help(),
-            )
+            );
         }
 
         let mut codemap = crate::utils::codemap::CodeMap::new();
@@ -460,7 +461,7 @@ pub(crate) fn add_schema_sources(context: &mut ProjectContext, schemas: &[(Vec<S
             }
             Err(diagnostics) => {
                 let rendered = crate::diagnostics::render_each(&diagnostics, &name, source);
-                bail!("Failed to parse schema '{}':\n\n{}", name, rendered.join("\n"))
+                bail!("Failed to parse schema '{}':\n\n{}", name, rendered.join("\n"));
             }
         }
     }

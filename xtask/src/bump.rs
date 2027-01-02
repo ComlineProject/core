@@ -2,11 +2,13 @@
 //!
 //! - Always: the current format has its directory with the four files, and
 //!   the seals hold.
+//! 
 //! - A bump of `CURRENT_IR_FORMAT_VERSION` (against the merge base) is one
 //!   format at a time, and comes with the new format's directory including
 //!   its step (`step.rs`, with `UNKNOWN`, `up` and `down`), the previous
 //!   format's seal, and a fixture for every ledger row of the previous
 //!   format.
+//! 
 //! - Without a bump, a move of the golden fresh-build hashes
 //!   (`core/tests/migrations/expected/`) needs a new ledger row, and a ledger
 //!   row needs `SCHEMA.md` and the frozen copy changed in the same change. A
@@ -15,10 +17,13 @@
 //!   leaves `core/src/` and `core/formats/` alone: recorded from a changed
 //!   core, it would prove nothing.
 
+//
 use std::path::Path;
 
+//
 use crate::repo::{current_format_in, Repo, EXPECTED, FORMAT_FILES, STAMP_FILE};
 use crate::seal;
+
 
 /// What the step of a bump has to define, as it appears in `step.rs`.
 const STEP_PARTS: [(&str, &str); 3] = [
@@ -83,12 +88,14 @@ pub fn check(repo: &Repo, base: Option<&str>) -> Result<Vec<String>, String> {
     let Some(base) = base else {
         return Ok(problems);
     };
+    
     let merge_base = repo.git(&["merge-base", base, "HEAD"])?.trim().to_string();
     let before = current_format_in(
         &repo
             .file_at(&merge_base, STAMP_FILE)
             .ok_or_else(|| format!("{STAMP_FILE} doesn't exist at {base}"))?,
     )?;
+    
     if current < before {
         problems.push(format!(
             "CURRENT_IR_FORMAT_VERSION went down, from {before} to {current}"
@@ -98,6 +105,7 @@ pub fn check(repo: &Repo, base: Option<&str>) -> Result<Vec<String>, String> {
     } else {
         problems.extend(no_bump(repo, &merge_base, current)?);
     }
+
     Ok(problems)
 }
 
@@ -108,6 +116,7 @@ fn bump(repo: &Repo, before: u32, current: u32) -> Result<Vec<String>, String> {
         problems.push(format!(
             "CURRENT_IR_FORMAT_VERSION went from {before} to {current}: a change moves one format, with a step each"
         ));
+        
         return Ok(problems);
     }
 

@@ -1,15 +1,19 @@
 //! Where things are in the repository, and reading them.
 
+//
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The file that holds `CURRENT_IR_FORMAT_VERSION`.
 pub const STAMP_FILE: &str = "core/src/package/build/cas/object_store.rs";
+
 /// The frozen formats' crate.
 pub const FORMATS: &str = "core/formats";
+
 /// The seals.
 pub const MANIFEST: &str = "core/formats/MANIFEST";
+
 /// The golden fresh-build hashes of the fixture packages.
 pub const EXPECTED: &str = "core/tests/migrations/expected";
 
@@ -99,6 +103,7 @@ pub fn current_format_in(source: &str) -> Result<u32, String> {
         .and_then(|v| v.trim().trim_end_matches(';').trim().parse().ok())
         .ok_or_else(|| format!("can't read a number from `{}`", line.trim()))
 }
+
 
 #[cfg(test)]
 mod tests {

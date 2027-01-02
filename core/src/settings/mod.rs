@@ -12,6 +12,7 @@
 //! types for real. `defaults` holds the one built-in policy a package
 //! gets when it writes no `settings` at all.
 
+//
 pub mod catalog;
 pub mod defaults;
 pub mod desugar;
@@ -21,4 +22,5 @@ pub mod keys;
 pub mod merge;
 pub mod value;
 
+//
 pub use value::{SettingsDict, SettingsSpans, SettingsValue};

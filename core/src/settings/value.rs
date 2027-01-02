@@ -1,6 +1,9 @@
+//
 use std::collections::BTreeMap;
 
+//
 use serde_derive::{Deserialize, Serialize};
+
 
 /// A leaf value or nested dictionary inside a `settings` block, after
 /// dotted-key desugaring (see [`super::desugar`]). `Bool`/`Integer`/`Str`
@@ -15,6 +18,23 @@ pub enum SettingsValue {
     Str(String),
     Identifier(String),
     Dict(SettingsDict),
+}
+
+impl SettingsValue {
+    /// This value's syntactic form, for [`crate::config_value::check`].
+    /// The bridge from this surface's own value enum onto the shared
+    /// vocabulary - `Identifier` is a bare word (`mode = replace`), `Str`
+    /// is a quoted one, and the two must stay distinguishable.
+    pub fn form(&self) -> crate::config_value::ValueForm<'_> {
+        use crate::config_value::ValueForm;
+        match self {
+            SettingsValue::Bool(b) => ValueForm::Bool(*b),
+            SettingsValue::Integer(i) => ValueForm::Integer(*i),
+            SettingsValue::Str(s) => ValueForm::Str(s),
+            SettingsValue::Identifier(id) => ValueForm::Name(id),
+            SettingsValue::Dict(_) => ValueForm::Dict,
+        }
+    }
 }
 
 impl std::fmt::Display for SettingsValue {
@@ -35,6 +55,7 @@ impl std::fmt::Display for SettingsValue {
     }
 }
 
+
 /// A `BTreeMap`, not a `HashMap`: this tree is serialized into CAS blobs,
 /// and deterministic iteration order is load-bearing for content-addressing
 /// (a `HashMap`'s iteration order isn't stable across runs, which would
@@ -42,43 +63,6 @@ impl std::fmt::Display for SettingsValue {
 /// next).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SettingsDict(pub BTreeMap<String, SettingsValue>);
-
-/// Per-leaf origin span for one `settings` block, keyed by the same dotted
-/// path [`SettingsDict::get_path`] takes - flat, not nested like
-/// [`SettingsValue::Dict`]. Diagnostics-only: not part of `SettingsValue`'s
-/// own shape, so it carries no weight in the value tree's own identity. A
-/// stale entry left behind under a path a later `mode = replace` deleted
-/// from the *value* side is harmless - every lookup is gated by the value
-/// dict resolving first, so an orphaned span is simply never consulted.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct SettingsSpans(pub BTreeMap<String, (usize, usize)>);
-
-impl SettingsSpans {
-    pub fn new() -> Self {
-        Self(BTreeMap::new())
-    }
-
-    pub fn get(&self, path: &str) -> Option<(usize, usize)> {
-        self.0.get(path).copied()
-    }
-}
-
-impl SettingsValue {
-    /// This value's syntactic form, for [`crate::config_value::check`].
-    /// The bridge from this surface's own value enum onto the shared
-    /// vocabulary - `Identifier` is a bare word (`mode = replace`), `Str`
-    /// is a quoted one, and the two must stay distinguishable.
-    pub fn form(&self) -> crate::config_value::ValueForm<'_> {
-        use crate::config_value::ValueForm;
-        match self {
-            SettingsValue::Bool(b) => ValueForm::Bool(*b),
-            SettingsValue::Integer(i) => ValueForm::Integer(*i),
-            SettingsValue::Str(s) => ValueForm::Str(s),
-            SettingsValue::Identifier(id) => ValueForm::Name(id),
-            SettingsValue::Dict(_) => ValueForm::Dict,
-        }
-    }
-}
 
 impl SettingsDict {
     pub fn new() -> Self {
@@ -110,9 +94,33 @@ impl SettingsDict {
                 _ => return None,
             }
         }
+        
         None
     }
 }
+
+
+/// Per-leaf origin span for one `settings` block, keyed by the same dotted
+/// path [`SettingsDict::get_path`] takes - flat, not nested like
+/// [`SettingsValue::Dict`]. Diagnostics-only: not part of `SettingsValue`'s
+/// own shape, so it carries no weight in the value tree's own identity. A
+/// stale entry left behind under a path a later `mode = replace` deleted
+/// from the *value* side is harmless - every lookup is gated by the value
+/// dict resolving first, so an orphaned span is simply never consulted.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SettingsSpans(pub BTreeMap<String, (usize, usize)>);
+
+impl SettingsSpans {
+    pub fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    pub fn get(&self, path: &str) -> Option<(usize, usize)> {
+        self.0.get(path).copied()
+    }
+}
+
+
 
 #[cfg(test)]
 mod tests {
