@@ -39,9 +39,11 @@ config! {
     pub struct Manifest {
         /// The edition of the schema language this package is written in.
         ///
-        /// A change that would break schemas already written ships in a new edition,
-        /// and a package keeps its behaviour until it moves to it. Every package
-        /// states one.
+        /// An edition is a set of rules of a specific Comline specification version.
+        /// Every package states one, and leaving it out is an error.
+        ///
+        /// A change that would break already written schemas ships in a new edition
+        /// and a package keeps its behaviour until it moves to it.
         pub specification_version: At<Edition>,
 
         /// The package's identity, written by `comline package build`.
