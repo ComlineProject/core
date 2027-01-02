@@ -2,7 +2,7 @@
   "$comment": "Generated from comline_core::package::config::manifest; regenerate with `COMLINE_BLESS=1 cargo test -p comline-core --lib config::keys`.",
   "keys": [
     {
-      "description": "The edition of the schema language this package is written in.\n\nA change that would break schemas already written ships in a new edition, and a package keeps its behaviour until it moves to it. Every package states one.",
+      "description": "The edition of the schema language this package is written in.\n\nAn edition is a set of rules of a specific Comline specification version. Every package states one, and leaving it out is an error.\n\nA change that would break already written schemas ships in a new edition and a package keeps its behaviour until it moves to it.",
       "key": "specification_version",
       "required": true,
       "summary": "The edition of the schema language this package is written in",
