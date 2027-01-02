@@ -2,12 +2,12 @@
   "format": 3,
   "pins": {
     "chain": {
-      "p0": "blake3:10c442801126ca0dae0c3fa369f4fac3e9ae75b871b0fbfb7ad070684d7425aa",
-      "p1": "blake3:aea195f5141db84a4fda011d9b4db1f9533d1f80c4ff4ed0e5da439934f368a9"
+      "p0": "blake3:216c3a7a61ef4f7e76662a737832da82c508a64e63d9b7f83763b6d0c5e980eb",
+      "p1": "blake3:d187b862a8cc7c325beaca17e7c16dfc2f8f77b099c00efa620429a30e73ad9d"
     },
     "dependencies": {
-      "acme": "blake3:e8ffba46c5b58161ef992273e81c2ea7f0b0914615062fc00b0edac052777bb2",
-      "base": "blake3:9e461ae5795eb13957ab1ae12ff2c0440889ceb9935e52fc4789e622cfb42690"
+      "acme": "blake3:842ca2a92f067de6172e7a776c9de55d00a8d5f12c80d45f9e277460c7bb202d",
+      "base": "blake3:f88300ec5c9a14c09b6dfd49a0fe08c2fa9d949616caf53aba75b1d78a02b217"
     }
   }
 }

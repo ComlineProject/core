@@ -259,7 +259,8 @@ impl<'a> Declaration<'a> {
                 }
             }
         }
-        bail!("a version records the facts of a protocol `{}` that it doesn't declare", history.path)
+
+        bail!("a version records the facts of a protocol `{}` that it doesn't declare", history.path);
     }
 
     /// Its calls, with order travelling as `order` says, else as on the

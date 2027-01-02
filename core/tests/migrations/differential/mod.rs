@@ -27,7 +27,6 @@
 // new corpus history (`entry`), at a path it prints, for a human to commit.
 
 mod histories;
-mod legacy;
 
 #[cfg(feature = "deps")]
 mod compare;

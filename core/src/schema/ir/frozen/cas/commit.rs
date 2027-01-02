@@ -60,7 +60,7 @@ pub fn get_timestamp() -> Result<i64> {
     match std::env::var(SOURCE_DATE_EPOCH) {
         Ok(value) => parse_source_date_epoch(&value),
         Err(std::env::VarError::NotUnicode(_)) => {
-            bail!("{SOURCE_DATE_EPOCH} is set but is not text; it should be a number of seconds")
+            bail!("{SOURCE_DATE_EPOCH} is set but is not text; it should be a number of seconds");
         }
         Err(std::env::VarError::NotPresent) => Ok(SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -80,6 +80,8 @@ pub fn parse_source_date_epoch(value: &str) -> Result<i64> {
     }
     match value.parse::<i64>() {
         Ok(seconds) => Ok(seconds),
-        Err(_) => bail!("{SOURCE_DATE_EPOCH} is '{value}', which is too large for a timestamp"),
+        Err(_) => {
+            bail!("{SOURCE_DATE_EPOCH} is '{value}', which is too large for a timestamp");
+        }
     }
 }

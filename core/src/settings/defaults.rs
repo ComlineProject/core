@@ -1,6 +1,8 @@
+//
 use super::desugar::desugar_lenient;
 use super::keys;
 use super::value::{SettingsDict, SettingsValue};
+
 
 /// The annotation Comline forbids out of the box, and why.
 ///
@@ -9,6 +11,7 @@ use super::value::{SettingsDict, SettingsValue};
 /// than have any protocol silently flip on its own. `@unverified` gives up
 /// guarantees peers rely on, which is the same kind of deliberate choice.
 const FORBIDDEN_BY_DEFAULT: &[&str] = &["envelope", "unverified"];
+
 
 /// Comline's built-in default policy: `@envelope` and `@unverified` are
 /// forbidden until some level explicitly sets
@@ -28,6 +31,7 @@ pub fn built_in() -> SettingsDict {
         .collect();
     desugar_lenient(&entries)
 }
+
 
 #[cfg(test)]
 mod tests {

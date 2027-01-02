@@ -9,11 +9,14 @@
 //! now the single authority for both the shapes and the matching; what is
 //! left here is the adapter the language server already calls.
 
+//
 use std::sync::LazyLock;
 
+//
 use super::keys;
 
 pub use super::keys::{doc_for, match_path, Match};
+
 
 /// One recognized settings-key shape, for display and completion.
 /// `key_pattern` is the canonical dotted form (`<name>`/`<code>` standing
@@ -24,12 +27,14 @@ pub type FieldDoc = keys::KeyDoc;
 
 static BLOCK_SUMMARY: LazyLock<Vec<FieldDoc>> = LazyLock::new(keys::listing);
 
+
 /// The recognized shapes, as a flat listing - for "what's configurable
 /// here" hover on a settings block/group itself, independent of any one
 /// written key.
 pub fn block_summary() -> &'static [FieldDoc] {
     &BLOCK_SUMMARY
 }
+
 
 #[cfg(test)]
 mod tests {

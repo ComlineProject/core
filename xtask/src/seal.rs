@@ -5,10 +5,13 @@
 //! One line per sealed format: `v<N> blake3:<hex> # <why it was sealed>`.
 //! The current format is not sealed, and every older one is.
 
+//
 use std::fs;
 use std::path::Path;
 
+//
 use crate::repo::{Repo, MANIFEST};
+
 
 /// The header a manifest starts with.
 const HEADER: &str = "\
@@ -42,12 +45,14 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
                 files.push(parts.join("/"));
             }
         }
+
         Ok(())
     }
 
     let mut files = vec![];
     walk(dir, dir, &mut files)?;
     files.sort();
+
     let mut hasher = blake3::Hasher::new();
     for file in &files {
         let bytes = fs::read(dir.join(file)).map_err(|e| format!("can't read {file}: {e}"))?;
@@ -56,6 +61,7 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
     }
+
     Ok(format!("blake3:{}", hasher.finalize().to_hex()))
 }
 
@@ -67,6 +73,7 @@ pub fn parse(text: &str) -> Result<Vec<Seal>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+
         let (entry, why) = line.split_once('#').unwrap_or((line, ""));
         let mut words = entry.split_whitespace();
         let (Some(format), Some(hash), None) = (words.next(), words.next(), words.next()) else {
@@ -75,33 +82,39 @@ pub fn parse(text: &str) -> Result<Vec<Seal>, String> {
                 number + 1
             ));
         };
+
         let format = format
             .strip_prefix('v')
             .and_then(|n| n.parse().ok())
             .ok_or_else(|| format!("MANIFEST line {}: `{format}` is not a format", number + 1))?;
+
         let valid = hash.strip_prefix("blake3:").is_some_and(|h| {
             h.len() == 64
                 && h.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         });
+
         if !valid {
             return Err(format!(
                 "MANIFEST line {}: `{hash}` is not `blake3:` and 64 hex digits",
                 number + 1
             ));
         }
+
         if seals.iter().any(|s: &Seal| s.format == format) {
             return Err(format!(
                 "MANIFEST line {}: format {format} is sealed twice",
                 number + 1
             ));
         }
+
         seals.push(Seal {
             format,
             hash: hash.to_string(),
             why: why.trim().to_string(),
         });
     }
+
     Ok(seals)
 }
 
@@ -110,6 +123,7 @@ fn render(seals: &[Seal]) -> String {
     for seal in seals {
         text.push_str(&format!("v{} {} # {}\n", seal.format, seal.hash, seal.why));
     }
+
     text
 }
 
@@ -120,6 +134,7 @@ pub fn verify(repo: &Repo) -> Result<Vec<String>, String> {
     let current = repo.current_format()?;
     let seals = parse(&repo.read(MANIFEST)?)?;
     let mut problems = vec![];
+    
     for seal in &seals {
         let dir = repo.format_dir(seal.format);
         if seal.format >= current {
@@ -141,6 +156,7 @@ pub fn verify(repo: &Repo) -> Result<Vec<String>, String> {
             ));
         }
     }
+    
     for format in repo.formats()? {
         if format < current && !seals.iter().any(|s| s.format == format) {
             problems.push(format!(
@@ -148,6 +164,7 @@ pub fn verify(repo: &Repo) -> Result<Vec<String>, String> {
             ));
         }
     }
+    
     Ok(problems)
 }
 
@@ -157,16 +174,19 @@ pub fn seal(repo: &Repo, format: u32, why: &str) -> Result<(), String> {
     if why.trim().is_empty() {
         return Err("a seal is moved with a reason: `--why <text>`".into());
     }
+    
     let current = repo.current_format()?;
     if format >= current {
         return Err(format!(
             "format {format} is the current format (or newer) and can't be sealed yet"
         ));
     }
+    
     let dir = repo.format_dir(format);
     if !dir.is_dir() {
         return Err(format!("format {format} has no directory"));
     }
+    
     let mut seals = parse(&repo.read(MANIFEST)?)?;
     seals.retain(|s| s.format != format);
     seals.push(Seal {
@@ -174,9 +194,13 @@ pub fn seal(repo: &Repo, format: u32, why: &str) -> Result<(), String> {
         hash: dir_hash(&dir)?,
         why: why.trim().to_string(),
     });
+    
     seals.sort_by_key(|s| s.format);
+    
     fs::write(repo.path(MANIFEST), render(&seals)).map_err(|e| format!("can't write MANIFEST: {e}"))
 }
+
+
 
 #[cfg(test)]
 mod tests {

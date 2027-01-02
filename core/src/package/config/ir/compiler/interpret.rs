@@ -474,12 +474,14 @@ fn connection_findings_by_schema(
     findings: &[connection_sets::Finding],
 ) -> Vec<(Option<usize>, Vec<crate::diagnostics::Diagnostic>)> {
     let mut grouped: Vec<(Option<usize>, Vec<crate::diagnostics::Diagnostic>)> = vec![];
+    
     for finding in findings {
         match grouped.iter_mut().find(|(schema, _)| *schema == finding.schema) {
             Some((_, diagnostics)) => diagnostics.push(finding.diagnostic.clone()),
             None => grouped.push((finding.schema, vec![finding.diagnostic.clone()])),
         }
     }
+
     grouped.sort_by_key(|(schema, _)| schema.is_none());
     grouped
 }
@@ -498,11 +500,12 @@ fn check_package_unverified(
     )
     .err()
     .unwrap_or_default();
+    
     problems.extend(validation::validator::check_package_unverified(package_unverified));
-    if problems.is_empty() {
-        return Ok(());
-    }
-    bail!("config.idp's `unverified` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"))
+
+    if problems.is_empty() { return Ok(()); }
+
+    bail!("config.idp's `unverified` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"));
 }
 
 /// What each connection set's own wire gives up, against the `unverified` beside
@@ -531,10 +534,12 @@ fn check_sets_unverified(
                 errors.extend(strict::check_config_keyed(&key, reasons, &covered));
             }
         }
+
         let (wrong, noted) = validation::validator::check_set_unverified(set, &causes, wire.unverified.as_ref());
         errors.extend(wrong);
         warnings.extend(noted);
     }
+
     (errors, warnings)
 }
 
@@ -552,11 +557,13 @@ fn imports_foreign(name: &str, scope: &Scope, own: &HashSet<Vec<String>>) -> For
     let Some((schema, symbol)) = unbounded_elsewhere(name, scope) else {
         return Foreign::Bounded;
     };
+
     let schema = schema.borrow();
     // Only this package's own markers cover a use in this package.
     if !own.contains(&schema.namespace) {
         return Foreign::Unbounded;
     }
+    
     let acknowledged = schema.acknowledged.borrow();
     match acknowledged.as_ref().and_then(|acknowledged| acknowledged.get(&symbol)) {
         Some(acks) => Foreign::Acknowledged(

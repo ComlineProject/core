@@ -71,9 +71,8 @@ impl<'a> Conflict<'a> {
     /// are read: `merge` (ours / theirs) and `diff3` / `zdiff3`, whose base
     /// section (`|||||||`) is left out.
     pub fn of(text: &'a str) -> Option<Self> {
-        if !is_conflicted(text) {
-            return None;
-        }
+        if !is_conflicted(text) { return None; }
+
         let (mut ours, mut base, mut theirs, mut outside) = (vec![], vec![], vec![], vec![]);
         let mut section = &mut outside;
         for line in text.lines().map(str::trim) {
@@ -85,6 +84,7 @@ impl<'a> Conflict<'a> {
                 _ => section.push(line),
             }
         }
+
         Some(Conflict { ours, theirs, outside })
     }
 }
@@ -133,20 +133,25 @@ pub fn mark_diverged(project_path: &Path, other: &Hash) -> Result<()> {
     if !store.exists(other) {
         bail!("no commit {other} in `.comline/objects`");
     }
+
     Commit::from_bytes(&store.read(other)?)
         .map_err(|e| eyre!("{other} isn't a commit: {e}"))?;
+    
     let current = match read_heads(project_path)? {
         Heads::One(hash) => hash,
-        Heads::Two(..) => bail!("`.comline/{}` already holds two heads", REF_HEAD_MAIN_FILENAME),
+        Heads::Two(..) => {
+            bail!("`.comline/{}` already holds two heads", REF_HEAD_MAIN_FILENAME);
+        }
     };
-    if current == *other {
-        return Ok(());
-    }
+    
+    if current == *other { return Ok(()); }
+    
     let path = project_path.join(".comline").join(REF_HEAD_MAIN_FILENAME);
     fs::write(
         path,
         format!("<<<<<<< current\n{current}\n=======\n{other}\n>>>>>>> reconcile\n"),
     )?;
+
     Ok(())
 }
 
@@ -155,9 +160,11 @@ pub fn mark_diverged(project_path: &Path, other: &Hash) -> Result<()> {
 pub struct Plan {
     /// The head the line continues from: the build's first parent.
     pub onto: Hash,
+
     /// The other head, recorded as the build's second parent. `None` on a
     /// fast-forward (one head already contains the other).
     pub other: Option<Hash>,
+    
     /// The newest commit both heads share, if any.
     pub base: Option<Hash>,
 }
@@ -167,12 +174,12 @@ fn ancestry(store: &ObjectStore, head: Hash) -> Result<HashSet<Hash>> {
     let mut seen = HashSet::new();
     let mut stack = vec![head];
     while let Some(hash) = stack.pop() {
-        if !seen.insert(hash) {
-            continue;
-        }
+        if !seen.insert(hash) { continue; }
+
         let commit = read_commit(store, &hash)?;
         stack.extend(commit.parents.iter().copied());
     }
+
     Ok(seen)
 }
 
@@ -183,6 +190,7 @@ fn read_commit(store: &ObjectStore, hash: &Hash) -> Result<Commit> {
              before building"
         );
     }
+
     Commit::from_bytes(&store.read(hash)?)
 }
 
@@ -274,6 +282,7 @@ pub fn plan(store: &ObjectStore, a: Hash, b: Hash) -> Result<Plan> {
 fn short(hash: &Hash) -> String {
     hash.to_hex()[..12].to_string()
 }
+
 
 #[cfg(test)]
 mod tests {

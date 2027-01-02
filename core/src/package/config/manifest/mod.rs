@@ -6,17 +6,19 @@
 //! new key is a new field. What each becomes in a frozen version is
 //! [`freezing`](super::ir::interpreter::freezing)'s.
 
+//
 pub mod cursor;
 pub mod items;
 pub mod read;
 
+//
 use std::collections::BTreeMap;
 
-use rust_sitter::Spanned;
-
-use crate::config;
-use crate::config_names;
-use crate::config_value::{self, DictKey, ItemKind, StrVariant, ValueType};
+//
+use crate::{
+    config, config_names,
+    config_value::{self, DictKey, ItemKind, StrVariant, ValueType}
+};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::edition::{self, Edition};
 use crate::package::config::dependency::{reserved_dependency_name, DependencyEntry};
@@ -26,8 +28,11 @@ use crate::schema::idl::annotations::{self, HANDSHAKE2_PARAMS};
 use crate::schema::ir::frozen::unit::ConfigValue;
 use crate::settings::{SettingsDict, SettingsValue};
 use crate::wire::{ProfileKind, WireKind, WireMapping};
-
 use read::{any_of, At, Entries, FromConfig, Map, Name, Read, Written};
+
+//
+use rust_sitter::Spanned;
+
 
 config! {
     /// A package's `config.idp`.

@@ -1,6 +1,7 @@
-use super::keys;
-use super::value::{SettingsDict, SettingsSpans, SettingsValue};
+//
+use super::{keys, value::{SettingsDict, SettingsSpans, SettingsValue}};
 use crate::config_value;
+
 
 /// The reserved key that opts a dictionary out of merging, at whichever
 /// nesting level it's written. Its value must be the bare keyword
@@ -17,6 +18,7 @@ pub use keys::{MODE_REPLACE, MODE};
 /// indexes dictionaries by it constantly.
 pub const MODE_KEY: &str = MODE;
 
+
 /// One `mode` key, somewhere in a settings tree, whose value isn't the
 /// bare keyword `replace`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +26,7 @@ pub struct InvalidModeValue {
     /// Dotted path to the dictionary carrying the bad `mode` key (empty
     /// string for the root).
     pub path: String,
+
     /// What was actually written there.
     pub found: SettingsValue,
 }
@@ -37,9 +40,8 @@ pub struct InvalidModeValue {
 pub fn validate_mode_keys(dict: &SettingsDict) -> Result<(), Vec<InvalidModeValue>> {
     let mut errors = Vec::new();
     walk_mode_keys(dict, "", &mut errors);
-    if errors.is_empty() {
-        Ok(())
-    } else {
+
+    if errors.is_empty() { Ok(()) } else {
         Err(errors)
     }
 }
@@ -53,16 +55,15 @@ fn walk_mode_keys(dict: &SettingsDict, path: &str, errors: &mut Vec<InvalidModeV
             });
         }
     }
+
     for (key, value) in &dict.0 {
-        if key == MODE_KEY {
-            continue;
-        }
+        if key == MODE_KEY { continue; }
+
         if let SettingsValue::Dict(sub) = value {
-            let sub_path = if path.is_empty() {
-                key.clone()
-            } else {
+            let sub_path = if path.is_empty() { key.clone() } else {
                 format!("{path}.{key}")
             };
+
             walk_mode_keys(sub, &sub_path, errors);
         }
     }
@@ -85,6 +86,7 @@ pub fn merge(base: &SettingsDict, overlay: &SettingsDict) -> SettingsDict {
     if is_replace_mode(overlay) {
         return merge(&SettingsDict::default(), &without_mode_key(overlay));
     }
+
     let mut result = base.clone();
     for (key, overlay_value) in &overlay.0 {
         if key == MODE_KEY {
@@ -94,6 +96,7 @@ pub fn merge(base: &SettingsDict, overlay: &SettingsDict) -> SettingsDict {
             .0
             .insert(key.clone(), merge_value(base.0.get(key), overlay_value));
     }
+    
     result
 }
 
@@ -117,6 +120,7 @@ fn merge_value(base_value: Option<&SettingsValue>, overlay_value: &SettingsValue
 pub fn merge_spans(base: &SettingsSpans, overlay: &SettingsSpans) -> SettingsSpans {
     let mut result = base.0.clone();
     result.extend(overlay.0.iter().map(|(k, v)| (k.clone(), *v)));
+    
     SettingsSpans(result)
 }
 
@@ -135,6 +139,7 @@ fn is_replace_mode(dict: &SettingsDict) -> bool {
 fn without_mode_key(dict: &SettingsDict) -> SettingsDict {
     let mut d = dict.clone();
     d.0.remove(MODE_KEY);
+    
     d
 }
 
@@ -142,9 +147,7 @@ fn without_mode_key(dict: &SettingsDict) -> SettingsDict {
 mod tests {
     use super::*;
 
-    fn leaf(b: bool) -> SettingsValue {
-        SettingsValue::Bool(b)
-    }
+    fn leaf(b: bool) -> SettingsValue { SettingsValue::Bool(b) }
 
     fn dict(entries: &[(&str, SettingsValue)]) -> SettingsDict {
         let mut d = SettingsDict::new();
