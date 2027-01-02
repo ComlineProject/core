@@ -7,7 +7,7 @@ use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenUnit};
 use comline_core::schema::ir::frozen::unit_items;
 
-const SCHEMA: &str = "@unverified = \"talks to a legacy peer\"\nprotocol Plain {\n    function f();\n}\n\n\
+const SCHEMA: &str = "@waives = \"talks to a legacy peer\"\nprotocol Plain {\n    function f();\n}\n\n\
                       @handshake = \"comline.handshake@1\"\nprotocol Own {\n    function g();\n}\n\n\
                       struct S {\n    a: u32\n}\n";
 
@@ -16,7 +16,7 @@ fn config(handshake: Option<&str>) -> String {
     format!(
         "congregation app\nspecification_version = 1\n{line}\n\
          code_generation = {{\n    languages = {{\n        rust#1.70.0 = {{}}\n    }}\n}}\n\
-         settings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n"
+         settings = {{ annotations = {{ waives = {{ allowed = true }} }} }}\n"
     )
 }
 
@@ -100,7 +100,7 @@ fn value_of(units: &[FrozenUnit], protocol: &str) -> Option<ConfigValue> {
 fn compile_written(written: &str, schema: &str) -> eyre::Result<Vec<FrozenUnit>> {
     let config = format!(
         "congregation app\nspecification_version = 1\nwire = {{ handshake = {written} }}\n\
-         settings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n"
+         settings = {{ annotations = {{ waives = {{ allowed = true }} }} }}\n"
     );
     let ctx = PackageSources::new().config(config).schema(["app"], schema).compile()?;
     let schema = ctx.schema_contexts[0].borrow();
@@ -159,7 +159,7 @@ fn the_dictionary_form_states_parameters_in_config_and_annotation() {
 #[test]
 fn a_name_alone_freezes_as_the_plain_form_does() {
     for name in ["comline.handshake@1", "comline.handshake@2", "none"] {
-        let schema = "@unverified = \"a legacy peer\"\nprotocol P {\n    function f();\n}\n";
+        let schema = "@waives = \"a legacy peer\"\nprotocol P {\n    function f();\n}\n";
         let schema = if name == "none" { schema } else { ONE };
         let plain = compile_written(&format!("\"{name}\""), schema).unwrap();
         let dict = compile_written(&format!("{{ name = \"{name}\" }}"), schema).unwrap();
@@ -210,16 +210,16 @@ fn a_declared_handshake_takes_no_parameters() {
 #[test]
 fn warning_on_a_same_version_difference_gives_up_version_honesty() {
     use comline_core::schema::ir::frozen::unit::Guarantee;
-    use comline_core::schema::ir::unverified;
+    use comline_core::schema::ir::waiver;
 
     let written = "{ name = \"comline.handshake@2\" same_version_differs = \"warn\" }";
     let err = format!("{:?}", compile_written(written, ONE).unwrap_err());
     assert!(err.contains("gives up version honesty"), "{err}");
     assert!(err.contains("`same_version_differs = warn`"), "{err}");
 
-    let marked = "@unverified = \"rolling out a schema fix\"\nprotocol P {\n    function f();\n}\n";
+    let marked = "@waives = \"rolling out a schema fix\"\nprotocol P {\n    function f();\n}\n";
     let units = compile_written(written, marked).unwrap();
-    assert_eq!(unverified::protocols(&units)[0].1, [Guarantee::VersionHonesty]);
+    assert_eq!(waiver::protocols(&units)[0].1, [Guarantee::VersionHonesty]);
 
     // The other policies give up nothing.
     compile_written("{ name = \"comline.handshake@2\" same_version_differs = \"refuse\" newer_consumer = \"refuse\" scope = \"package\" }", ONE).unwrap();
@@ -240,7 +240,7 @@ fn the_default_handshake_is_handshake2_only_where_every_protocol_can_run_it() {
     assert_eq!(handshake_of(&compile_envelope(written), "B").as_deref(), Some("comline.handshake@2"));
 
     // One on another envelope, or naming another handshake: comline.handshake@1 for the rest.
-    for other in ["@envelope = \"jsonrpc\"\n", "@envelope = \"comline.call@2\"\n", "@unverified = \"legacy\"\n@handshake = \"none\"\n"] {
+    for other in ["@envelope = \"jsonrpc\"\n", "@envelope = \"comline.call@2\"\n", "@waives = \"legacy\"\n@handshake = \"none\"\n"] {
         let mixed = format!("protocol A {{\n    function f();\n}}\n\n{other}protocol B {{\n    function f();\n}}\n");
         let units = compile_envelope(&mixed);
         assert_eq!(handshake_of(&units, "A"), None, "{other}");
@@ -248,7 +248,7 @@ fn the_default_handshake_is_handshake2_only_where_every_protocol_can_run_it() {
 }
 
 fn compile_envelope(schema: &str) -> Vec<FrozenUnit> {
-    let config = config(None).replace("unverified = { allowed = true }", "unverified = { allowed = true } envelope = { allowed = true }");
+    let config = config(None).replace("waives = { allowed = true }", "waives = { allowed = true } envelope = { allowed = true }");
     let ctx = PackageSources::new().config(config).schema(["app"], schema).compile().unwrap();
     let schema = ctx.schema_contexts[0].borrow();
     let units = schema.frozen_schema.borrow().clone().unwrap();

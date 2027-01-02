@@ -406,7 +406,7 @@ fn a_package_without_sets_says_it_has_none() {
 }
 
 const OPS: &str = "@connection = admin\nprotocol Ops {\n    function restart();\n}\n";
-const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const ALLOW: &str = "settings = { annotations = { waives = { allowed = true } } }\n";
 const WARN: &str = "handshake = { name = \"comline.handshake@2\" same_version_differs = \"warn\" }";
 
 /// `connections` with one set, `admin`: its own `wire`, and what is beside it.
@@ -428,13 +428,13 @@ fn warnings_of(config: &str, schema: &str) -> Vec<String> {
 #[test]
 fn what_a_sets_own_wire_gives_up_needs_a_reason_beside_it() {
     let error = error_of(&format!("{ALLOW}{}", admin(WARN, "")), OPS).expect("it has no reason");
-    assert!(error.contains("unverified::missing-marker"), "{error}");
+    assert!(error.contains("waiver::missing-marker"), "{error}");
     assert!(error.contains("set `admin`'s own `wire` gives up version honesty"), "{error}");
     assert!(error.contains("same_version_differs = warn"), "{error}");
 
-    for reason in ["unverified = \"the console is redeployed first\"", "unverified = { version_honesty = \"redeployed first\" }"] {
+    for reason in ["waives = \"the console is redeployed first\"", "waives = { version_honesty = \"redeployed first\" }"] {
         let config = format!("{ALLOW}{}", admin(WARN, reason));
-        assert_eq!(warnings_of(&config, OPS), ["unverified::version-honesty"], "{reason}");
+        assert_eq!(warnings_of(&config, OPS), ["waiver::version-honesty"], "{reason}");
     }
 }
 
@@ -442,11 +442,11 @@ fn what_a_sets_own_wire_gives_up_needs_a_reason_beside_it() {
 /// or for the package is about something else.
 #[test]
 fn only_the_sets_own_reason_covers_its_wire() {
-    let marked = format!("@unverified = \"trusted\"\n{OPS}");
-    let package = "unverified = \"trusted\"\n";
+    let marked = format!("@waives = \"trusted\"\n{OPS}");
+    let package = "waives = \"trusted\"\n";
     for (config, schema) in [("", marked.as_str()), (package, OPS)] {
         let error = error_of(&format!("{ALLOW}{config}{}", admin(WARN, "")), schema).expect("the set has no reason");
-        assert!(error.contains("unverified::missing-marker"), "{error}");
+        assert!(error.contains("waiver::missing-marker"), "{error}");
         assert!(error.contains("set `admin`'s own `wire`"), "{error}");
     }
 }
@@ -459,43 +459,43 @@ fn what_a_set_takes_from_the_package_is_the_packages() {
     let error = error_of(&format!("{wire}{set}"), OPS).expect("the package has no reason");
     assert!(error.contains("protocol `Ops` gives up version honesty"), "{error}");
     assert!(!error.contains("set `admin`"), "{error}");
-    let warnings = warnings_of(&format!("{wire}unverified = \"redeployed first\"\n{set}"), OPS);
-    assert_eq!(warnings, ["unverified::version-honesty"]);
+    let warnings = warnings_of(&format!("{wire}waives = \"redeployed first\"\n{set}"), OPS);
+    assert_eq!(warnings, ["waiver::version-honesty"]);
 }
 
 #[test]
 fn a_sets_reason_is_held_to_the_packages_gate_and_strict_mode() {
-    let plain = admin(WARN, "unverified = \"redeployed first\"");
+    let plain = admin(WARN, "waives = \"redeployed first\"");
     let error = error_of(&plain, OPS).expect("it isn't allowed");
-    assert!(error.contains("annotations.unverified.allowed"), "{error}");
-    assert!(error.contains("connections.admin.unverified"), "{error}");
+    assert!(error.contains("annotations.waives.allowed"), "{error}");
+    assert!(error.contains("connections.admin.waives"), "{error}");
 
-    let strict = "settings = { annotations = { unverified = { allowed = true strict = true } } }\n";
+    let strict = "settings = { annotations = { waives = { allowed = true strict = true } } }\n";
     let error = error_of(&format!("{strict}{plain}"), OPS).expect("it isn't keyed");
-    assert!(error.contains("unverified::strict-keyed"), "{error}");
+    assert!(error.contains("waiver::strict-keyed"), "{error}");
     assert!(error.contains("version_honesty = \"redeployed first\""), "{error}");
-    let keyed = admin(WARN, "unverified = { version_honesty = \"redeployed first\" }");
+    let keyed = admin(WARN, "waives = { version_honesty = \"redeployed first\" }");
     assert!(error_of(&format!("{strict}{keyed}"), OPS).is_none());
 }
 
 #[test]
 fn a_sets_reasons_have_to_be_about_what_it_gives_up() {
-    let with = |wire: &str, reasons: &str| format!("{ALLOW}{}", admin(wire, &format!("unverified = {reasons}")));
+    let with = |wire: &str, reasons: &str| format!("{ALLOW}{}", admin(wire, &format!("waives = {reasons}")));
     for (reasons, code) in [
-        ("{ schema_agreement = \"by contract\" }", "unverified::missing-guarantee"),
-        ("{ version_honesty = \"\" }", "unverified::missing-reason"),
-        ("\"\"", "unverified::missing-reason"),
-        ("{ version_honest = \"by contract\" }", "unverified::unknown-guarantee"),
-        ("{ version_honesty = \"by contract\" bounded_size = \"small\" }", "unverified::wrong-scope"),
+        ("{ schema_agreement = \"by contract\" }", "waiver::missing-guarantee"),
+        ("{ version_honesty = \"\" }", "waiver::missing-reason"),
+        ("\"\"", "waiver::missing-reason"),
+        ("{ version_honest = \"by contract\" }", "waiver::unknown-guarantee"),
+        ("{ version_honesty = \"by contract\" bounded_size = \"small\" }", "waiver::wrong-scope"),
     ] {
         let error = error_of(&with(WARN, reasons), OPS).unwrap_or_else(|| panic!("{reasons} built"));
         assert!(error.contains(code), "{reasons}: {error}");
     }
     let extra = "{ version_honesty = \"by contract\" schema_agreement = \"by contract\" }";
-    assert_eq!(warnings_of(&with(WARN, extra), OPS), ["unverified::not-given-up", "unverified::version-honesty"]);
+    assert_eq!(warnings_of(&with(WARN, extra), OPS), ["waiver::not-given-up", "waiver::version-honesty"]);
     let json = "format = \"json@1\"";
-    assert_eq!(warnings_of(&with(json, "\"by contract\""), OPS), ["unverified::nothing-given-up"]);
-    assert_eq!(warnings_of(&with(json, "{ version_honesty = \"by contract\" }"), OPS), ["unverified::not-given-up"]);
+    assert_eq!(warnings_of(&with(json, "\"by contract\""), OPS), ["waiver::nothing-given-up"]);
+    assert_eq!(warnings_of(&with(json, "{ version_honesty = \"by contract\" }"), OPS), ["waiver::not-given-up"]);
 }
 
 /// A custom format or envelope without vectors, and a custom handshake that
@@ -541,9 +541,9 @@ fn a_custom_wire_entry_of_a_set_is_judged_as_the_packages_is() {
             compile_package(tmp.path()).err().map(|e| format!("{e:?}"))
         };
         let error = build("").unwrap_or_else(|| panic!("the {kind} built"));
-        assert!(error.contains("unverified::missing-marker"), "{kind}: {error}");
+        assert!(error.contains("waiver::missing-marker"), "{kind}: {error}");
         assert!(error.contains(&format!("set `admin`'s own `wire` gives up {gives_up}")), "{kind}: {error}");
-        assert_eq!(build("unverified = \"ours\""), None, "{kind}");
+        assert_eq!(build("waives = \"ours\""), None, "{kind}");
     }
 }
 
@@ -558,7 +558,7 @@ fn a_sets_reason_is_not_frozen() {
         (units, context.config_frozen)
     };
     let handshake = "wire = { handshake = \"comline.handshake@2\" }\n";
-    let set = admin(WARN, "unverified = \"redeployed first\"");
+    let set = admin(WARN, "waives = \"redeployed first\"");
     assert_eq!(
         format!("{:?}", frozen(&format!("{ALLOW}{handshake}{set}"), OPS)),
         format!("{:?}", frozen(&format!("{ALLOW}{handshake}"), OPS)),

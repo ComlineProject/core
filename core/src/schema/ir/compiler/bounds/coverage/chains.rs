@@ -25,10 +25,10 @@ use std::collections::HashMap;
 
 use super::{acknowledgement, Cause, Model, LEGACY};
 use crate::schema::ir::frozen::unit::Guarantee;
-use crate::schema::ir::unverified::chain::{
+use crate::schema::ir::waiver::chain::{
     Chain, ChainCause, Chains, Hop, PackageLink, PackageRef, Tails,
 };
-use crate::schema::ir::unverified::Acknowledgement;
+use crate::schema::ir::waiver::Acknowledgement;
 
 use super::ChainsOutcome;
 

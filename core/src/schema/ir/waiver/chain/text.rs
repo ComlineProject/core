@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use comline_catalog::Scope;
 
 use super::{Chain, ChainCause, Hop, PackageLink, PackageRef};
-use crate::schema::ir::unverified::Acknowledgement;
+use crate::schema::ir::waiver::Acknowledgement;
 
 /// The most chains shown in text; the rest are counted ("and N more").
 /// `--json` and the documentation model keep all of them.
@@ -146,7 +146,7 @@ pub fn cause_kind(cause: &ChainCause) -> (&'static str, Option<&str>) {
 /// Where a marker sits, in words: `field `data` of `Upload``.
 pub fn marker_site(ack: &Acknowledgement) -> String {
     match ack.scope {
-        Scope::Package => "the package's `unverified`".to_string(),
+        Scope::Package => "the package's `waives`".to_string(),
         Scope::Protocol => format!("protocol `{}`", ack.path),
         Scope::Function => format!("function `{}`", ack.path),
         Scope::Argument => match ack.path.split_once('(') {

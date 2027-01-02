@@ -44,7 +44,7 @@ use crate::schema::ir::compiler::interpreter::incremental::config_value_of;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit};
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::package_wire::PackageWire;
-use crate::schema::ir::unverified::{default_format, envelope_fact, WireEntries};
+use crate::schema::ir::waiver::{default_format, envelope_fact, WireEntries};
 
 const UNASSIGNED: DiagnosticCode = DiagnosticCode::error("connection::unassigned");
 const NOT_ON_A_CONNECTION: DiagnosticCode =

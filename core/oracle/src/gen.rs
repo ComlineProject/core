@@ -32,7 +32,7 @@ fn marker() -> impl Strategy<Value = AckSpec> {
     ]
 }
 
-/// The package's `unverified`: mostly absent.
+/// The package's `waives`: mostly absent.
 fn package_ack() -> impl Strategy<Value = AckSpec> {
     prop_oneof![
         8 => Just(AckSpec::Nothing),
@@ -113,7 +113,7 @@ fn package() -> impl Strategy<Value = PackageSpec> {
         vec(schema(), 1..3),
         vec(dep(), 1..3),
     )
-        .prop_map(|(gate, handshake, unverified, schemas, deps)| PackageSpec { gate, handshake, unverified, schemas, deps })
+        .prop_map(|(gate, handshake, waives, schemas, deps)| PackageSpec { gate, handshake, waives, schemas, deps })
 }
 
 fn change() -> impl Strategy<Value = Option<Change>> {

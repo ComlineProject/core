@@ -122,7 +122,7 @@ fn fixture() -> (tempfile::TempDir, String) {
 fn dependency(repo: &Path, sha: &str, hash: Option<&str>) -> DependencyConfig {
     DependencyConfig {
         name: "shared_types".to_string(),
-        accept_unverified: Default::default(),
+        accept_waivers: Default::default(),
         source: DependencySource::Git {
             version: "1.0.0".to_string(),
             uri: repo.to_string_lossy().to_string(),

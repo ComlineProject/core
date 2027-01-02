@@ -3,7 +3,7 @@
 //! computed by each build and never stored.
 //!
 //! This is the data only. What a build passes or refuses is the same as
-//! before (`unverified.rs`, `unverified_inner.rs` and the specification's
+//! before (`waivers.rs`, `waiver_inner.rs` and the specification's
 //! cases hold that); these tests say what the chains are.
 
 use comline_catalog::Scope;
@@ -11,11 +11,11 @@ use comline_core::package::build::PackageSources;
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::schema::ir::compiler::bounds::{self, Foreign, Strict, Tails};
 use comline_core::schema::ir::frozen::unit::{FrozenUnit, Guarantee};
-use comline_core::schema::ir::unverified::chain::{
+use comline_core::schema::ir::waiver::chain::{
     Chain, ChainCause, Chains, PackageRef, MAX_CHAINS,
 };
 
-const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const ALLOW: &str = "settings = { annotations = { waives = { allowed = true } } }\n";
 
 fn app_config(extra: &str) -> String {
     format!("congregation app\nspecification_version = 1\n{ALLOW}{extra}")
@@ -75,7 +75,7 @@ fn nothing_given_up_has_no_chains() {
 fn a_value_in_an_argument_is_a_chain_of_no_hops_from_its_entry() {
     let context = compile(&[(
         "api",
-        "@unverified = \"free text\"\nprotocol Orders {\n    function send(note: string);\n}\n",
+        "@waives = \"free text\"\nprotocol Orders {\n    function send(note: string);\n}\n",
     )]);
     let chains = api(&context, "Orders").unwrap();
     assert!(!chains.truncated);
@@ -112,7 +112,7 @@ fn hops_are_named_by_package_namespace_type_and_member() {
     let context = compile(&[(
         "api",
         "struct Order {\n    note: string\n}\n\n\
-         @unverified = \"orders carry free text\"\nprotocol Orders {\n    function send(o: Order);\n}\n",
+         @waives = \"orders carry free text\"\nprotocol Orders {\n    function send(o: Order);\n}\n",
     )]);
     let chains = api(&context, "Orders").unwrap();
     assert_eq!(
@@ -127,7 +127,7 @@ fn two_arguments_reaching_a_type_are_one_chain_with_two_entries() {
     let context = compile(&[(
         "api",
         "struct Order {\n    note: string\n}\n\n\
-         @unverified = \"orders carry free text\"\nprotocol Orders {\n    function send(a: Order, b: Order);\n}\n",
+         @waives = \"orders carry free text\"\nprotocol Orders {\n    function send(a: Order, b: Order);\n}\n",
     )]);
     let chains = api(&context, "Orders").unwrap();
     let [chain] = &chains.chains[..] else {
@@ -142,7 +142,7 @@ fn a_diamond_is_a_chain_for_each_path() {
          struct Left {\n    leaf: Leaf\n}\n\n\
          struct Right {\n    leaf: Leaf\n}\n\n\
          struct Order {\n    left: Left\n    right: Right\n}\n\n\
-         @unverified = \"free text\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
+         @waives = \"free text\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
     let chains = api(&compile(&[("api", schema)]), "Orders").unwrap();
     assert_eq!(
         paths(&chains, Guarantee::BoundedSize),
@@ -155,8 +155,8 @@ fn a_diamond_is_a_chain_for_each_path() {
 
 #[test]
 fn the_innermost_marker_on_each_path_is_the_one_it_is_credited_to() {
-    let schema = "struct Order {\n    @unverified(bounded_size = \"the note is free text\")\n    note: string\n    memo: string\n}\n\n\
-         @unverified = \"orders\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
+    let schema = "struct Order {\n    @waives(bounded_size = \"the note is free text\")\n    note: string\n    memo: string\n}\n\n\
+         @waives = \"orders\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
     let chains = api(&compile(&[("api", schema)]), "Orders").unwrap();
     let by_path = |path: &str| chains.chains.iter().find(|c| c.path() == path).unwrap();
     assert_eq!(
@@ -176,7 +176,7 @@ fn the_innermost_marker_on_each_path_is_the_one_it_is_credited_to() {
 #[test]
 fn a_cycle_is_followed_once() {
     let schema = "struct Node {\n    note: string\n    children: Node[max 4]\n}\n\n\
-         @unverified = \"trees\"\nprotocol Orders {\n    function send(n: Node);\n}\n";
+         @waives = \"trees\"\nprotocol Orders {\n    function send(n: Node);\n}\n";
     let chains = api(&compile(&[("api", schema)]), "Orders").unwrap();
     let paths = paths(&chains, Guarantee::BoundedSize);
     assert!(
@@ -192,9 +192,9 @@ fn a_cycle_is_followed_once() {
 
 #[test]
 fn a_type_another_schema_of_the_package_declares_continues_the_chain() {
-    let models = "@unverified(bounded_size = \"models are free text\")\nstruct Blob {\n    data: string\n}\n";
+    let models = "@waives(bounded_size = \"models are free text\")\nstruct Blob {\n    data: string\n}\n";
     let api_schema = "use package::models::Blob\n\n\
-         @unverified = \"orders carry blobs\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
+         @waives = \"orders carry blobs\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
     let chains = api(
         &compile(&[("api", api_schema), ("models", models)]),
         "Orders",
@@ -225,7 +225,7 @@ fn a_protocol_with_more_chains_than_are_kept_is_refused_in_its_own_package() {
         ));
     }
     schema.push_str("struct L9 {\n    data: string\n}\n\n");
-    schema.push_str("@unverified = \"deep\"\nprotocol Orders {\n    function send(o: L0);\n}\n");
+    schema.push_str("@waives = \"deep\"\nprotocol Orders {\n    function send(o: L0);\n}\n");
     let error = PackageSources::new()
         .config(app_config(""))
         .schema(["api"], &schema)
@@ -233,7 +233,7 @@ fn a_protocol_with_more_chains_than_are_kept_is_refused_in_its_own_package() {
         .map(|_| ())
         .unwrap_err();
     let error = format!("{error:?}");
-    assert!(error.contains("unverified::too-many-chains"), "{error}");
+    assert!(error.contains("waiver::too-many-chains"), "{error}");
     assert!(
         error.contains("protocol `Orders` has more than 256 chains"),
         "{error}"
@@ -253,7 +253,7 @@ fn exactly_as_many_chains_as_a_consumer_can_accept_is_allowed() {
         .map(|n| format!("    f{n}: string\n"))
         .collect();
     let schema = format!(
-        "struct Wide {{\n{fields}}}\n\n@unverified = \"wide\"\nprotocol Orders {{\n    function send(w: Wide);\n}}\n"
+        "struct Wide {{\n{fields}}}\n\n@waives = \"wide\"\nprotocol Orders {{\n    function send(w: Wide);\n}}\n"
     );
     let chains = api(&compile(&[("api", &schema)]), "Orders").unwrap();
     assert_eq!(chains.chains.len(), MAX_CHAINS);
@@ -266,7 +266,7 @@ fn exactly_as_many_chains_as_a_consumer_can_accept_is_allowed() {
 fn a_package_setting_is_a_chain_of_no_hops_acknowledged_at_package_scope() {
     let config = format!(
         "congregation app\nspecification_version = 1\n{ALLOW}wire = {{ handshake = \"none\" }}\n\
-         unverified = {{ schema_agreement = \"pinned by contract\" wire_agreement = \"pinned by contract\" }}\n"
+         waives = {{ schema_agreement = \"pinned by contract\" wire_agreement = \"pinned by contract\" }}\n"
     );
     let context = PackageSources::new()
         .config(config)
@@ -303,7 +303,7 @@ fn a_package_setting_is_a_chain_of_no_hops_acknowledged_at_package_scope() {
 
 #[test]
 fn a_protocols_own_setting_is_its_own_cause() {
-    let schema = "@handshake = \"none\"\n@unverified = \"no handshake\"\nprotocol Orders {\n    function send(s: char[max 8]);\n}\n";
+    let schema = "@handshake = \"none\"\n@waives = \"no handshake\"\nprotocol Orders {\n    function send(s: char[max 8]);\n}\n";
     let chains = api(&compile(&[("api", schema)]), "Orders").unwrap();
     let [chain, ..] = &chains.chains[..] else {
         panic!("{chains:?}")
@@ -357,9 +357,9 @@ pub(crate) mod across {
     }
 
     const A: &str =
-        "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n";
-    const B: &str = "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n";
-    const C: &str = "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n";
+        "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n";
+    const B: &str = "use a::api::Blob\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n";
+    const C: &str = "use b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n";
     const DEP_A: &str = "dependencies = {\n    a = { path = \"../a\" }\n}\n";
     const DEP_B: &str = "dependencies = {\n    b = { path = \"../b\" }\n}\n";
 
@@ -447,11 +447,11 @@ pub(crate) mod across {
         package(&tmp.path().join("a"), "a", "", A, &[]);
         // `b` marks no field: its protocol, which reaches `Upload`, says why.
         let b = "use a::api::Blob\n\nstruct Upload {\n    data: Blob\n}\n\n\
-                 @unverified = \"b's uploader hands the blob on\"\nprotocol Uploader {\n    function put(u: Upload);\n}\n";
+                 @waives = \"b's uploader hands the blob on\"\nprotocol Uploader {\n    function put(u: Upload);\n}\n";
         package(&tmp.path().join("b"), "b", DEP_A, b, &[]);
-        let c = "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\n\
+        let c = "use b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\n\
                  protocol Orders {\n    function send(o: Order);\n}\n";
-        let deps = "dependencies = {\n    b = { path = \"../b\" accept_unverified = { Uploader = [\"bounded_size\"] } }\n}\n";
+        let deps = "dependencies = {\n    b = { path = \"../b\" accept_waivers = { Uploader = [\"bounded_size\"] } }\n}\n";
         package(&tmp.path().join("c"), "c", deps, c, &[]);
         let context = built(tmp.path(), "c");
 
@@ -485,16 +485,16 @@ pub(crate) mod across {
     fn two_causes_are_two_chains_each_with_its_own_origin() {
         let tmp = tempfile::tempdir().unwrap();
         let a = format!(
-            "{A}\n@unverified(bounded_size = \"free text from the old CRM\")\ntype Note = string\n"
+            "{A}\n@waives(bounded_size = \"free text from the old CRM\")\ntype Note = string\n"
         );
         package(&tmp.path().join("a"), "a", "", &a, &[]);
         let b = format!(
-            "use a::api::Blob\nuse a::api::Note\n\n{}\nstruct Memo {{\n    @unverified(bounded_size = \"memos are a's notes\")\n    text: Note\n}}\n",
+            "use a::api::Blob\nuse a::api::Note\n\n{}\nstruct Memo {{\n    @waives(bounded_size = \"memos are a's notes\")\n    text: Note\n}}\n",
             B.trim_start_matches("use a::api::Blob\n\n")
         );
         package(&tmp.path().join("b"), "b", DEP_A, &b, &[]);
         let c = "use b::api::Memo\nuse b::api::Upload\n\nstruct Order {\n    blob: Upload\n    memo: Memo\n}\n\n\
-                 @unverified = \"orders carry both\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
+                 @waives = \"orders carry both\"\nprotocol Orders {\n    function send(o: Order);\n}\n";
         package(&tmp.path().join("c"), "c", DEP_B, c, &[]);
         let context = built(tmp.path(), "c");
 
@@ -551,7 +551,7 @@ pub(crate) mod across {
             "struct S {\n    a: u32\n}\n",
             &[("cbor.json", profile)],
         );
-        let app = "@unverified = \"cbor has no vectors yet\"\nprotocol Orders {\n    function send(a: u32);\n}\n";
+        let app = "@waives = \"cbor has no vectors yet\"\nprotocol Orders {\n    function send(a: u32);\n}\n";
         let config = "dependencies = {\n    acme = { path = \"../acme\"  }\n}\nwire = { format = \"com.acme.cbor@1\" }\n";
         package(&tmp.path().join("app"), "app", config, app, &[]);
         let context = built(tmp.path(), "app");
@@ -584,9 +584,9 @@ pub(crate) mod across {
 #[test]
 fn a_part_of_a_chain_the_build_cant_see_is_a_cause_that_counts_as_given_up() {
     let models = "struct Blob {\n    data: string\n}\n\n\
-         @unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n";
+         @waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n";
     let api_schema = "use package::models::Blob\n\n\
-         @unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
+         @waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
     let context = compile(&[("api", api_schema), ("models", models)]);
     let schema = context.schema_contexts[0].borrow();
     let mut units: Vec<FrozenUnit> = schema.frozen_schema.borrow().clone().unwrap();
@@ -630,7 +630,7 @@ fn a_part_of_a_chain_the_build_cant_see_is_a_cause_that_counts_as_given_up() {
 fn an_incomplete_view_counts_a_declaration_it_cant_find_as_given_up() {
     use comline_core::wire::WireKind;
     use comline_core::schema::ir::frozen::unit::ConfigValue;
-    use comline_core::schema::ir::unverified::{self, WireEntries, Inherits};
+    use comline_core::schema::ir::waiver::{self, WireEntries, Inherits};
 
     // A protocol that names an envelope the view holds no declaration of.
     let parameters = [FrozenUnit::Property {
@@ -644,7 +644,7 @@ fn an_incomplete_view_counts_a_declaration_it_cant_find_as_given_up() {
         complete: true,
         ..WireEntries::default()
     };
-    let chains = unverified::chains(&parameters, &complete, Inherits::default(), &none);
+    let chains = waiver::chains(&parameters, &complete, Inherits::default(), &none);
     assert!(
         chains
             .iter()
@@ -654,8 +654,8 @@ fn an_incomplete_view_counts_a_declaration_it_cant_find_as_given_up() {
 
     // An editor's can't say, and `causes` skips it; the chain counts it as given up.
     let incomplete = WireEntries::default();
-    assert!(unverified::given_up(&parameters, &incomplete).is_empty());
-    let chains = unverified::chains(&parameters, &incomplete, Inherits::default(), &none);
+    assert!(waiver::given_up(&parameters, &incomplete).is_empty());
+    let chains = waiver::chains(&parameters, &incomplete, Inherits::default(), &none);
     assert!(
         chains
             .iter()
@@ -679,9 +679,9 @@ fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
     use comline_core::package::config::ir::compiler::interpret::interpret_context;
 
     let models = "struct Blob {\n    data: string\n}\n\n\
-         @unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n";
+         @waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n";
     let api_schema = "use package::models::Blob\n\n\
-         @unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
+         @waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(b: Blob);\n}\n";
     let context = compile(&[("api", api_schema), ("models", models)]);
 
     let by_namespace = |name: &str| {
@@ -714,10 +714,10 @@ fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
         .compile_state
         .borrow_mut()
         .complete = false;
-    // A build refuses what it can't see (`unverified::unseen`); the chain is
+    // A build refuses what it can't see (`waiver::unseen`); the chain is
     // recorded all the same.
     let refused = format!("{:?}", interpret_context(&context).unwrap_err());
-    assert!(refused.contains("unverified::unseen"), "{refused}");
+    assert!(refused.contains("waiver::unseen"), "{refused}");
     assert!(refused.contains("protocol `Orders`"), "{refused}");
     assert!(refused.contains("can't see"), "{refused}");
 
@@ -749,7 +749,7 @@ fn a_type_that_holds_an_unbounded_value_and_recorded_no_chain_is_unseen() {
 fn a_chain_is_credited_to_the_markers_on_its_own_path_not_a_sibling_fields() {
     // `T0` is marked, and so is `f0`; `f1` is covered by the struct's marker
     // only. A schema of the package that uses `T0` has a chain for each.
-    let models = "@unverified(bounded_size = \"the struct\")\nstruct T0 {\n    @unverified(bounded_size = \"the first field\")\n    f0: string\n    f1: string\n}\n";
+    let models = "@waives(bounded_size = \"the struct\")\nstruct T0 {\n    @waives(bounded_size = \"the first field\")\n    f0: string\n    f1: string\n}\n";
     let api_schema = "use package::models::T0\n\nprotocol Orders {\n    function send(t: T0);\n}\n";
     let context = compile(&[("api", api_schema), ("models", models)]);
     let chains = api(&context, "Orders").unwrap();
@@ -781,10 +781,10 @@ fn a_protocol_that_reaches_the_cause_by_another_route_asks_the_package_and_ackno
     // reaches `T2`, which holds `T1`. `p1` uses `T2`.
     let tmp = tempfile::tempdir().unwrap();
     let p0 = "struct T1 {\n    f0: T1[max 4]\n}\n\nstruct T2 {\n    f0: T1\n}\n\n\
-              @unverified = \"the protocol\"\nprotocol Q0 {\n    function f(a0: T1);\n}\n";
+              @waives = \"the protocol\"\nprotocol Q0 {\n    function f(a0: T1);\n}\n";
     across::package(&tmp.path().join("p0"), "p0", "", p0, &[]);
-    let p1 = "use p0::api::T2\n\nstruct S {\n    f0: T2\n}\n\n@unverified = \"p1 says\"\nprotocol Q1 {\n    function f(a0: S);\n}\n";
-    let deps = "dependencies = {\n    p0 = { path = \"../p0\" accept_unverified = { Q0 = [\"bounded_size\"] } }\n}\n";
+    let p1 = "use p0::api::T2\n\nstruct S {\n    f0: T2\n}\n\n@waives = \"p1 says\"\nprotocol Q1 {\n    function f(a0: S);\n}\n";
+    let deps = "dependencies = {\n    p0 = { path = \"../p0\" accept_waivers = { Q0 = [\"bounded_size\"] } }\n}\n";
     across::package(&tmp.path().join("p1"), "p1", deps, p1, &[]);
     let context = across::built(tmp.path(), "p1");
 
@@ -813,9 +813,9 @@ fn a_protocol_that_reaches_the_cause_by_another_route_asks_the_package_and_ackno
 
 #[test]
 fn a_package_that_was_not_asked_is_held_to_nothing_and_one_that_was_is() {
-    use comline_core::schema::ir::unverified::chain::PackageLink;
+    use comline_core::schema::ir::waiver::chain::PackageLink;
 
-    let ack = |reason: &str| comline_core::schema::ir::unverified::Acknowledgement {
+    let ack = |reason: &str| comline_core::schema::ir::waiver::Acknowledgement {
         guarantee: Guarantee::BoundedSize,
         scope: Scope::Type,
         path: "T".to_string(),

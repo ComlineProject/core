@@ -128,7 +128,7 @@ pub struct DepSpec {
 pub struct PackageSpec {
     pub gate: bool,
     pub handshake: Handshake,
-    pub unverified: AckSpec,
+    pub waives: AckSpec,
     pub schemas: Vec<SchemaSpec>,
     pub deps: Vec<DepSpec>,
 }
@@ -271,7 +271,7 @@ impl Spec {
             m.packages.push(Package {
                 gate: spec.gate,
                 handshake: spec.handshake,
-                unverified: None,
+                waives: None,
                 schemas,
                 deps: deps
                     .into_iter()
@@ -301,7 +301,7 @@ impl Spec {
         // what the package covers), then each acceptance (which depends on
         // what the protocols give up).
         for (pkg, spec) in self.packages.iter().enumerate() {
-            m.packages[pkg].unverified = match spec.unverified {
+            m.packages[pkg].waives = match spec.waives {
                 AckSpec::Nothing => None,
                 AckSpec::Plain => Some(Ack::Plain),
                 AckSpec::Keys(mask) => Some(keyed(keys(mask))),

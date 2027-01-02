@@ -83,8 +83,8 @@ fn a_schema_in_memory_cannot_be_named_like_std() {
 fn a_warning_about_the_config_is_not_on_std() {
     let context = PackageSources::new()
         .config(
-            "congregation test\nspecification_version = 1\nunverified = { version_honesty = \"none does\" }\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+            "congregation test\nspecification_version = 1\nwaives = { version_honesty = \"none does\" }\n\
+             settings = { annotations = { waives = { allowed = true } } }\n",
         )
         .schema(["api"], "use std::http::Request\n\nstruct A {\n    r: Request\n}\n")
         .compile()

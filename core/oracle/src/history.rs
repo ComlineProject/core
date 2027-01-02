@@ -210,8 +210,8 @@ impl Spec {
     /// given up.
     pub fn well_written(mut self) -> Spec {
         for package in &mut self.packages {
-            if package.unverified != AckSpec::Nothing {
-                package.unverified = AckSpec::Auto;
+            if package.waives != AckSpec::Nothing {
+                package.waives = AckSpec::Auto;
             }
             for dep in &mut package.deps {
                 dep.accepts.clear();

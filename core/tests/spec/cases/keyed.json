@@ -8,11 +8,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -44,11 +44,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -60,11 +60,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    bounded_sise = \"a typo\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    bounded_sise = \"a typo\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -75,7 +75,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::unknown-guarantee",
+                        "code": "waiver::unknown-guarantee",
                         "severity": "error"
                     }
                 ]
@@ -87,11 +87,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = { schema_agreement = \"the gateway predates Comline\" }\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = { schema_agreement = \"the gateway predates Comline\" }\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -102,7 +102,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-guarantee",
+                        "code": "waiver::missing-guarantee",
                         "severity": "error"
                     }
                 ]
@@ -114,11 +114,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    version_honesty = \"just in case\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    version_honesty = \"just in case\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -138,15 +138,15 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::not-given-up",
+                        "code": "waiver::not-given-up",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -158,11 +158,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    schema_agreement = \"again\"\n}\nprotocol P {\n    function f();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = {\n    schema_agreement = \"the gateway predates Comline\",\n    wire_agreement = \"the gateway only speaks one encoding\",\n    schema_agreement = \"again\"\n}\nprotocol P {\n    function f();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -173,7 +173,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::duplicate-guarantee",
+                        "code": "waiver::duplicate-guarantee",
                         "severity": "error"
                     }
                 ]

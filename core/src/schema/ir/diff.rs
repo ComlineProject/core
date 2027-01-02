@@ -7,11 +7,11 @@ use crate::schema::ir::frozen::unit::{
     property, schema_namespace, ConfigValue, DeprecatedValue, FrozenArgument, FrozenUnit, Guarantee,
 };
 use crate::schema::ir::resolve::{declared_name, is_type, Found, Import, Resolver, Unresolved};
-use crate::schema::ir::unverified;
+use crate::schema::ir::waiver;
 use crate::wire::{official, WireKind, Profile};
 use crate::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use crate::schema::idl::annotations::{DEFAULT_FORMAT, DEFAULT_ENVELOPE, IMPLICIT_ENVELOPE};
-use crate::schema::ir::unverified::{default_format_known, WireEntries};
+use crate::schema::ir::waiver::{default_format_known, WireEntries};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -214,7 +214,7 @@ pub enum BreakingChange {
         old_value: Option<String>,
         new_value: Option<String>,
     },
-    /// A protocol gave up guarantees it used to keep (`@unverified`, or its
+    /// A protocol gave up guarantees it used to keep (`@waives`, or its
     /// set growing): peers relied on them.
     GaveUpGuarantees {
         target: String,
@@ -2167,16 +2167,16 @@ fn compare_annotations(target: &str, old: &[FrozenUnit], new: &[FrozenUnit], cha
             // What's given up is judged below; comparing the scopes, so that
             // narrowing a marker is a patch and widening one is major, is
             // for the release that freezes chains (core#222).
-            unverified::SCOPES_KEY => {}
+            waiver::ALL_KEY => {}
             // A wire number: judged by `compare_id`, which knows the envelope.
             "id" => {}
             // Adding or removing the marker is judged by the set it freezes,
             // below; only a reworded reason is reported here. What the
-            // package's `unverified` says for the protocol (`unverified_package`)
+            // package's `waives` says for the protocol (`package_waivers`)
             // is reported whenever it changes, and as a patch: the reason
             // moving between the package and the marker, or being reworded,
             // changes nothing a peer sees, and what's given up is judged below.
-            "unverified" if old_value.is_none() || new_value.is_none() => {}
+            "waives" if old_value.is_none() || new_value.is_none() => {}
             // A depth limit is a bound: raising it breaks old receivers,
             // lowering it old senders.
             "envelope" | "handshake" | "max_depth" => changes
@@ -2196,8 +2196,8 @@ fn compare_annotations(target: &str, old: &[FrozenUnit], new: &[FrozenUnit], cha
         }
     }
 
-    let old_given_up = unverified::frozen_set(old);
-    let new_given_up = unverified::frozen_set(new);
+    let old_given_up = waiver::frozen_set(old);
+    let new_given_up = waiver::frozen_set(new);
     let gave_up: Vec<Guarantee> =
         new_given_up.iter().filter(|g| !old_given_up.contains(g)).copied().collect();
     let restored: Vec<Guarantee> =

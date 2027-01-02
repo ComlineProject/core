@@ -27,7 +27,7 @@ comline-ir-formats = { path = "formats" }
 # The specification's catalog of shared names: guarantees, facts and their
 # values, the official wire entries' aliases and frozen spellings. no_std and
 # dependency-free, so the IR-only build has it too.
-comline-catalog = { git = "https://github.com/ComlineProject/specification", rev = "a9f9485169d90eca1a18c5ba62e5697612ef8926" }
+comline-catalog = { git = "https://github.com/ComlineProject/specification", rev = "4bef6945bc7bbf3398ed4fa1d21e0c01bee701e9" }
 
 # General
 eyre = "0.6.8"
@@ -63,7 +63,7 @@ default = ["compiler"]
 # everything built on them: compiling, validating, diffing and building
 # packages. On by default. Without it (`default-features = false`) the crate
 # is the IR alone: the frozen schema and config units, the CBOR helpers and
-# the IR format stamp, the annotation names, `unverified` - what a generator
+# the IR format stamp, the annotation names, `waives` - what a generator
 # reads. That build has no tree-sitter in it, so it compiles for
 # `wasm32-wasip1` and `wasm32-unknown-unknown` (tree-sitter-c2rust doesn't
 # build for WASI). Module paths are the same either way.
@@ -92,7 +92,7 @@ tempfile = "3.8"
 #   cargo install gungraun-runner --version 0.20.2 --locked
 gungraun = "=0.20.2"
 
-# The guarantee-safety property test (tests/package/unverified_oracle.rs): the
+# The guarantee-safety property test (tests/package/waiver_oracle.rs): the
 # strategies and the oracle live in `oracle/`, which doesn't depend on this
 # crate. Exact pin on proptest, like gungraun.
 proptest = "=1.5.0"

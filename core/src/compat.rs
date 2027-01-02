@@ -95,7 +95,7 @@ use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit::{max_depth, property, schema_namespace, ConfigValue, FrozenUnit};
 use crate::schema::ir::provenance::Provenance;
 use crate::schema::ir::resolve::{Found, Resolver, Unresolved};
-use crate::schema::ir::unverified::WireEntries;
+use crate::schema::ir::waiver::WireEntries;
 use crate::wire::frozen::{freeze_kind, freeze_name};
 use identities::{identify, protocol_identity, Calls};
 
@@ -1213,7 +1213,7 @@ fn wire_entries_of(
 /// it was built.
 fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireEntryFacts> {
     use crate::schema::idl::annotations::IMPLICIT_ENVELOPE;
-    use crate::schema::ir::unverified::default_format_known;
+    use crate::schema::ir::waiver::default_format_known;
     let wire_entries = configs.wire_entries();
     let (wire_format, wire_envelope) = crate::package::config::ir::frozen::wire(&configs.own);
     let (envelope, envelope_params) = frozen_envelope(parameters)
@@ -1226,7 +1226,7 @@ fn wire_in_play(parameters: &[FrozenUnit], configs: &StoredConfigs) -> Vec<WireE
         Some(f) => (f.to_string(), false),
         None => match default_format_known(&envelope, &wire_entries) {
             Some(f) => (f.to_string(), false),
-            None => (crate::schema::ir::unverified::default_format(&envelope, &wire_entries).to_string(), true),
+            None => (crate::schema::ir::waiver::default_format(&envelope, &wire_entries).to_string(), true),
         },
     };
     

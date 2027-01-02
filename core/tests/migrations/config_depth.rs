@@ -221,7 +221,7 @@ fn the_arithmetic_of_the_limit() {
 #[test]
 fn a_value_at_the_limit_round_trips_through_the_frozen_and_the_live_codec() {
     let frozen = vec![ConfigUnit::Unverified(frozen_value(MAX_VALUE_DEPTH))];
-    let live = vec![LiveConfigUnit::Unverified(live_value(MAX_VALUE_DEPTH))];
+    let live = vec![LiveConfigUnit::Waives(live_value(MAX_VALUE_DEPTH))];
     let bytes = codec::encode(&frozen).unwrap();
     assert_eq!(
         to_cbor(&live).unwrap(),
@@ -270,7 +270,7 @@ fn the_encoders_refuse_what_the_decoder_would_and_only_that() {
     assert!(codec::encode(&settings(128)).is_err());
 
     // The live encoder, the same way, with an error and not a panic.
-    let live = |levels| vec![LiveConfigUnit::Unverified(live_value(levels))];
+    let live = |levels| vec![LiveConfigUnit::Waives(live_value(levels))];
     assert!(from_cbor::<Vec<LiveConfigUnit>>(&to_cbor(&live(84)).unwrap()).is_ok());
     let error = to_cbor(&live(85)).unwrap_err().to_string();
     assert!(

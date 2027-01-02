@@ -5,7 +5,7 @@
 //! from the rules alone, says every guarantee given up anywhere a protocol
 //! reaches was acknowledged and accepted, and then each protocol's frozen
 //! given-up set has to be the oracle's. The same check as the property test
-//! in `tests/package/unverified_oracle.rs`, from what the fuzzer finds.
+//! in `tests/package/waiver_oracle.rs`, from what the fuzzer finds.
 //!
 //! A finding is a graph (printed as its files) core and the oracle disagree
 //! about, or a panic building one. Whichever of the two is wrong by the rules

@@ -4,9 +4,9 @@ use package::models::Note
 use package::models::TooLarge
 
 protocol Mail {
-    function send(@unverified(bounded_size = "legacy blob") raw: string, to: char[max 64]);
+    function send(@waives(bounded_size = "legacy blob"    ) raw: string, to: char[max 64]);
 
-    @unverified(bounded_size = "cover letters")
+    @waives(bounded_size = "cover letters"    )
     function compose(subject: string, body: string) -> string;
 
     function attach(attachment: Attachment);

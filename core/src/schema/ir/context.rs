@@ -38,8 +38,8 @@ pub struct SchemaContext {
     /// `package::config::ir::compiler::interpret::interpret_context`.
     pub warnings: RefCell<Vec<Diagnostic>>,
     /// Advice that never judges the build, kept apart from `warnings`: what a
-    /// package could do better, such as a `@unverified` that could sit
-    /// narrower (`unverified::narrower-placement`). Structured like
+    /// package could do better, such as a `@waives` that could sit
+    /// narrower (`waiver::narrower-placement`). Structured like
     /// `warnings`, and set with them.
     pub hints: RefCell<Vec<Diagnostic>>,
     /// The types it declares that hold a value without a maximum, which
@@ -48,21 +48,21 @@ pub struct SchemaContext {
     /// compiled; a dependency's schemas carry their own package's.
     pub unbounded: RefCell<Option<HashSet<String>>>,
     /// Of those, the ones whose every such value a marker on the type, or
-    /// under it, acknowledges (`@unverified(bounded_size = "...")`), with
+    /// under it, acknowledges (`@waives(bounded_size = "...")`), with
     /// where, so the package's other schemas using them are covered by it
     /// (`bounds::check_bounded_in`). Another package's marker is no use to
     /// this one, and doesn't count there.
-    pub acknowledged: RefCell<Option<std::collections::HashMap<String, Vec<crate::schema::ir::unverified::Acknowledgement>>>>,
+    pub acknowledged: RefCell<Option<std::collections::HashMap<String, Vec<crate::schema::ir::waiver::Acknowledgement>>>>,
     /// For each of the types it declares that hold a value without a maximum
     /// ([`Self::unbounded`]), each path from the type to a cause, as this
     /// schema's package saw it: what a chain of a schema that uses the type
     /// continues with (core#314). `None` until compiled, and a dependency's
     /// schemas carry their own package's; a type it has no entry for is a
     /// part of a chain the consumer can't see. In memory only: never frozen.
-    pub decl_chains: RefCell<Option<std::collections::HashMap<String, crate::schema::ir::unverified::chain::Chains>>>,
+    pub decl_chains: RefCell<Option<std::collections::HashMap<String, crate::schema::ir::waiver::chain::Chains>>>,
     /// For each of its protocols that gives something up, the chain to each
     /// cause (core#314), by protocol name. In memory only: never frozen.
-    pub protocol_chains: RefCell<std::collections::HashMap<String, crate::schema::ir::unverified::chain::Chains>>,
+    pub protocol_chains: RefCell<std::collections::HashMap<String, crate::schema::ir::waiver::chain::Chains>>,
 }
 
 impl SchemaContext {

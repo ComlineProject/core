@@ -182,9 +182,9 @@ mod reader_tests {
             // A dependency takes the keys of one source, which the table
             // says in prose: a sample for each.
             ValueType::Dict(keys) if path == "dependencies.<dependency name>" => [
-                &["path", "hash", "accept_unverified"][..],
-                &["version", "uri", "commit", "hash", "accept_unverified"],
-                &["version", "uri", "hash", "signature", "accept_unverified"],
+                &["path", "hash", "accept_waivers"][..],
+                &["version", "uri", "commit", "hash", "accept_waivers"],
+                &["version", "uri", "hash", "signature", "accept_waivers"],
             ]
             .iter()
             .map(|source| {
@@ -255,7 +255,7 @@ mod reader_tests {
     }
 
     /// Every dictionary the table closes: a key it doesn't list is refused.
-    /// Not `unverified`, whose entries are judged where the guarantees are
+    /// Not `waives`, whose entries are judged where the guarantees are
     /// known; the reader's keys are held to the table below instead.
     #[test]
     fn the_reader_refuses_a_key_the_table_does_not_list() {
@@ -283,7 +283,7 @@ mod reader_tests {
             let mut found = vec![];
             dictionaries(key.key, &key.value, &mut found);
             for path in found {
-                if path.rsplit('.').next() == Some("unverified") {
+                if path.rsplit('.').next() == Some("waives") {
                     continue;
                 }
                 closed += 1;

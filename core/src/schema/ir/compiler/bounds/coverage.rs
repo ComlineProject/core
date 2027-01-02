@@ -1,4 +1,4 @@
-//! Which `@unverified` markers cover which unbounded values (core#222).
+//! Which `@waives` markers cover which unbounded values (core#222).
 //!
 //! A value without a maximum is a *cause* of giving up `bounded_size`, found
 //! by walking what a protocol reaches: its functions, their arguments and
@@ -42,14 +42,14 @@ use crate::schema::ir::compiler::strict::{Strict, STRICT_SCOPE};
 use crate::schema::ir::frozen::types::TypeRef;
 use crate::schema::ir::frozen::unit_items;
 use crate::schema::ir::frozen::unit::{ConfigValue, FrozenUnit, Guarantee};
-use crate::schema::ir::unverified::chain::{text, Chain, Chains, Tails};
-use crate::schema::ir::unverified::{self, Acknowledgement};
+use crate::schema::ir::waiver::chain::{text, Chain, Chains, Tails};
+use crate::schema::ir::waiver::{self, Acknowledgement};
 use crate::settings::keys::DeclPath;
 
-const NOTHING_GIVEN_UP: DiagnosticCode = DiagnosticCode::warning("unverified::nothing-given-up");
+const NOTHING_GIVEN_UP: DiagnosticCode = DiagnosticCode::warning("waiver::nothing-given-up");
 /// Advice, never a failure: an outer marker that could sit narrower. Strict
 /// mode makes the same finding an error ([`STRICT_SCOPE`]).
-const NARROWER_PLACEMENT: DiagnosticCode = DiagnosticCode::hint("unverified::narrower-placement");
+const NARROWER_PLACEMENT: DiagnosticCode = DiagnosticCode::hint("waiver::narrower-placement");
 
 /// What a schema says of a name it uses that another schema declares.
 pub enum Foreign {
@@ -78,10 +78,10 @@ pub struct Outcome {
     pub errors: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
     /// Strict mode's: a marker wider than the innermost scope its cause allows
-    /// (`unverified::strict-scope`).
+    /// (`waiver::strict-scope`).
     pub strict: Vec<Diagnostic>,
     /// A marker where strict isn't in force that could sit narrower
-    /// (`unverified::narrower-placement`).
+    /// (`waiver::narrower-placement`).
     pub hints: Vec<Diagnostic>,
     /// The protocols that give up bounded size: every one with a cause some
     /// marker covers.
@@ -89,7 +89,7 @@ pub struct Outcome {
 }
 
 /// The chains [`analyze_with_chains`] found, in what a schema's package saw:
-/// "this package" is [`PackageRef::own`](crate::schema::ir::unverified::chain::PackageRef::own).
+/// "this package" is [`PackageRef::own`](crate::schema::ir::waiver::chain::PackageRef::own).
 #[derive(Debug, Default)]
 pub struct ChainsOutcome {
     /// Each protocol that gives up `bounded_size`: the chain to each cause.
@@ -204,7 +204,7 @@ fn covers(parameters: &[FrozenUnit], scope: Scope) -> Option<String> {
     if !Guarantee::BoundedSize.entry().allows_scope(scope) {
         return None;
     }
-    match unverified::marker(parameters)? {
+    match waiver::marker(parameters)? {
         ConfigValue::Str(reason) => Some(reason.clone()),
         ConfigValue::Dict(entries) => entries.iter().find_map(|(key, value)| match value {
             ConfigValue::Str(reason) if key == Guarantee::BoundedSize.name() => {
@@ -406,7 +406,7 @@ impl Model {
                     let label = format!("protocol `{name}`");
                     let mark = model.mark(parameters, Scope::Protocol, DeclPath::Protocol, name.clone(), &label, Some(*protocol_span));
                     let slot = model.slot(Scope::Protocol, &label, mark);
-                    let legacy = mark.is_none() && unverified::marker(parameters).is_some();
+                    let legacy = mark.is_none() && waiver::marker(parameters).is_some();
                     let strict = model.strict.at(parameters, DeclPath::Protocol);
                     let mut protocol = Protocol {
                         name: name.clone(),
@@ -938,11 +938,11 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
             help
         } else if strict_here {
             // The plain form is an error under strict.
-            format!("{help}; or give up bounded size with `@unverified(bounded_size = \"…\")` on {}", elem.marker_on)
+            format!("{help}; or give up bounded size with `@waives(bounded_size = \"…\")` on {}", elem.marker_on)
         } else {
             format!(
-                "{help}; or give up bounded size with `@unverified = \"…\"` on {}, or \
-                 `@unverified(bounded_size = \"…\")` on {}",
+                "{help}; or give up bounded size with `@waives = \"…\"` on {}, or \
+                 `@waives(bounded_size = \"…\")` on {}",
                 protocols.join(", "),
                 elem.marker_on
             )
@@ -965,18 +965,18 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
                 if protocols.is_empty() {
                     format!(
                         "bound it where `{ty}` is declared, in `{package}`, or acknowledge it in {built}: \
-                         `@unverified(bounded_size = \"…\")` on {}.{doesnt_count}",
+                         `@waives(bounded_size = \"…\")` on {}.{doesnt_count}",
                         elem.marker_on
                     )
                 } else if strict_here {
                     format!(
-                        "acknowledge it in {built}: `@unverified(bounded_size = \"…\")` on {}.{doesnt_count}",
+                        "acknowledge it in {built}: `@waives(bounded_size = \"…\")` on {}.{doesnt_count}",
                         elem.marker_on
                     )
                 } else {
                     format!(
-                        "acknowledge it in {built}: `@unverified(bounded_size = \"…\")` on {}, or \
-                         `@unverified = \"…\"` on {}.{doesnt_count}",
+                        "acknowledge it in {built}: `@waives(bounded_size = \"…\")` on {}, or \
+                         `@waives = \"…\"` on {}.{doesnt_count}",
                         elem.marker_on,
                         protocols.join(", ")
                     )
@@ -1006,12 +1006,12 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
                 Diagnostic::new(
                     STRICT_SCOPE,
                     format!(
-                        "`bounded_size` is acknowledged on {}, wider than `annotations.unverified.strict` allows: the value without a maximum is held by {}",
+                        "`bounded_size` is acknowledged on {}, wider than `annotations.waives.strict` allows: the value without a maximum is held by {}",
                         mark.label,
                         reached.join(", ")
                     ),
                 )
-                .with_help(format!("move it to {}: `@unverified(bounded_size = \"…\")`", to.join(", ")))
+                .with_help(format!("move it to {}: `@waives(bounded_size = \"…\")`", to.join(", ")))
                 .maybe_span(mark.span),
             );
         } else {
@@ -1025,7 +1025,7 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
                     ),
                 )
                 .with_help(format!(
-                    "move it to {} to say where the size is given up; `annotations.unverified.strict = true` requires it",
+                    "move it to {} to say where the size is given up; `annotations.waives.strict = true` requires it",
                     to.join(", ")
                 ))
                 .maybe_span(mark.span),
@@ -1040,7 +1040,7 @@ fn judge(model: &Model, foreign: &dyn Fn(&str) -> Foreign, chains: Option<&Chain
                 Diagnostic::new(
                     NOTHING_GIVEN_UP,
                     format!(
-                        "`@unverified` on {} `{}` gives nothing up: nothing reached through it is without a maximum",
+                        "`@waives` on {} `{}` gives nothing up: nothing reached through it is without a maximum",
                         mark.scope.as_str(),
                         mark.path
                     ),

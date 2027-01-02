@@ -82,32 +82,32 @@ const FORMAT_DOESNT_FIT_ENVELOPE: DiagnosticCode =
     DiagnosticCode::error("validation::format-doesnt-fit-envelope");
 const REVERSE_CALLS_NEED_ENVELOPE: DiagnosticCode =
     DiagnosticCode::error("validation::reverse-calls-need-envelope");
-const UNVERIFIED_MISSING_MARKER: DiagnosticCode =
-    DiagnosticCode::error("unverified::missing-marker");
-const UNVERIFIED_MISSING_REASON: DiagnosticCode =
-    DiagnosticCode::error("unverified::missing-reason");
-const UNVERIFIED_UNKNOWN_GUARANTEE: DiagnosticCode =
-    DiagnosticCode::error("unverified::unknown-guarantee");
-const UNVERIFIED_DUPLICATE_GUARANTEE: DiagnosticCode =
-    DiagnosticCode::error("unverified::duplicate-guarantee");
-const UNVERIFIED_MISSING_GUARANTEE: DiagnosticCode =
-    DiagnosticCode::error("unverified::missing-guarantee");
-const UNVERIFIED_WRONG_SCOPE: DiagnosticCode =
-    DiagnosticCode::error("unverified::wrong-scope");
-const UNVERIFIED_NOT_GIVEN_UP: DiagnosticCode =
-    DiagnosticCode::warning("unverified::not-given-up");
-const UNVERIFIED_NOTHING_GIVEN_UP: DiagnosticCode =
-    DiagnosticCode::warning("unverified::nothing-given-up");
-const UNVERIFIED_SCHEMA_AGREEMENT: DiagnosticCode =
-    DiagnosticCode::warning("unverified::schema-agreement");
-const UNVERIFIED_WIRE_AGREEMENT: DiagnosticCode =
-    DiagnosticCode::warning("unverified::wire-agreement");
-const UNVERIFIED_WIRE_CONFORMANCE: DiagnosticCode =
-    DiagnosticCode::warning("unverified::wire-conformance");
-const UNVERIFIED_BOUNDED_SIZE: DiagnosticCode =
-    DiagnosticCode::warning("unverified::bounded-size");
-const UNVERIFIED_VERSION_HONESTY: DiagnosticCode =
-    DiagnosticCode::warning("unverified::version-honesty");
+const WAIVER_MISSING_MARKER: DiagnosticCode =
+    DiagnosticCode::error("waiver::missing-marker");
+const WAIVER_MISSING_REASON: DiagnosticCode =
+    DiagnosticCode::error("waiver::missing-reason");
+const WAIVER_UNKNOWN_GUARANTEE: DiagnosticCode =
+    DiagnosticCode::error("waiver::unknown-guarantee");
+const WAIVER_DUPLICATE_GUARANTEE: DiagnosticCode =
+    DiagnosticCode::error("waiver::duplicate-guarantee");
+const WAIVER_MISSING_GUARANTEE: DiagnosticCode =
+    DiagnosticCode::error("waiver::missing-guarantee");
+const WAIVER_WRONG_SCOPE: DiagnosticCode =
+    DiagnosticCode::error("waiver::wrong-scope");
+const WAIVER_NOT_GIVEN_UP: DiagnosticCode =
+    DiagnosticCode::warning("waiver::not-given-up");
+const WAIVER_NOTHING_GIVEN_UP: DiagnosticCode =
+    DiagnosticCode::warning("waiver::nothing-given-up");
+const WAIVER_SCHEMA_AGREEMENT: DiagnosticCode =
+    DiagnosticCode::warning("waiver::schema-agreement");
+const WAIVER_WIRE_AGREEMENT: DiagnosticCode =
+    DiagnosticCode::warning("waiver::wire-agreement");
+const WAIVER_WIRE_CONFORMANCE: DiagnosticCode =
+    DiagnosticCode::warning("waiver::wire-conformance");
+const WAIVER_BOUNDED_SIZE: DiagnosticCode =
+    DiagnosticCode::warning("waiver::bounded-size");
+const WAIVER_VERSION_HONESTY: DiagnosticCode =
+    DiagnosticCode::warning("waiver::version-honesty");
 
 /// What validation needs to know about names a schema imports but whose
 /// declarations aren't among its own units. Resolution is left to the
@@ -167,9 +167,9 @@ pub trait ImportLookup {
         false
     }
     /// The wire entry declarations and package wire defaults the guarantee
-    /// check reads (`unverified::given_up`). Without a package, only the
+    /// check reads (`waiver::given_up`). Without a package, only the
     /// official wire entries.
-    fn wire_entries(&self) -> crate::schema::ir::unverified::WireEntries<'_> {
+    fn wire_entries(&self) -> crate::schema::ir::waiver::WireEntries<'_> {
         Default::default()
     }
     /// An imported constant's type and value, resolved in the schema that
@@ -182,7 +182,7 @@ pub trait ImportLookup {
     /// this schema gives up, as the build computed them (core#314), for the
     /// warning that says it gives one up. `None` when the lookup has none: an
     /// editor's, which doesn't compile the packages behind them.
-    fn protocol_chains(&self, _protocol: &str) -> Option<crate::schema::ir::unverified::chain::Chains> {
+    fn protocol_chains(&self, _protocol: &str) -> Option<crate::schema::ir::waiver::chain::Chains> {
         None
     }
 }
@@ -668,7 +668,7 @@ pub fn validate_with(
 
     check_validator_sizes(units, &symbols, imports, &constants, &mut errors, &mut warnings);
     check_annotation_values(units, imports, &mut errors);
-    check_unverified(units, &imports.wire_entries(), imports, &mut errors, &mut warnings);
+    check_waivers(units, &imports.wire_entries(), imports, &mut errors, &mut warnings);
     check_provider(units, &imports.wire_entries(), &mut errors);
     check_format_fits_envelope(units, &imports.wire_entries(), &mut errors);
     validate_throws(units, &mut errors);
@@ -1364,19 +1364,19 @@ fn check_annotation_values(units: &[FrozenUnit], imports: &dyn ImportLookup, err
     }
 }
 
-/// `@unverified`: required on a protocol that gives up a guarantee, with a
+/// `@waives`: required on a protocol that gives up a guarantee, with a
 /// reason; a warning where nothing is given up (like an unused `unsafe`);
 /// and one informational warning per guarantee given up, each its own code
 /// so an organisation can raise or quiet it (`diagnostics.<code>.level`).
-fn check_unverified(
+fn check_waivers(
     units: &[FrozenUnit],
-    wire_entries: &crate::schema::ir::unverified::WireEntries,
+    wire_entries: &crate::schema::ir::waiver::WireEntries,
     imports: &dyn ImportLookup,
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) {
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified;
+    use crate::schema::ir::waiver;
 
     check_inner_markers(units, errors);
     for unit in units {
@@ -1385,28 +1385,28 @@ fn check_unverified(
         };
         // The chains behind what it gives up, where the build computed them.
         let chains = imports.protocol_chains(name);
-        let mut given_up = unverified::given_up(parameters, wire_entries);
+        let mut given_up = waiver::given_up(parameters, wire_entries);
         // Bounded size is worked out from the types a protocol reaches, by
         // the build's bounds pass, and frozen beside the rest (core#98).
-        if unverified::frozen_set(parameters).contains(&Guarantee::BoundedSize) {
+        if waiver::frozen_set(parameters).contains(&Guarantee::BoundedSize) {
             given_up.push(Guarantee::BoundedSize);
         }
-        let cause = unverified::cause(parameters, wire_entries);
+        let cause = waiver::cause(parameters, wire_entries);
         let why = |guarantee: Guarantee| match guarantee {
-            Guarantee::BoundedSize => unverified::UNBOUNDED_CAUSE.to_string(),
-            _ => unverified::cause_of(parameters, wire_entries, guarantee),
+            Guarantee::BoundedSize => waiver::UNBOUNDED_CAUSE.to_string(),
+            _ => waiver::cause_of(parameters, wire_entries, guarantee),
         };
-        // What the package's `unverified` already says why of, for this
+        // What the package's `waives` already says why of, for this
         // protocol: frozen beside it, only for what comes from a package
         // setting it takes.
         // Or what the build recorded as acknowledged: by markers at inner
         // scopes, which the protocol's own needn't repeat.
-        let acknowledged = unverified::acknowledgements(parameters);
+        let acknowledged = waiver::acknowledgements(parameters);
         let by_package = |guarantee: &Guarantee| {
-            unverified::package_reason_for(parameters, *guarantee).is_some()
+            waiver::package_reason_for(parameters, *guarantee).is_some()
                 || acknowledged.iter().any(|a| a.guarantee == *guarantee)
         };
-        let Some(marker) = unverified::marker(parameters) else {
+        let Some(marker) = waiver::marker(parameters) else {
             let uncovered: Vec<Guarantee> = given_up.iter().copied().filter(|g| !by_package(g)).collect();
             if !uncovered.is_empty() {
                 let cause = if uncovered.len() == given_up.len() {
@@ -1423,15 +1423,15 @@ fn check_unverified(
                 };
                 errors.push(
                     Diagnostic::new(
-                        UNVERIFIED_MISSING_MARKER,
+                        WAIVER_MISSING_MARKER,
                         format!(
-                            "protocol `{name}` gives up {} ({cause}) without `@unverified`",
-                            unverified::describe(&uncovered)
+                            "protocol `{name}` gives up {} ({cause}) without `@waives`",
+                            waiver::describe(&uncovered)
                         ),
                     )
                     .with_help(
-                        "say why with `@unverified = \"...\"` on the protocol, and allow the \
-                         marker in settings (`annotations.unverified.allowed = true`)"
+                        "say why with `@waives = \"...\"` on the protocol, and allow the \
+                         marker in settings (`annotations.waives.allowed = true`)"
                             .to_string(),
                     )
                     .maybe_span(Some(*span)),
@@ -1441,7 +1441,7 @@ fn check_unverified(
             }
             continue;
         };
-        let subject = format!("`@unverified` on protocol `{name}`");
+        let subject = format!("`@waives` on protocol `{name}`");
         let listed = check_reasons(marker, comline_catalog::Scope::Protocol, &subject, Some(*span), errors);
         // The keyed form: a reason for every guarantee given up, and only
         // those, under a guarantee's id.
@@ -1449,27 +1449,27 @@ fn check_unverified(
             for guarantee in given_up.iter().filter(|g| !listed.contains(g) && !by_package(g)) {
                 errors.push(
                     Diagnostic::new(
-                        UNVERIFIED_MISSING_GUARANTEE,
+                        WAIVER_MISSING_GUARANTEE,
                         format!(
-                            "protocol `{name}` gives up {} ({}) but `@unverified` doesn't say why",
+                            "protocol `{name}` gives up {} ({}) but `@waives` doesn't say why",
                             guarantee.describe(),
                             why(*guarantee)
                         ),
                     )
-                    .with_help(format!("add `{} = \"...\"` to `@unverified`", guarantee.name()))
+                    .with_help(format!("add `{} = \"...\"` to `@waives`", guarantee.name()))
                     .maybe_span(Some(*span)),
                 );
             }
             for guarantee in listed.iter().filter(|g| !given_up.contains(g)) {
                 warnings.push(
                     Diagnostic::new(
-                        UNVERIFIED_NOT_GIVEN_UP,
+                        WAIVER_NOT_GIVEN_UP,
                         format!(
                             "{subject} lists `{}`, which it doesn't give up",
                             guarantee.name()
                         ),
                     )
-                    .with_help(format!("remove `{}` from `@unverified`", guarantee.name()))
+                    .with_help(format!("remove `{}` from `@waives`", guarantee.name()))
                     .maybe_span(Some(*span)),
                 );
             }
@@ -1477,8 +1477,8 @@ fn check_unverified(
         if given_up.is_empty() {
             warnings.push(
                 Diagnostic::new(
-                    UNVERIFIED_NOTHING_GIVEN_UP,
-                    format!("protocol `{name}` is marked `@unverified` but gives nothing up ({cause})"),
+                    WAIVER_NOTHING_GIVEN_UP,
+                    format!("protocol `{name}` is marked `@waives` but gives nothing up ({cause})"),
                 )
                 .with_help("remove the marker".to_string())
                 .maybe_span(Some(*span)),
@@ -1488,7 +1488,7 @@ fn check_unverified(
     }
 }
 
-/// The `@unverified` markers below the protocol: on a function, an argument,
+/// The `@waives` markers below the protocol: on a function, an argument,
 /// a struct or error field, a struct, an error or a type alias. Each key has
 /// to be a guarantee that allows the marker's scope, as the catalog says
 /// (`schema_agreement` on an argument is an error), with a reason; a plain
@@ -1499,8 +1499,8 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     use comline_catalog::Scope;
 
     let mut at = |parameters: &[FrozenUnit], scope: Scope, subject: String, span: Option<(usize, usize)>| {
-        let Some(value) = crate::schema::ir::unverified::marker(parameters) else { return };
-        check_reasons(value, scope, &format!("`@unverified` on {subject}"), span, errors);
+        let Some(value) = crate::schema::ir::waiver::marker(parameters) else { return };
+        check_reasons(value, scope, &format!("`@waives` on {subject}"), span, errors);
     };
     for unit in units {
         match unit {
@@ -1542,7 +1542,7 @@ fn check_inner_markers(units: &[FrozenUnit], errors: &mut Vec<Diagnostic>) {
     }
 }
 
-/// What an `@unverified` at `scope` says, or the package's `unverified`: a
+/// What a `@waives` at `scope` says, or the package's `waives`: a
 /// reason for all it covers, or one for each guarantee it lists. Returns
 /// those. `subject` says whose it is, for the messages.
 fn check_reasons(
@@ -1561,7 +1561,7 @@ fn check_reasons(
         ConfigValue::Str(reason) => {
             if reason.trim().is_empty() {
                 wrong(
-                    Diagnostic::new(UNVERIFIED_MISSING_REASON, format!("{subject} needs a reason"))
+                    Diagnostic::new(WAIVER_MISSING_REASON, format!("{subject} needs a reason"))
                         .with_help(SAY_WHY.to_string()),
                 );
             }
@@ -1571,7 +1571,7 @@ fn check_reasons(
                     scope.as_str()
                 );
                 wrong(
-                    Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help("write it on the protocol".to_string()),
+                    Diagnostic::new(WAIVER_WRONG_SCOPE, message).with_help("write it on the protocol".to_string()),
                 );
             }
         }
@@ -1583,7 +1583,7 @@ fn check_reasons(
                 };
                 if listed.contains(&guarantee) {
                     let message = format!("{subject} gives a reason for `{key}` twice");
-                    wrong(Diagnostic::new(UNVERIFIED_DUPLICATE_GUARANTEE, message));
+                    wrong(Diagnostic::new(WAIVER_DUPLICATE_GUARANTEE, message));
                     continue;
                 }
                 listed.push(guarantee);
@@ -1597,16 +1597,16 @@ fn check_reasons(
                     );
                     let help = match scope {
                         comline_catalog::Scope::Package => {
-                            format!("acknowledge `{key}` with `@unverified` where it's given up")
+                            format!("acknowledge `{key}` with `@waives` where it's given up")
                         }
                         _ => format!("acknowledge `{key}` at one of those, where it's given up"),
                     };
-                    wrong(Diagnostic::new(UNVERIFIED_WRONG_SCOPE, message).with_help(help));
+                    wrong(Diagnostic::new(WAIVER_WRONG_SCOPE, message).with_help(help));
                     continue;
                 }
                 if !matches!(value, ConfigValue::Str(reason) if !reason.trim().is_empty()) {
                     let message = format!("{subject} needs a reason for `{key}`, as a string");
-                    wrong(Diagnostic::new(UNVERIFIED_MISSING_REASON, message).with_help(SAY_WHY.to_string()));
+                    wrong(Diagnostic::new(WAIVER_MISSING_REASON, message).with_help(SAY_WHY.to_string()));
                 }
             }
         }
@@ -1620,11 +1620,11 @@ fn given_up_code(guarantee: crate::schema::ir::frozen::unit::Guarantee) -> Diagn
     use crate::schema::ir::frozen::unit::Guarantee;
 
     match guarantee {
-        Guarantee::SchemaAgreement => UNVERIFIED_SCHEMA_AGREEMENT,
-        Guarantee::WireAgreement => UNVERIFIED_WIRE_AGREEMENT,
-        Guarantee::WireConformance => UNVERIFIED_WIRE_CONFORMANCE,
-        Guarantee::VersionHonesty => UNVERIFIED_VERSION_HONESTY,
-        Guarantee::BoundedSize => UNVERIFIED_BOUNDED_SIZE,
+        Guarantee::SchemaAgreement => WAIVER_SCHEMA_AGREEMENT,
+        Guarantee::WireAgreement => WAIVER_WIRE_AGREEMENT,
+        Guarantee::WireConformance => WAIVER_WIRE_CONFORMANCE,
+        Guarantee::VersionHonesty => WAIVER_VERSION_HONESTY,
+        Guarantee::BoundedSize => WAIVER_BOUNDED_SIZE,
     }
 }
 
@@ -1635,11 +1635,11 @@ fn give_up_warnings(
     span: (usize, usize),
     given_up: &[crate::schema::ir::frozen::unit::Guarantee],
     why: &dyn Fn(crate::schema::ir::frozen::unit::Guarantee) -> String,
-    chains: Option<&crate::schema::ir::unverified::chain::Chains>,
+    chains: Option<&crate::schema::ir::waiver::chain::Chains>,
     warnings: &mut Vec<Diagnostic>,
 ) {
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified::chain::{text, Chain};
+    use crate::schema::ir::waiver::chain::{text, Chain};
 
     for guarantee in given_up.iter().copied() {
         let code = given_up_code(guarantee);
@@ -1656,7 +1656,7 @@ fn give_up_warnings(
         };
         let mut warning = Diagnostic::new(
             code,
-            format!("protocol `{name}` is unverified: {} isn't established ({cause})", guarantee.describe()),
+            format!("protocol `{name}` waives {} ({cause})", guarantee.describe()),
         )
         .maybe_span(Some(span));
         if !held.is_empty() {
@@ -1666,7 +1666,7 @@ fn give_up_warnings(
     }
 }
 
-/// `key` in an `unverified` that isn't a guarantee's id, with the nearest one
+/// `key` in a `waives` that isn't a guarantee's id, with the nearest one
 /// if there is one. `subject` says whose it is, for the message.
 fn unknown_guarantee(subject: &str, key: &str) -> Diagnostic {
     use crate::schema::ir::frozen::unit::Guarantee;
@@ -1676,26 +1676,26 @@ fn unknown_guarantee(subject: &str, key: &str) -> Diagnostic {
         message.push_str(&format!(" - did you mean `{s}`?"));
     }
     let known: Vec<String> = Guarantee::ALL.iter().map(|g| format!("`{}`", g.name())).collect();
-    Diagnostic::new(UNVERIFIED_UNKNOWN_GUARANTEE, message).with_help(format!("the guarantees are {}", known.join(", ")))
+    Diagnostic::new(WAIVER_UNKNOWN_GUARANTEE, message).with_help(format!("the guarantees are {}", known.join(", ")))
 }
 
-/// The package's `unverified` (`config.idp`): why the package gives up what
+/// The package's `waives` (`config.idp`): why the package gives up what
 /// its settings give up. The errors in what it says: a reason that's missing,
 /// a key that isn't a guarantee or is listed twice, and a guarantee the
 /// catalog doesn't give package scope (what a type gives, such as
 /// `bounded_size`, is acknowledged where it's used). Whether the protocols
-/// give up what it lists is [`check_package_unverified_used`]'s.
-pub fn check_package_unverified(package: &ConfigValue) -> Vec<Diagnostic> {
+/// give up what it lists is [`check_package_waives_used`]'s.
+pub fn check_package_waives(package: &ConfigValue) -> Vec<Diagnostic> {
     let mut errors = vec![];
-    check_reasons(package, comline_catalog::Scope::Package, "`unverified` in config.idp", None, &mut errors);
+    check_reasons(package, comline_catalog::Scope::Package, "`waives` in config.idp", None, &mut errors);
     errors
 }
 
-/// A warning for each guarantee the package's `unverified` lists that none of
+/// A warning for each guarantee the package's `waives` lists that none of
 /// the protocols taking its settings gives up through them (`covered`: what
-/// [`unverified::package_covered_by`] says of the package's schemas), like a
+/// [`waiver::package_covered_by`] says of the package's schemas), like a
 /// guarantee a protocol's own marker lists and doesn't give up.
-pub fn check_package_unverified_used(
+pub fn check_package_waives_used(
     package: &ConfigValue,
     covered: &[crate::schema::ir::frozen::unit::Guarantee],
 ) -> Vec<Diagnostic> {
@@ -1711,29 +1711,29 @@ pub fn check_package_unverified_used(
         .filter(|g| g.entry().allows_scope(Scope::Package) && !covered.contains(g))
         .map(|guarantee| {
             Diagnostic::new(
-                UNVERIFIED_NOT_GIVEN_UP,
+                WAIVER_NOT_GIVEN_UP,
                 format!(
-                    "`unverified` in config.idp lists `{}`, which no protocol taking the package's settings gives up through them",
+                    "`waives` in config.idp lists `{}`, which no protocol taking the package's settings gives up through them",
                     guarantee.name()
                 ),
             )
-            .with_help(format!("remove `{}` from `unverified`", guarantee.name()))
+            .with_help(format!("remove `{}` from `waives`", guarantee.name()))
         })
         .collect()
 }
 
 /// The connection set `set`'s own wire, which gives up `causes`
-/// ([`unverified::set_causes`](crate::schema::ir::unverified::set_causes)),
-/// against its `unverified`: the errors, then the warnings. As for a protocol,
+/// ([`waiver::set_causes`](crate::schema::ir::waiver::set_causes)),
+/// against its `waives`: the errors, then the warnings. As for a protocol,
 /// everything given up needs a reason and each guarantee given up is a warning,
 /// as is a reason for one that isn't.
-pub fn check_set_unverified(
+pub fn check_set_waives(
     set: &str,
     causes: &[(crate::schema::ir::frozen::unit::Guarantee, String)],
     acknowledged: Option<&ConfigValue>,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified;
+    use crate::schema::ir::waiver;
 
     let (mut errors, mut warnings) = (vec![], vec![]);
     let mut given_up: Vec<Guarantee> = causes.iter().map(|(g, _)| *g).collect();
@@ -1747,22 +1747,22 @@ pub fn check_set_unverified(
         }
         why.join("; ")
     };
-    let at = format!("`connections.{set}.unverified`");
+    let at = format!("`connections.{set}.waives`");
 
     match acknowledged {
         None if given_up.is_empty() => {}
         None => errors.push(
             Diagnostic::new(
-                UNVERIFIED_MISSING_MARKER,
+                WAIVER_MISSING_MARKER,
                 format!(
-                    "set `{set}`'s own `wire` gives up {} ({}) without `unverified`",
-                    unverified::describe(&given_up),
+                    "set `{set}`'s own `wire` gives up {} ({}) without `waives`",
+                    waiver::describe(&given_up),
                     why(&given_up)
                 ),
             )
             .with_help(format!(
-                "say why beside the set's `wire`, `connections = {{ {set} = {{ unverified = \"...\" }} }}`, and \
-                 allow it in settings (`annotations.unverified.allowed = true`)"
+                "say why beside the set's `wire`, `connections = {{ {set} = {{ waives = \"...\" }} }}`, and \
+                 allow it in settings (`annotations.waives.allowed = true`)"
             )),
         ),
         Some(reasons) => {
@@ -1771,7 +1771,7 @@ pub fn check_set_unverified(
                 for guarantee in given_up.iter().filter(|g| !listed.contains(g)) {
                     errors.push(
                         Diagnostic::new(
-                            UNVERIFIED_MISSING_GUARANTEE,
+                            WAIVER_MISSING_GUARANTEE,
                             format!(
                                 "set `{set}`'s own `wire` gives up {} ({}) but {at} doesn't say why",
                                 guarantee.describe(),
@@ -1786,7 +1786,7 @@ pub fn check_set_unverified(
             for guarantee in listed.iter().filter(allowed).filter(|g| !given_up.contains(g)) {
                 warnings.push(
                     Diagnostic::new(
-                        UNVERIFIED_NOT_GIVEN_UP,
+                        WAIVER_NOT_GIVEN_UP,
                         format!("{at} lists `{}`, which the set's own `wire` doesn't give up", guarantee.name()),
                     )
                     .with_help(format!("remove `{}` from {at}", guarantee.name())),
@@ -1795,7 +1795,7 @@ pub fn check_set_unverified(
             if given_up.is_empty() && listed.is_empty() {
                 warnings.push(
                     Diagnostic::new(
-                        UNVERIFIED_NOTHING_GIVEN_UP,
+                        WAIVER_NOTHING_GIVEN_UP,
                         format!("{at} acknowledges nothing: the set's own `wire` gives nothing up"),
                     )
                     .with_help(format!("remove {at}")),
@@ -1806,7 +1806,7 @@ pub fn check_set_unverified(
     warnings.extend(given_up.iter().map(|guarantee| {
         Diagnostic::new(
             given_up_code(*guarantee),
-            format!("set `{set}` is unverified: {} isn't established ({})", guarantee.describe(), why(&[*guarantee])),
+            format!("set `{set}` waives {} ({})", guarantee.describe(), why(&[*guarantee])),
         )
     }));
     (errors, warnings)
@@ -1817,7 +1817,7 @@ pub fn check_set_unverified(
 /// sides do) need an envelope whose frames tell requests from replies.
 /// `comline.call` (`@1`) can't: a frame the server starts would be read as a
 /// reply.
-fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unverified::WireEntries, errors: &mut Vec<Diagnostic>) {
+fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::waiver::WireEntries, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
@@ -1854,8 +1854,8 @@ fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unveri
         }
         // A protocol's envelope (written, the package's or core's default,
         // `comline.call@3`) carries calls both ways unless it states otherwise.
-        let envelope = crate::schema::ir::unverified::envelope(parameters, wire_entries);
-        if crate::schema::ir::unverified::one_way_only(envelope, wire_entries) {
+        let envelope = crate::schema::ir::waiver::envelope(parameters, wire_entries);
+        if crate::schema::ir::waiver::one_way_only(envelope, wire_entries) {
             let envelope = crate::wire::official::profile(crate::wire::WireKind::Envelope, envelope)
                 .map_or(envelope, |profile| profile.name.as_str());
             let provider = provider.unwrap_or_default();
@@ -1879,13 +1879,13 @@ fn check_provider(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unveri
 }
 
 /// A protocol's envelope has to be able to carry what its format writes
-/// ([`unverified::misfit`]): caught here, as no runtime checks it on the wire.
-fn check_format_fits_envelope(units: &[FrozenUnit], wire_entries: &crate::schema::ir::unverified::WireEntries, errors: &mut Vec<Diagnostic>) {
+/// ([`waiver::misfit`]): caught here, as no runtime checks it on the wire.
+fn check_format_fits_envelope(units: &[FrozenUnit], wire_entries: &crate::schema::ir::waiver::WireEntries, errors: &mut Vec<Diagnostic>) {
     for unit in units {
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, span, .. }) = unit else {
             continue;
         };
-        if let Some((envelope, grammar, format)) = crate::schema::ir::unverified::misfit(parameters, wire_entries) {
+        if let Some((envelope, grammar, format)) = crate::schema::ir::waiver::misfit(parameters, wire_entries) {
             errors.push(
                 Diagnostic::new(
                     FORMAT_DOESNT_FIT_ENVELOPE,
@@ -2000,7 +2000,7 @@ fn check_params(
                     if let Some((key, _)) = entries.iter().find(|(k, _)| k != "name" && k != "method_names") {
                         problem = Some(format!("'@envelope': `{key}` isn't allowed: expected `name` or `method_names`"));
                     } else if value.entry("method_names").is_some() {
-                        if !crate::schema::ir::unverified::names_calls(written, &imports.wire_entries()) {
+                        if !crate::schema::ir::waiver::names_calls(written, &imports.wire_entries()) {
                             problem = Some(names_no_calls(written));
                         } else if annotations::MethodNames::of(value).is_none() {
                             problem = Some("'method_names' must be `bare` or `qualified`".to_string());
@@ -2029,9 +2029,9 @@ fn check_params(
             );
             continue;
         }
-        // `@unverified`'s keys are guarantees, which `check_unverified` reports
+        // `@waives`'s keys are guarantees, which `check_waivers` reports
         // with codes of its own.
-        if let (ConfigValue::Dict(entries), Some(keys), false) = (value, config_value::dict_keys(&info.value), name == "unverified") {
+        if let (ConfigValue::Dict(entries), Some(keys), false) = (value, config_value::dict_keys(&info.value), name == "waives") {
             let checked = config_value::check_entries(keys, entries.iter().map(|(k, v)| (k.as_str(), v.form())));
             if let Err(problems) = checked {
                 for problem in problems {
@@ -2049,7 +2049,7 @@ fn check_params(
         // has nothing it could change.
         if name == "envelope" && value.entry("method_names").is_some() {
             if let Some(envelope) = annotations::EnvelopeValue::of(value)
-                .filter(|f| !crate::schema::ir::unverified::names_calls(f.name, &imports.wire_entries()))
+                .filter(|f| !crate::schema::ir::waiver::names_calls(f.name, &imports.wire_entries()))
             {
                 errors.push(
                     Diagnostic::new(ANNOTATION_VALUE_MISMATCH, names_no_calls(envelope.name))

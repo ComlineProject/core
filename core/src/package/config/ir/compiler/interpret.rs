@@ -21,8 +21,8 @@ use crate::schema::ir::context::SchemaContext;
 use crate::schema::ir::compiler::bounds::Foreign;
 use crate::schema::ir::frozen::unit::FrozenUnit;
 use crate::schema::ir::frozen::unit_items;
-use crate::schema::ir::unverified::chain::{Chains, PackageRef, Tails};
-use crate::schema::ir::unverified::Acknowledgement;
+use crate::schema::ir::waiver::chain::{Chains, PackageRef, Tails};
+use crate::schema::ir::waiver::Acknowledgement;
 use crate::schema::ir::validation;
 use crate::schema::ir::package_wire::PackageWire;
 use crate::settings::effective::package_settings;
@@ -75,7 +75,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     let connection_table = package_connections(project_context)?;
     check_connection_wire_declared(project_context, &connection_table)?;
     let own_namespaces_in_order: Vec<Vec<String>> = own_schemas.iter().map(|s| s.borrow().namespace.clone()).collect();
-    let wire_entries = crate::schema::ir::unverified::WireEntries::of(project_context);
+    let wire_entries = crate::schema::ir::waiver::WireEntries::of(project_context);
     let connection_package = connection_sets::Package {
         wire: &wire,
         table: &connection_table,
@@ -93,7 +93,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     // whole come first: a wire no set can have is refused as that alone.
     let mut set_warnings = vec![];
     if connection_findings.is_empty() {
-        let (errors, warnings) = check_sets_unverified(&connection_table, &wire_entries, &own_settings);
+        let (errors, warnings) = check_sets_waives(&connection_table, &wire_entries, &own_settings);
         if !errors.is_empty() {
             let rendered = render_each(&errors, "config.idp", "");
             schema_errors.push(format!("config.idp's `connections` is invalid:\n{}", rendered.join("\n\n")));
@@ -119,9 +119,9 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     }
     // What the package says of what its own settings give up, for every
     // protocol that takes them.
-    let package_unverified = crate::package::config::ir::frozen::unverified(own_config);
-    if let Some(package_unverified) = package_unverified {
-        check_package_unverified(package_unverified, &own_settings)?;
+    let package_waives = crate::package::config::ir::frozen::waives(own_config);
+    if let Some(package_waives) = package_waives {
+        check_package_waives(package_waives, &own_settings)?;
     }
     let mut package_covered = vec![];
     // The schemas this package compiles: only a marker in one of them covers
@@ -198,25 +198,25 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         frozen_units.insert(0, FrozenUnit::Namespace(schema_context.borrow().namespace_joined()));
         // What each protocol takes from the package is read before the
         // package's handshake is frozen in, which makes it look its own.
-        let inherits = crate::schema::ir::unverified::inherits(&frozen_units);
+        let inherits = crate::schema::ir::waiver::inherits(&frozen_units);
         wire.freeze_handshake(&mut frozen_units);
-        crate::schema::ir::unverified::freeze_with(
+        crate::schema::ir::waiver::freeze_with(
             &mut frozen_units,
-            &crate::schema::ir::unverified::WireEntries::of(project_context),
-            package_unverified,
+            &crate::schema::ir::waiver::WireEntries::of(project_context),
+            package_waives,
             &inherits,
         );
-        package_covered.extend(crate::schema::ir::unverified::package_covered_by(&frozen_units));
+        package_covered.extend(crate::schema::ir::waiver::package_covered_by(&frozen_units));
         // What the package's settings and wire entries give each protocol up,
         // as chains (core#314), now that what acknowledges it is frozen.
         let mut protocol_chains = setting_chains(&frozen_units, &inherits, project_context);
-        // Strict mode (`annotations.unverified.strict`): where it applies, what
+        // Strict mode (`annotations.waives.strict`): where it applies, what
         // a package setting gives up is acknowledged beside the setting.
         let strict = crate::schema::ir::compiler::strict::Strict::of(&frozen_units, &own_settings);
         let mut strict_errors = crate::schema::ir::compiler::strict::check_package_default(
             &frozen_units,
             &strict,
-            &crate::schema::ir::unverified::WireEntries::of(project_context),
+            &crate::schema::ir::waiver::WireEntries::of(project_context),
             &inherits,
         );
         // Settings gate what the schema's author wrote; the package's
@@ -275,7 +275,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         strict_errors.extend(crate::schema::ir::compiler::strict::check_keyed(&frozen_units, &strict));
         // Advice on where a marker could sit narrower: not a warning, which the
         // build's own outcome is read from, but it can be silenced or raised
-        // like one (`diagnostics."unverified::narrower-placement".level`).
+        // like one (`diagnostics."waiver::narrower-placement".level`).
         let (hints, escalated) = resolve_diagnostic_overrides(
             &frozen_units, bounded.hints, &own_settings, &package_settings_spans,
         );
@@ -293,7 +293,7 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
             schema_errors.push(schema_context.borrow().report("has a diagnostic escalated to a build failure", &fatal));
         }
         if !strict_errors.is_empty() {
-            let breaks = "breaks strict mode for `@unverified` (`annotations.unverified.strict`)";
+            let breaks = "breaks strict mode for `@waives` (`annotations.waives.strict`)";
             schema_errors.push(schema_context.borrow().report(breaks, &strict_errors));
         }
         if !unbounded.is_empty() {
@@ -357,13 +357,13 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
     }
     ask_packages(&own_schemas);
 
-    // Under a strict package, its `unverified` is keyed too.
-    if let Some(package_unverified) = package_unverified {
+    // Under a strict package, its `waives` is keyed too.
+    if let Some(package_waives) = package_waives {
         if crate::schema::ir::compiler::strict::package_strict(&own_settings) {
             let mut covered = package_covered.clone();
             covered.sort();
             covered.dedup();
-            if let Some(error) = crate::schema::ir::compiler::strict::check_package_keyed(package_unverified, &covered) {
+            if let Some(error) = crate::schema::ir::compiler::strict::check_package_keyed(package_waives, &covered) {
                 schema_errors.push(render(&error, "config.idp", ""));
             }
         }
@@ -379,13 +379,13 @@ pub fn interpret_context(project_context: &ProjectContext) -> Result<()> {
         schema_errors.extend(render_each(&fatal, "config.idp", ""));
     }
 
-    // The package's `unverified` lists what none of its protocols give up
+    // The package's `waives` lists what none of its protocols give up
     // through its settings: a warning, on the first schema it compiled, as it
     // has no schema of its own to be on.
-    if let (Some(package_unverified), Some(first), true) = (package_unverified, &first_own, schema_errors.is_empty()) {
+    if let (Some(package_waives), Some(first), true) = (package_waives, &first_own, schema_errors.is_empty()) {
         package_covered.sort();
         package_covered.dedup();
-        let unused = validation::validator::check_package_unverified_used(package_unverified, &package_covered);
+        let unused = validation::validator::check_package_waives_used(package_waives, &package_covered);
         let frozen = first.borrow().frozen_schema.borrow().clone().unwrap_or_default();
         let (warnings, fatal) =
             resolve_diagnostic_overrides(&frozen, unused, &own_settings, &package_settings_spans);
@@ -486,47 +486,47 @@ fn connection_findings_by_schema(
     grouped
 }
 
-/// The package's `unverified`, judged without its protocols: allowed by the
-/// package's settings as `@unverified` is, and its keys and reasons sound.
-fn check_package_unverified(
-    package_unverified: &crate::schema::ir::frozen::unit::ConfigValue,
+/// The package's `waives`, judged without its protocols: allowed by the
+/// package's settings as `@waives` is, and its keys and reasons sound.
+fn check_package_waives(
+    package_waives: &crate::schema::ir::frozen::unit::ConfigValue,
     package_settings: &crate::settings::SettingsDict,
 ) -> Result<()> {
     let mut problems = crate::schema::ir::compiler::settings::enforcement::check_package_annotation(
-        "unverified",
+        "waives",
         package_settings,
         &crate::settings::SettingsSpans::default(),
-        "config.idp's `unverified` is held to the same gate as `@unverified`",
+        "config.idp's `waives` is held to the same gate as `@waives`",
     )
     .err()
     .unwrap_or_default();
     
-    problems.extend(validation::validator::check_package_unverified(package_unverified));
+    problems.extend(validation::validator::check_package_waives(package_waives));
 
     if problems.is_empty() { return Ok(()); }
 
-    bail!("config.idp's `unverified` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"));
+    bail!("config.idp's `waives` is invalid:\n{}", render_each(&problems, "config.idp", "").join("\n\n"));
 }
 
-/// What each connection set's own wire gives up, against the `unverified` beside
+/// What each connection set's own wire gives up, against the `waives` beside
 /// it: the errors, then the warnings. It is held to what the package's own is,
 /// the gate and strict mode with it.
-fn check_sets_unverified(
+fn check_sets_waives(
     table: &[(String, crate::package::config::ir::interpreter::freezing::SetWire)],
-    wire_entries: &crate::schema::ir::unverified::WireEntries,
+    wire_entries: &crate::schema::ir::waiver::WireEntries,
     package_settings: &crate::settings::SettingsDict,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     use crate::schema::ir::compiler::{settings::enforcement::check_package_annotation, strict};
 
     let (mut errors, mut warnings) = (vec![], vec![]);
     for (set, wire) in table {
-        let causes = crate::schema::ir::unverified::set_causes(wire, wire_entries);
-        if let Some(reasons) = &wire.unverified {
-            let key = format!("connections.{set}.unverified");
-            let label = format!("config.idp's `{key}` is held to the same gate as `@unverified`");
+        let causes = crate::schema::ir::waiver::set_causes(wire, wire_entries);
+        if let Some(reasons) = &wire.waives {
+            let key = format!("connections.{set}.waives");
+            let label = format!("config.idp's `{key}` is held to the same gate as `@waives`");
             let spans = crate::settings::SettingsSpans::default();
             errors.extend(
-                check_package_annotation("unverified", package_settings, &spans, &label).err().unwrap_or_default(),
+                check_package_annotation("waives", package_settings, &spans, &label).err().unwrap_or_default(),
             );
             if strict::package_strict(package_settings) && !causes.is_empty() {
                 let mut covered: Vec<_> = causes.iter().map(|(guarantee, _)| *guarantee).collect();
@@ -535,7 +535,7 @@ fn check_sets_unverified(
             }
         }
 
-        let (wrong, noted) = validation::validator::check_set_unverified(set, &causes, wire.unverified.as_ref());
+        let (wrong, noted) = validation::validator::check_set_waives(set, &causes, wire.waives.as_ref());
         errors.extend(wrong);
         warnings.extend(noted);
     }
@@ -644,17 +644,17 @@ fn dependency_ref(project_context: &ProjectContext, name: &str) -> PackageRef {
 }
 
 const TOO_MANY_CHAINS: crate::diagnostics::DiagnosticCode =
-    crate::diagnostics::DiagnosticCode::error("unverified::too-many-chains");
+    crate::diagnostics::DiagnosticCode::error("waiver::too-many-chains");
 
 /// The protocols of `units` with more chains to what they give up than a
-/// consumer's acceptance can pin ([`crate::schema::ir::unverified::pin::too_many`]),
+/// consumer's acceptance can pin ([`crate::schema::ir::waiver::pin::too_many`]),
 /// each as an error that says to bound the shared type or field: a marker
 /// removes no chain, so asking for a narrower one would be no help.
 fn too_many_chains(
     units: &[FrozenUnit],
     protocol_chains: &HashMap<String, Chains>,
 ) -> Vec<crate::diagnostics::Diagnostic> {
-    use crate::schema::ir::unverified::pin;
+    use crate::schema::ir::waiver::pin;
 
     let mut errors = vec![];
     for unit in units {
@@ -675,10 +675,10 @@ fn too_many_chains(
     errors
 }
 
-const UNSEEN: crate::diagnostics::DiagnosticCode = crate::diagnostics::DiagnosticCode::error("unverified::unseen");
+const UNSEEN: crate::diagnostics::DiagnosticCode = crate::diagnostics::DiagnosticCode::error("waiver::unseen");
 
 /// The protocols of `units` whose chains have a part the build can't see
-/// ([`ChainCause::Unseen`](crate::schema::ir::unverified::chain::ChainCause::Unseen)),
+/// ([`ChainCause::Unseen`](crate::schema::ir::waiver::chain::ChainCause::Unseen)),
 /// each as an error naming the package that can't be seen (core#314). What
 /// can't be seen counts as given up, so a build never judges a protocol with
 /// less than the whole chain.
@@ -687,7 +687,7 @@ fn unseen_chains(
     protocol_chains: &HashMap<String, Chains>,
     own: &str,
 ) -> Vec<crate::diagnostics::Diagnostic> {
-    use crate::schema::ir::unverified::chain::{text, Chain, ChainCause};
+    use crate::schema::ir::waiver::chain::{text, Chain, ChainCause};
 
     let mut errors = vec![];
     for unit in units {
@@ -767,7 +767,7 @@ fn unseen_chains(
 /// the cause through is not asked, and says so.
 fn ask_packages(own: &[Rc<RefCell<SchemaContext>>]) {
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified::chain::Chain;
+    use crate::schema::ir::waiver::chain::Chain;
 
     // The cause's position: where the last hop is, and what is there. A chain
     // with no hops holds the cause in an argument, which only its protocol
@@ -816,20 +816,20 @@ fn ask_packages(own: &[Rc<RefCell<SchemaContext>>]) {
 }
 
 /// The chains to the causes each protocol's package settings and wire entries
-/// give it (core#314), by protocol name: what `unverified::chains` says of
+/// give it (core#314), by protocol name: what `waiver::chains` says of
 /// each, with the package that declared a wire entry named.
 fn setting_chains(
     units: &[FrozenUnit],
-    inherits: &[crate::schema::ir::unverified::Inherits],
+    inherits: &[crate::schema::ir::waiver::Inherits],
     project_context: &ProjectContext,
 ) -> HashMap<String, Chains> {
-    use crate::schema::ir::unverified;
+    use crate::schema::ir::waiver;
 
     let mut found = HashMap::new();
     if !units.iter().any(|unit| matches!(unit, FrozenUnit::Protocol(_))) {
         return found;
     }
-    let wire_entries = unverified::WireEntries::of(project_context);
+    let wire_entries = waiver::WireEntries::of(project_context);
     let own_config = project_context.config_frozen.as_deref().unwrap_or(&[]);
     let declares = |units: &[crate::package::config::ir::frozen::FrozenUnit],
                     kind: crate::wire::WireKind,
@@ -851,7 +851,7 @@ fn setting_chains(
         let FrozenUnit::Protocol(unit_items::Protocol { name, parameters, .. }) = unit else { continue };
         let inherited = inherits.next().copied().unwrap_or_default();
         let mut chains = Chains::default();
-        for chain in unverified::chains(parameters, &wire_entries, inherited, &declared_in) {
+        for chain in waiver::chains(parameters, &wire_entries, inherited, &declared_in) {
             chains.add(chain);
         }
         if !chains.chains.is_empty() {
@@ -952,7 +952,7 @@ fn schema_imports(project_context: &ProjectContext) -> Leads {
 mod unseen_tests {
     use super::*;
     use crate::schema::ir::frozen::unit::Guarantee;
-    use crate::schema::ir::unverified::chain::{Chain, ChainCause, PackageLink};
+    use crate::schema::ir::waiver::chain::{Chain, ChainCause, PackageLink};
 
     fn protocol(name: &str) -> FrozenUnit {
         FrozenUnit::Protocol(unit_items::Protocol {
@@ -989,7 +989,7 @@ mod unseen_tests {
         let held = HashMap::from([("Orders".to_string(), chains)]);
         let errors = unseen_chains(&[protocol("Orders")], &held, "app");
         let [error] = &errors[..] else { panic!("{errors:?}") };
-        assert_eq!(error.code.id, "unverified::unseen");
+        assert_eq!(error.code.id, "waiver::unseen");
         assert!(error.message.contains("protocol `Orders` gives up `bounded_size`"), "{}", error.message);
         assert!(error.message.contains("in `models`"), "{}", error.message);
         let help = error.help.as_deref().unwrap();

@@ -1,11 +1,12 @@
-// The envelope rename (core#341) and the stored IR: in memory everything has
-// the names of specification 0.17, on disk format 3 keeps the spellings it
-// was written with (`comline_core::wire::frozen`, until core#319's 3 -> 4
-// step). Three ways of looking: a store the recorded CLI wrote reads back with
-// the new names; a fresh build writes the old spellings; and what the
-// golden files and `live_frozen` hold (every byte core writes, unchanged) is
-// theirs. The recorded CLI is from after the rename (core#421), and stores the
-// same spellings as the one from before it did.
+// The envelope rename (core#341), the waiver rename (core#370) and the stored
+// IR: in memory everything has the names of specification 0.31, on disk format
+// 3 keeps the spellings it was written with (`comline_core::wire::frozen`,
+// until core#319's 3 -> 4 step). Three ways of looking: a store the recorded
+// CLI wrote reads back with the new names; a fresh build writes the old
+// spellings; and what the golden files and `live_frozen` hold (every byte core
+// writes, unchanged) is theirs. The recorded CLI is from between the two
+// renames (core#421), and stores the same spellings as the one from before
+// both did.
 
 use std::fs;
 
@@ -128,17 +129,123 @@ fn a_committed_store_reads_its_guarantees_by_their_new_names() {
             _ => vec![],
         })
         .flat_map(|u| match u {
-            FrozenUnit::Unverified(set) => set,
+            FrozenUnit::GivenUp(set) => set,
             _ => vec![],
         })
         .collect();
     assert!(given_up.contains(&Guarantee::WireAgreement), "{given_up:?}");
     let props = properties(&units);
-    let unverified = props.iter().find(|(n, v)| n == "unverified" && matches!(v, ConfigValue::Dict(_))).unwrap();
-    let ConfigValue::Dict(entries) = &unverified.1 else { unreachable!() };
+    let waives = props.iter().find(|(n, v)| n == "waives" && matches!(v, ConfigValue::Dict(_))).unwrap();
+    let ConfigValue::Dict(entries) = &waives.1 else { unreachable!() };
     assert!(entries.iter().any(|(k, _)| k == "wire_agreement"), "{entries:?}");
     assert!(!entries.iter().any(|(k, _)| k == "encoding_agreement"), "{entries:?}");
     assert!(contains(&raw, "encoding_agreement") && !contains(&raw, "wire_agreement"));
+}
+
+/// The names of the waiver rename that are stored, as (today's, format 3's).
+const WAIVER_NAMES: [(&str, &str); 3] =
+    [("waives", "unverified"), ("package_waivers", "unverified_package"), ("all_waivers", "unverified_scopes")];
+
+/// The annotations called `name` under `units`.
+fn named(units: &[FrozenUnit], name: &str) -> usize {
+    properties(units).iter().filter(|(n, _)| n == name).count()
+}
+
+/// (a) The markers, what the package says for a protocol and every reason by
+/// where it was given read with their new names, and so do the package's own
+/// `waives` and the setting that allows it.
+#[test]
+fn a_committed_store_reads_its_waivers_by_their_new_names() {
+    let (store, tree) = stored_head("unverified_package");
+    let config = config_of(&store, &tree);
+    assert!(config.iter().any(|u| matches!(u, ConfigUnit::Waives(_))), "{config:?}");
+    let keys = annotations_keys(&config);
+    assert!(keys.contains(&"waives".to_string()) && !keys.contains(&"unverified".to_string()), "{keys:?}");
+
+    let (mut units, mut raw) = (vec![], vec![]);
+    walk(&store, &tree, false, &mut units, &mut raw);
+    for (new, old) in WAIVER_NAMES {
+        assert!(named(&units, new) > 0 && named(&units, old) == 0, "{new}");
+        // What it read is what is on disk, in the old spelling.
+        assert!(contains(&raw, old) && !contains(&raw, new), "{old}");
+    }
+}
+
+/// (b) And a fresh build of the same package, written with the new names,
+/// writes the old ones.
+#[test]
+fn a_fresh_build_writes_its_waivers_in_the_old_spellings() {
+    let built = Built::of(&corpus::Fixture {
+        name: "unverified_package",
+        source: "migrations/corpus/unverified_package",
+        package: ".",
+        deps: false,
+    });
+    let (_, tree) = built.head();
+    let (mut units, mut raw) = (vec![], vec![]);
+    walk(&built.store, &tree, false, &mut units, &mut raw);
+    for (new, old) in WAIVER_NAMES {
+        assert!(contains(&raw, old) && !contains(&raw, new), "{old} is written, and {new} is not");
+        assert!(named(&units, new) > 0 && named(&units, old) == 0, "{new} is read back");
+    }
+    assert!(contains(&raw, "Unverified") && !contains(&raw, "Waives") && !contains(&raw, "GivenUp"));
+}
+
+/// (b) A setting can name the marker under a declaration, and one of its codes
+/// for a level: both are stored in the old spelling, in `config.idp` and in a
+/// schema's own `settings`, with where each was written.
+#[test]
+fn a_fresh_build_writes_the_settings_that_name_a_waiver_in_the_old_spellings() {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("config.idp"),
+        "congregation app\nspecification_version = 1\n\
+         settings = {\n    struct = { field = { annotations = { waives = { allowed = true strict = true } } } }\n    \
+         diagnostics = { waiver::bounded-size = { level = \"info\" } }\n}\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/api.ids"),
+        "settings {\n    protocol.function.annotations.waives.allowed = true\n    \
+         diagnostics.\"waiver::not-given-up\".level = \"error\"\n}\n\nstruct S {\n    x: u32\n}\n",
+    )
+    .unwrap();
+    comline_core::package::build::build(dir.path()).unwrap_or_else(|e| panic!("{e:?}"));
+    let store = ObjectStore::new(dir.path());
+    let head = comline_core::package::build::cas::read_ref(
+        dir.path(),
+        comline_core::package::build::cas::REF_HEAD_MAIN_FILENAME,
+    )
+    .unwrap();
+    let commit = Commit::from_bytes(&store.read(&head).unwrap()).unwrap();
+    let tree = Tree::from_bytes(&store.read(&commit.tree).unwrap()).unwrap();
+
+    let (mut units, mut raw) = (vec![], vec![]);
+    walk(&store, &tree, false, &mut units, &mut raw);
+    for old in ["unverified::bounded-size", "unverified::not-given-up", "function.annotations.unverified.allowed"] {
+        assert!(contains(&raw, old), "{old} is written");
+    }
+    assert!(!contains(&raw, "waive"), "no new spelling is written");
+
+    let config = config_of(&store, &tree);
+    let settings = config.iter().find_map(|u| match u {
+        ConfigUnit::Settings(dict) => Some(dict),
+        _ => None,
+    });
+    let settings = settings.expect("settings");
+    assert_eq!(settings.get_path("struct.field.annotations.waives.strict"), Some(&SettingsValue::Bool(true)));
+    assert_eq!(settings.get_path("diagnostics.waiver::bounded-size.level"), Some(&SettingsValue::Str("info".into())));
+    let schema = units.iter().find_map(|u| match u {
+        FrozenUnit::Settings(settings) => Some(settings),
+        _ => None,
+    });
+    let schema = schema.expect("the schema's settings");
+    assert_eq!(
+        schema.values.get_path("protocol.function.annotations.waives.allowed"),
+        Some(&SettingsValue::Bool(true))
+    );
+    assert!(schema.spans.0.contains_key("diagnostics.waiver::not-given-up.level"), "{:?}", schema.spans);
 }
 
 /// (b) A fresh build of a package written with the new names writes the old
@@ -173,19 +280,19 @@ fn annotations_round_trip_at_every_depth_in_either_spelling() {
     use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
     use comline_core::schema::ir::frozen::cas::blob::frozen_unit_to_blob;
 
-    for (envelope, handshake, guarantee) in [
-        ("envelope", "comline.handshake@2", "wire_agreement"),
-        ("framing", "comline@2", "encoding_agreement"),
+    for (envelope, handshake, guarantee, waives) in [
+        ("envelope", "comline.handshake@2", "wire_agreement", "waives"),
+        ("framing", "comline@2", "encoding_agreement", "unverified"),
     ] {
         let source = format!(
-            "@unverified({guarantee} = \"a\", bounded_size = \"b\")\ntype Blob = string\n\n\
-             @unverified({guarantee} = \"a\")\nstruct Message {{\n    \
-             @unverified({guarantee} = \"a\", bounded_size = \"b\")\n    body: string\n}}\n\n\
+            "@{waives}({guarantee} = \"a\", bounded_size = \"b\")\ntype Blob = string\n\n\
+             @{waives}({guarantee} = \"a\")\nstruct Message {{\n    \
+             @{waives}({guarantee} = \"a\", bounded_size = \"b\")\n    body: string\n}}\n\n\
              enum Color {{\n    Red\n}}\n\n\
              @{envelope} = {{ name = \"comline.call@3\" }}\n@handshake = {{ name = \"{handshake}\", scope = \"package\" }}\n\
-             @unverified = {{ schema_agreement = \"a\", {guarantee} = \"b\" }}\nprotocol Mail {{\n    \
-             @unverified({guarantee} = \"a\")\n    \
-             function send(@unverified({guarantee} = \"a\", bounded_size = \"b\") note: string, m: Message);\n}}\n"
+             @{waives} = {{ schema_agreement = \"a\", {guarantee} = \"b\" }}\nprotocol Mail {{\n    \
+             @{waives}({guarantee} = \"a\")\n    \
+             function send(@{waives}({guarantee} = \"a\", bounded_size = \"b\") note: string, m: Message);\n}}\n"
         );
         let document = parse_schema(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
         let units = IncrementalInterpreter::check_and_from_declarations(document.0, None)
@@ -200,6 +307,7 @@ fn annotations_round_trip_at_every_depth_in_either_spelling() {
             let raw: Vec<u8> = units.iter().flat_map(|u| frozen_unit_to_blob(u).unwrap().content).collect();
             assert!(contains(&raw, "framing") && contains(&raw, "encoding_agreement") && contains(&raw, "comline@2"));
             assert!(!contains(&raw, "wire_agreement") && !contains(&raw, "comline.handshake"));
+            assert!(contains(&raw, "unverified") && !contains(&raw, "waives"));
         }
     }
 }

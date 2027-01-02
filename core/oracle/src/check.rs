@@ -142,7 +142,7 @@ impl Stats {
         match predict(m, m.root()) {
             Prediction::Fails(reasons) => {
                 self.refused += 1;
-                for kind in ["gate", "package-unverified", "bounds", "marker", "acceptance"] {
+                for kind in ["gate", "package-waives", "bounds", "marker", "acceptance"] {
                     if reasons.iter().any(|r| r.starts_with(&format!("[{kind}]"))) {
                         *self.refused_for.entry(kind).or_default() += 1;
                     }
@@ -162,14 +162,14 @@ impl Stats {
 }
 
 /// What core's error says for each kind of reason the oracle gives: the codes
-/// of its diagnostics, as the build renders them (`[unverified::missing-marker]`),
+/// of its diagnostics, as the build renders them (`[waiver::missing-marker]`),
 /// and the dependency check's text, which has none.
 const KINDS: &[(&str, &[&str])] = &[
     ("gate", &["settings::forbidden"]),
-    ("package-unverified", &["unverified::wrong-scope", "unverified::unknown-guarantee"]),
-    ("bounds", &["bounds::unbounded", "unverified::missing-guarantee"]),
-    ("marker", &["unverified::missing-marker", "unverified::missing-guarantee", "unverified::unknown-guarantee"]),
-    ("acceptance", &["is unverified, giving up", "now gives up"]),
+    ("package-waives", &["waiver::wrong-scope", "waiver::unknown-guarantee"]),
+    ("bounds", &["bounds::unbounded", "waiver::missing-guarantee"]),
+    ("marker", &["waiver::missing-marker", "waiver::missing-guarantee", "waiver::unknown-guarantee"]),
+    ("acceptance", &["` waives ", "now gives up"]),
 ];
 
 /// What `agrees` compared, for the run's counts.

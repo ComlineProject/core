@@ -1,7 +1,7 @@
 //! Building a graph with core: the side of the check that depends on
 //! `comline-core`, so it isn't in the oracle crate (which mustn't). Included
-//! by `tests/package/unverified_oracle.rs` and by `fuzz/fuzz_targets/
-//! unverified_oracle.rs` with `#[path]`, since a crate both could depend on
+//! by `tests/package/waiver_oracle.rs` and by `fuzz/fuzz_targets/
+//! waiver_oracle.rs` with `#[path]`, since a crate both could depend on
 //! would depend on core, and core's tests on it: one copy keeps what the
 //! test and the fuzz target observe the same.
 //!
@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use comline_core::package::build::compile_package;
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::unverified;
-use comline_core::schema::ir::unverified::chain::{Chain, ChainCause};
+use comline_core::schema::ir::waiver;
+use comline_core::schema::ir::waiver::chain::{Chain, ChainCause};
 use comline_core_oracle::check::{
     Observed, ObservedChain, ObservedChains, ObservedLink, ObservedProtocol,
 };
@@ -46,7 +46,7 @@ pub fn build(m: &Model) -> Observed {
                 name, parameters, ..
             }) = unit
             {
-                let set: BTreeSet<String> = unverified::frozen_set(parameters)
+                let set: BTreeSet<String> = waiver::frozen_set(parameters)
                     .iter()
                     .map(|g| g.name().to_string())
                     .collect();

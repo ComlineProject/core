@@ -1,4 +1,4 @@
-//! `@unverified` below the protocol (core#222, item 1): on a function, an
+//! `@waives` below the protocol (core#222, item 1): on a function, an
 //! argument, a field or a type. The scopes a guarantee allows are the
 //! catalog's; a marker acknowledges what is reached through the element it
 //! sits on, and never takes a cause out of the set.
@@ -8,9 +8,9 @@ use comline_core::inspect;
 use comline_core::package::build::PackageSources;
 use comline_core::schema::ir::frozen::unit::{ConfigValue, FrozenArgument, FrozenUnit, Guarantee};
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::unverified::{self, Acknowledgement};
+use comline_core::schema::ir::waiver::{self, Acknowledgement};
 
-const ALLOW: &str = "settings = { annotations = { unverified = { allowed = true } } }\n";
+const ALLOW: &str = "settings = { annotations = { waives = { allowed = true } } }\n";
 
 fn config(extra: &str) -> String {
     format!(
@@ -60,7 +60,7 @@ fn params<'a>(units: &'a [FrozenUnit], protocol: &str) -> &'a [FrozenUnit] {
 
 /// Where the protocol's bounded size was acknowledged: scope, path, reason.
 fn at(units: &[FrozenUnit], protocol: &str) -> Vec<(Scope, String, String)> {
-    unverified::acknowledgements(params(units, protocol))
+    waiver::acknowledgements(params(units, protocol))
         .into_iter()
         .filter(|a| a.guarantee == Guarantee::BoundedSize)
         .map(|a| (a.scope, a.path, a.reason))
@@ -72,28 +72,28 @@ const WHY: &str = "legacy blob";
 #[test]
 fn the_keyed_form_is_the_dictionary_form() {
     let call =
-        built("@unverified(bounded_size = \"x\")\nprotocol P {\n    function f(s: string);\n}\n").0;
+        built("@waives(bounded_size = \"x\")\nprotocol P {\n    function f(s: string);\n}\n").0;
     let dict = built(
-        "@unverified = { bounded_size = \"x\" }\nprotocol P {\n    function f(s: string);\n}\n",
+        "@waives = { bounded_size = \"x\" }\nprotocol P {\n    function f(s: string);\n}\n",
     )
     .0;
     assert_eq!(
-        unverified::marker(params(&call, "P")),
+        waiver::marker(params(&call, "P")),
         Some(&ConfigValue::Dict(vec![(
             "bounded_size".into(),
             ConfigValue::Str("x".into())
         )]))
     );
     assert_eq!(
-        unverified::marker(params(&call, "P")),
-        unverified::marker(params(&dict, "P"))
+        waiver::marker(params(&call, "P")),
+        waiver::marker(params(&dict, "P"))
     );
 }
 
 #[test]
 fn writing_both_forms_is_an_error() {
     let err =
-        error("@unverified = \"a\"(bounded_size = \"b\")\nprotocol P {\n    function f();\n}\n");
+        error("@waives = \"a\"(bounded_size = \"b\")\nprotocol P {\n    function f();\n}\n");
     assert!(err.contains("annotations::both-forms"), "{err}");
 }
 
@@ -101,26 +101,26 @@ fn writing_both_forms_is_an_error() {
 #[test]
 fn an_argument_marker_covers_an_unbounded_argument() {
     let (units, _) = built(&format!(
-        "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string);\n}}\n"
+        "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string);\n}}\n"
     ));
     let params = params(&units, "P");
-    assert_eq!(unverified::frozen_set(params), [Guarantee::BoundedSize]);
+    assert_eq!(waiver::frozen_set(params), [Guarantee::BoundedSize]);
     assert_eq!(
         at(&units, "P"),
         [(Scope::Argument, "P.f(data)".to_string(), WHY.to_string())]
     );
     assert_eq!(
-        unverified::frozen_reasons(params),
+        waiver::frozen_reasons(params),
         [(Guarantee::BoundedSize, Some(WHY.to_string()))]
     );
     // There's no marker on the protocol, and nothing else is given up.
-    assert_eq!(unverified::marker(params), None);
+    assert_eq!(waiver::marker(params), None);
 }
 
 #[test]
 fn the_argument_keeps_its_marker_frozen_beside_it() {
     let (units, _) = built(&format!(
-        "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string, n: u32);\n}}\n"
+        "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string, n: u32);\n}}\n"
     ));
     let arguments = units
         .iter()
@@ -133,7 +133,7 @@ fn the_argument_keeps_its_marker_frozen_beside_it() {
         })
         .unwrap();
     assert_eq!(
-        unverified::marker(&arguments[0].parameters),
+        waiver::marker(&arguments[0].parameters),
         Some(&ConfigValue::Dict(vec![(
             "bounded_size".into(),
             ConfigValue::Str(WHY.into())
@@ -146,11 +146,11 @@ fn the_argument_keeps_its_marker_frozen_beside_it() {
 #[test]
 fn a_field_marker_covers_a_struct_the_protocol_reaches() {
     let (units, _) = built(&format!(
-        "struct Blob {{\n    @unverified(bounded_size = \"{WHY}\")\n    data: string\n}}\n\n\
+        "struct Blob {{\n    @waives(bounded_size = \"{WHY}\")\n    data: string\n}}\n\n\
          protocol P {{\n    function f(b: Blob);\n}}\n"
     ));
     assert_eq!(
-        unverified::frozen_set(params(&units, "P")),
+        waiver::frozen_set(params(&units, "P")),
         [Guarantee::BoundedSize]
     );
     assert_eq!(
@@ -162,7 +162,7 @@ fn a_field_marker_covers_a_struct_the_protocol_reaches() {
 #[test]
 fn a_field_marker_covers_only_the_field() {
     let err = error(&format!(
-        "struct Blob {{\n    @unverified(bounded_size = \"{WHY}\")\n    data: string\n    name: string\n}}\n\n\
+        "struct Blob {{\n    @waives(bounded_size = \"{WHY}\")\n    data: string\n    name: string\n}}\n\n\
          protocol P {{\n    function f(b: Blob);\n}}\n"
     ));
     assert!(err.contains("bounds::unbounded"), "{err}");
@@ -174,7 +174,7 @@ fn a_field_marker_covers_only_the_field() {
 #[test]
 fn a_type_marker_covers_every_use_in_the_package() {
     let (units, _) = built(&format!(
-        "@unverified(bounded_size = \"{WHY}\")\ntype Blob = string\n\n\
+        "@waives(bounded_size = \"{WHY}\")\ntype Blob = string\n\n\
          struct Holder {{\n    blob: Blob\n}}\n\n\
          protocol P {{\n    function f(b: Blob);\n    function g(h: Holder);\n}}\n\n\
          protocol Q {{\n    function h(b: Blob);\n}}\n"
@@ -183,7 +183,7 @@ fn a_type_marker_covers_every_use_in_the_package() {
     assert_eq!(at(&units, "P"), expected);
     assert_eq!(at(&units, "Q"), expected);
     assert_eq!(
-        unverified::frozen_set(params(&units, "P")),
+        waiver::frozen_set(params(&units, "P")),
         [Guarantee::BoundedSize]
     );
 }
@@ -191,7 +191,7 @@ fn a_type_marker_covers_every_use_in_the_package() {
 #[test]
 fn a_struct_marker_is_a_type_marker_too() {
     let (units, _) = built(&format!(
-        "@unverified(bounded_size = \"{WHY}\")\nstruct Blob {{\n    data: string\n    name: string\n}}\n\n\
+        "@waives(bounded_size = \"{WHY}\")\nstruct Blob {{\n    data: string\n    name: string\n}}\n\n\
          protocol P {{\n    function f(b: Blob);\n}}\n"
     ));
     assert_eq!(
@@ -203,7 +203,7 @@ fn a_struct_marker_is_a_type_marker_too() {
 #[test]
 fn a_type_in_another_schema_of_the_package_is_covered_by_its_marker() {
     let models =
-        format!("@unverified(bounded_size = \"{WHY}\")\nstruct Blob {{\n    data: string\n}}\n");
+        format!("@waives(bounded_size = \"{WHY}\")\nstruct Blob {{\n    data: string\n}}\n");
     let api = "use package::models::Blob\n\nprotocol Orders {\n    function send(b: Blob);\n}\n";
     let ctx = PackageSources::new()
         .config(&config(ALLOW))
@@ -218,7 +218,7 @@ fn a_type_in_another_schema_of_the_package_is_covered_by_its_marker() {
         .clone()
         .unwrap();
     assert_eq!(
-        unverified::frozen_set(params(&units, "Orders")),
+        waiver::frozen_set(params(&units, "Orders")),
         [Guarantee::BoundedSize]
     );
     assert_eq!(
@@ -231,7 +231,7 @@ fn a_type_in_another_schema_of_the_package_is_covered_by_its_marker() {
 #[test]
 fn a_marker_on_one_argument_leaves_the_other_an_error() {
     let err = error(&format!(
-        "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") a: string, b: string);\n}}\n"
+        "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") a: string, b: string);\n}}\n"
     ));
     assert!(err.contains("bounds::unbounded"), "{err}");
     assert!(err.contains("argument `b`"), "{err}");
@@ -244,7 +244,7 @@ fn a_marker_never_subtracts_from_what_another_path_reaches() {
     // `Blob` is reached through a marked argument and through an unmarked one.
     let err = error(&format!(
         "struct Blob {{\n    data: string\n}}\n\n\
-         protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") a: Blob);\n    function g(b: Blob);\n}}\n"
+         protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") a: Blob);\n    function g(b: Blob);\n}}\n"
     ));
     assert!(err.contains("bounds::unbounded"), "{err}");
     assert!(err.contains("`P.g(b) -> Blob.data`"), "{err}");
@@ -255,8 +255,8 @@ fn a_marker_never_subtracts_from_what_another_path_reaches() {
 #[test]
 fn a_guarantee_at_a_scope_it_doesnt_allow_is_an_error() {
     let err =
-        error("protocol P {\n    function f(@unverified(schema_agreement = \"x\") a: u32);\n}\n");
-    assert!(err.contains("unverified::wrong-scope"), "{err}");
+        error("protocol P {\n    function f(@waives(schema_agreement = \"x\") a: u32);\n}\n");
+    assert!(err.contains("waiver::wrong-scope"), "{err}");
     assert!(
         err.contains("`schema_agreement` can't be acknowledged at argument scope"),
         "{err}"
@@ -264,25 +264,25 @@ fn a_guarantee_at_a_scope_it_doesnt_allow_is_an_error() {
     assert!(err.contains("package, protocol"), "{err}");
 
     // On a field and a type as well, and the keyed form's own spelling.
-    let err = error("@unverified = { wire_agreement = \"x\" }\nstruct S {\n    a: u32\n}\n");
-    assert!(err.contains("unverified::wrong-scope"), "{err}");
+    let err = error("@waives = { wire_agreement = \"x\" }\nstruct S {\n    a: u32\n}\n");
+    assert!(err.contains("waiver::wrong-scope"), "{err}");
 }
 
 #[test]
 fn an_unknown_key_at_an_inner_scope_suggests_the_spelling() {
     let err =
-        error("protocol P {\n    function f(@unverified(bounded_sise = \"x\") a: string);\n}\n");
-    assert!(err.contains("unverified::unknown-guarantee"), "{err}");
+        error("protocol P {\n    function f(@waives(bounded_sise = \"x\") a: string);\n}\n");
+    assert!(err.contains("waiver::unknown-guarantee"), "{err}");
     assert!(err.contains("did you mean `bounded_size`?"), "{err}");
 }
 
 // (f)
 #[test]
 fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
-    let schema = "@handshake = \"none\"\nprotocol P {\n    function f(@unverified = \"legacy blob\" data: string);\n}\n";
+    let schema = "@handshake = \"none\"\nprotocol P {\n    function f(@waives = \"legacy blob\" data: string);\n}\n";
     let err = error(schema);
     // Bounded size is covered; the handshake's guarantees are not.
-    assert!(err.contains("unverified::missing-marker"), "{err}");
+    assert!(err.contains("waiver::missing-marker"), "{err}");
     assert!(
         err.contains("schema agreement and wire agreement"),
         "{err}"
@@ -292,12 +292,12 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
 
     // The protocol acknowledges those; the argument still covers its own.
     let (units, _) = built(&format!(
-        "@handshake = \"none\"\n@unverified = {{ schema_agreement = \"a\", wire_agreement = \"b\" }}\n\
-         protocol P {{\n    function f(@unverified = \"{WHY}\" data: string);\n}}\n"
+        "@handshake = \"none\"\n@waives = {{ schema_agreement = \"a\", wire_agreement = \"b\" }}\n\
+         protocol P {{\n    function f(@waives = \"{WHY}\" data: string);\n}}\n"
     ));
     let params = params(&units, "P");
     assert_eq!(
-        unverified::frozen_set(params),
+        waiver::frozen_set(params),
         [
             Guarantee::SchemaAgreement,
             Guarantee::WireAgreement,
@@ -305,11 +305,11 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
         ]
     );
     assert_eq!(
-        unverified::reason_of(params, Guarantee::BoundedSize),
+        waiver::reason_of(params, Guarantee::BoundedSize),
         Some(WHY.to_string())
     );
     assert_eq!(
-        unverified::reason_of(params, Guarantee::SchemaAgreement),
+        waiver::reason_of(params, Guarantee::SchemaAgreement),
         Some("a".to_string())
     );
 }
@@ -318,13 +318,13 @@ fn a_plain_marker_on_an_argument_covers_only_bounded_size() {
 #[test]
 fn a_marker_on_something_already_bounded_gives_nothing_up() {
     let (units, warnings) = built(&format!(
-        "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: char[max 8]);\n}}\n"
+        "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: char[max 8]);\n}}\n"
     ));
     assert!(
-        warnings.contains(&"unverified::nothing-given-up".to_string()),
+        warnings.contains(&"waiver::nothing-given-up".to_string()),
         "{warnings:?}"
     );
-    assert!(unverified::frozen_set(params(&units, "P")).is_empty());
+    assert!(waiver::frozen_set(params(&units, "P")).is_empty());
     assert!(at(&units, "P").is_empty());
 }
 
@@ -333,10 +333,10 @@ fn a_marker_on_something_already_bounded_gives_nothing_up() {
 fn a_protocol_marker_still_covers_everything() {
     let (units, warnings) = built(
         "struct Blob {\n    data: string\n}\n\n\
-         @unverified = \"all of it\"\nprotocol P {\n    function f(a: string, b: Blob);\n    function g(c: u8[]);\n}\n",
+         @waives = \"all of it\"\nprotocol P {\n    function f(a: string, b: Blob);\n    function g(c: u8[]);\n}\n",
     );
     assert_eq!(
-        unverified::frozen_set(params(&units, "P")),
+        waiver::frozen_set(params(&units, "P")),
         [Guarantee::BoundedSize]
     );
     assert_eq!(
@@ -344,7 +344,7 @@ fn a_protocol_marker_still_covers_everything() {
         [(Scope::Protocol, "P".to_string(), "all of it".to_string())]
     );
     assert!(
-        !warnings.contains(&"unverified::nothing-given-up".to_string()),
+        !warnings.contains(&"waiver::nothing-given-up".to_string()),
         "{warnings:?}"
     );
 }
@@ -352,9 +352,9 @@ fn a_protocol_marker_still_covers_everything() {
 #[test]
 fn a_keyed_protocol_marker_not_listing_it_is_still_the_validators_to_say() {
     let err = error(
-        "@unverified = { version_honesty = \"x\" }\nprotocol P {\n    function f(s: string);\n}\n",
+        "@waives = { version_honesty = \"x\" }\nprotocol P {\n    function f(s: string);\n}\n",
     );
-    assert!(err.contains("unverified::missing-guarantee"), "{err}");
+    assert!(err.contains("waiver::missing-guarantee"), "{err}");
     assert!(!err.contains("bounds::unbounded"), "{err}");
 }
 
@@ -363,8 +363,8 @@ fn an_inner_marker_makes_a_protocol_markers_omission_no_error() {
     // Bounded size is acknowledged at the argument; the protocol's keyed
     // marker needn't list it.
     let (units, _) = built(
-        "@handshake = \"none\"\n@unverified = { schema_agreement = \"a\", wire_agreement = \"b\" }\n\
-         protocol P {\n    function f(@unverified = \"x\" data: string);\n}\n",
+        "@handshake = \"none\"\n@waives = { schema_agreement = \"a\", wire_agreement = \"b\" }\n\
+         protocol P {\n    function f(@waives = \"x\" data: string);\n}\n",
     );
     assert_eq!(at(&units, "P").len(), 1);
 }
@@ -376,12 +376,12 @@ fn inspect_shows_bounded_size_given_up_with_the_inner_reason() {
         .config(&config(ALLOW))
         .schema(
             ["app"],
-            &format!("protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string);\n}}\n"),
+            &format!("protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string);\n}}\n"),
         )
         .compile()
         .unwrap();
     let [p] = inspect::protocols(&ctx).try_into().unwrap();
-    assert!(p.unverified);
+    assert!(p.waives);
     let size = p
         .guarantees
         .iter()
@@ -389,7 +389,7 @@ fn inspect_shows_bounded_size_given_up_with_the_inner_reason() {
         .unwrap();
     assert!(!size.held);
     assert_eq!(size.reason.as_deref(), Some(WHY));
-    assert_eq!(size.causes, [unverified::UNBOUNDED_CAUSE]);
+    assert_eq!(size.causes, [waiver::UNBOUNDED_CAUSE]);
     for row in p
         .guarantees
         .iter()
@@ -417,7 +417,7 @@ fn the_diagnostic_names_the_path_to_the_cause() {
     );
     // And says where a narrower marker would go.
     assert!(
-        err.contains("`@unverified(bounded_size = \"…\")` on field `data` of `Blob`"),
+        err.contains("`@waives(bounded_size = \"…\")` on field `data` of `Blob`"),
         "{err}"
     );
 }
@@ -427,10 +427,10 @@ fn a_type_nothing_reaches_must_still_be_bounded_unless_marked() {
     let err = error("struct Blob {\n    data: string\n}\n");
     assert!(err.contains("bounds::unbounded"), "{err}");
     let (_, warnings) = built(&format!(
-        "struct Blob {{\n    @unverified(bounded_size = \"{WHY}\")\n    data: string\n}}\n"
+        "struct Blob {{\n    @waives(bounded_size = \"{WHY}\")\n    data: string\n}}\n"
     ));
     assert!(
-        !warnings.contains(&"unverified::nothing-given-up".to_string()),
+        !warnings.contains(&"waiver::nothing-given-up".to_string()),
         "{warnings:?}"
     );
 }
@@ -438,19 +438,19 @@ fn a_type_nothing_reaches_must_still_be_bounded_unless_marked() {
 #[test]
 fn markers_below_the_protocol_are_off_by_default_too() {
     let schema = format!(
-        "protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") data: string);\n}}\n"
+        "protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") data: string);\n}}\n"
     );
     let err = format!("{:?}", compile(&config(""), &schema).unwrap_err());
-    assert!(err.contains("annotations.unverified.allowed"), "{err}");
-    let schema = format!("@unverified(bounded_size = \"{WHY}\")\ntype Blob = string\n");
+    assert!(err.contains("annotations.waives.allowed"), "{err}");
+    let schema = format!("@waives(bounded_size = \"{WHY}\")\ntype Blob = string\n");
     let err = format!("{:?}", compile(&config(""), &schema).unwrap_err());
-    assert!(err.contains("annotations.unverified.allowed"), "{err}");
+    assert!(err.contains("annotations.waives.allowed"), "{err}");
 }
 
 #[test]
 fn a_function_marker_covers_its_arguments_and_return() {
     let (units, _) = built(&format!(
-        "protocol P {{\n    @unverified(bounded_size = \"{WHY}\")\n    function f(a: string) -> string;\n    function g(b: u32);\n}}\n"
+        "protocol P {{\n    @waives(bounded_size = \"{WHY}\")\n    function f(a: string) -> string;\n    function g(b: u32);\n}}\n"
     ));
     assert_eq!(
         at(&units, "P"),
@@ -481,7 +481,7 @@ fn an_argument_without_markers_freezes_to_the_bytes_it_always_did() {
 
     let marked = FrozenArgument {
         parameters: vec![FrozenUnit::Property {
-            name: "unverified".into(),
+            name: "waives".into(),
             value: ConfigValue::Str("x".into()),
         }],
         ..plain
@@ -499,15 +499,15 @@ fn the_scope_record_roundtrips_and_is_read_in_order() {
         path: path.into(),
         reason: format!("why {path}"),
     };
-    unverified::acknowledge(
+    waiver::acknowledge(
         &mut parameters,
         [ack(Scope::Argument, "P.f(a)"), ack(Scope::Protocol, "P")],
     );
     // Acknowledging the same place twice records it once.
-    unverified::acknowledge(&mut parameters, [ack(Scope::Protocol, "P")]);
+    waiver::acknowledge(&mut parameters, [ack(Scope::Protocol, "P")]);
     let back: Vec<FrozenUnit> = ciborium::from_reader(cbor(&parameters).as_slice()).unwrap();
     assert_eq!(
-        unverified::acknowledgements(&back),
+        waiver::acknowledgements(&back),
         [ack(Scope::Protocol, "P"), ack(Scope::Argument, "P.f(a)")]
     );
 }
@@ -515,8 +515,8 @@ fn the_scope_record_roundtrips_and_is_read_in_order() {
 #[test]
 fn a_scope_record_a_schema_writes_itself_is_refused() {
     let err = error(&format!(
-        "@unverified_scopes = {{ bounded_size = \"forged\" }}\n\
-         protocol P {{\n    function f(@unverified(bounded_size = \"{WHY}\") a: string);\n}}\n"
+        "@all_waivers = {{ bounded_size = \"forged\" }}\n\
+         protocol P {{\n    function f(@waives(bounded_size = \"{WHY}\") a: string);\n}}\n"
     ));
-    assert!(err.contains("there is no annotation `@unverified_scopes`"), "{err}");
+    assert!(err.contains("there is no annotation `@all_waivers`"), "{err}");
 }

@@ -588,19 +588,19 @@ fn what_a_thrown_error_names_is_what_its_own_schema_names() {
 
 #[test]
 fn a_thrown_error_with_no_maximum_gives_up_bounded_size_however_it_is_named() {
-    let errors = "@unverified(bounded_size = \"free text\")\nerror Failed {\n    message = \"failed\"\n    why: string\n}\n";
+    let errors = "@waives(bounded_size = \"free text\")\nerror Failed {\n    message = \"failed\"\n    why: string\n}\n";
     // `common`'s own marker covers it, for this package.
     for (uses, name, _) in spellings("common", "Failed") {
         let api = thrower(&uses, &name);
-        let config = format!("{CONFIG}settings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n");
+        let config = format!("{CONFIG}settings = {{ annotations = {{ waives = {{ allowed = true }} }} }}\n");
         let common = format!("{errors}\nstruct Data {{\n    id: u64\n}}\n");
         let schemas = [("common", common.as_str()), ("other", OTHER), ("api", &api)];
         let project = compile_with(&config, &schemas).unwrap_or_else(|error| panic!("{name}: {error}"));
-        let given_up = project.warnings().iter().filter(|w| w.code.id == "unverified::bounded-size").count();
+        let given_up = project.warnings().iter().filter(|w| w.code.id == "waiver::bounded-size").count();
         assert_eq!(given_up, 1, "`{uses}`, `{name}`: `P` gives it up");
 
         // With no marker, it is the build's error in both.
-        let plain = common.replace("@unverified(bounded_size = \"free text\")\n", "");
+        let plain = common.replace("@waives(bounded_size = \"free text\")\n", "");
         let schemas = [("common", plain.as_str()), ("other", OTHER), ("api", &api)];
         assert_eq!(codes(compile_with(&config, &schemas)), ["bounds::unbounded"; 2], "`{uses}`, `{name}`");
     }

@@ -3,7 +3,7 @@
 //! out by a plain depth-first search and nothing else.
 //!
 //! The rules, each where the proposal states it (docs#162, *Granular
-//! `@unverified`*, "Chains: once per package, never inherited"):
+//! `@waives`*, "Chains: once per package, never inherited"):
 //!
 //! - **A path is a chain.** A diamond is two chains. Two arguments that reach
 //!   the same hops to the same cause are one.

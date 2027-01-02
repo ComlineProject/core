@@ -72,7 +72,7 @@ fn each_path(units: &mut [FrozenUnit], f: &mut impl FnMut(&mut String)) {
             | FrozenUnit::EnumVariant(..)
             | FrozenUnit::Settings(_)
             | FrozenUnit::Deprecated(_)
-            | FrozenUnit::Unverified(_) => {}
+            | FrozenUnit::GivenUp(_) => {}
             FrozenUnit::Import(import) => f(&mut import.path),
             FrozenUnit::Constant(constant) => {
                 each_type(&mut constant.ty, f);

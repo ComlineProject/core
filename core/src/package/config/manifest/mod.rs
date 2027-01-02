@@ -81,10 +81,10 @@ config! {
         ///
         /// Acknowledges, for the whole package, the guarantees its protocols give up
         /// through the package's handshake, wire or settings: one reason,
-        /// `unverified = "the gateway pins schemas by contract"`, or a reason for each
-        /// guarantee, `unverified = { schema_agreement = "..." }`. A protocol's own
-        /// `@unverified` wins where both say.
-        pub unverified: Option<At<Unverified>> = None,
+        /// `waives = "the gateway pins schemas by contract"`, or a reason for each
+        /// guarantee, `waives = { schema_agreement = "..." }`. A protocol's own
+        /// `@waives` wins where both say.
+        pub waives: Option<At<Waives>> = None,
 
         /// Authoring policy for every schema in the package.
         ///
@@ -216,9 +216,9 @@ config! {
         /// Guarantees the set's wire gives up, with a reason.
         ///
         /// Acknowledges the guarantees the set's own `wire` gives up: one reason, or a
-        /// reason for each guarantee, `unverified = { version_honesty = "..." }`. What
+        /// reason for each guarantee, `waives = { version_honesty = "..." }`. What
         /// the set takes from the package's `wire` is the package's to acknowledge.
-        pub unverified: Option<Unverified> = None,
+        pub waives: Option<Waives> = None,
     }
 
     /// A set's own `wire`: the package's, without `declares`.
@@ -421,20 +421,20 @@ impl FromConfig for WireMapping {
     }
 }
 
-/// `unverified`, frozen as `@unverified` is. What the keys and reasons say is judged
+/// `waives`, frozen as `@waives` is. What the keys and reasons say is judged
 /// where the guarantees are known, so an entry that isn't a string is kept for that
 /// to report, not refused here.
 #[derive(Debug, Clone)]
-pub struct Unverified(pub ConfigValue);
+pub struct Waives(pub ConfigValue);
 
-impl FromConfig for Unverified {
+impl FromConfig for Waives {
     fn accepts() -> ValueType {
-        annotations::unverified_value()
+        annotations::waives_value()
     }
 
     fn read(written: &Written) -> Read<Self> {
         if let Some(reason) = written.string() {
-            return Ok(Unverified(ConfigValue::Str(reason)));
+            return Ok(Waives(ConfigValue::Str(reason)));
         }
         let entries = written.dictionary().ok_or_else(|| {
             written.problem(
@@ -453,7 +453,7 @@ impl FromConfig for Unverified {
             };
             (guarantee.text(), reason)
         });
-        Ok(Unverified(ConfigValue::Dict(reasons.collect())))
+        Ok(Waives(ConfigValue::Dict(reasons.collect())))
     }
 }
 

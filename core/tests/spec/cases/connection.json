@@ -845,11 +845,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"comline.handshake@2\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@connection = admin\n@handshake = \"none\"\n@unverified = \"the admin console predates Comline\"\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
+                            "text": "@connection = admin\n@handshake = \"none\"\n@waives = \"the admin console predates Comline\"\nprotocol Ops {\n    function restart();\n}\n\n@connection = public\nprotocol Chat {\n    function send();\n}\n"
                         }
                     ],
                     "dependencies": []

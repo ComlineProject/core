@@ -1,6 +1,6 @@
 congregation base
 specification_version = 1
-settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }
+settings = { annotations = { envelope = { allowed = true } waives = { allowed = true } } }
 wire = {
     declares = {
         "com.acme.cbor@1" = { kind = "format" profile = "profiles/cbor.json" }

@@ -2,7 +2,7 @@ struct P0S0T0 {
     f0: string
 }
 
-@unverified = "because"
+@waives     = "because"
 protocol P0S0Q0 {
     function f(a0: P0S0T0);
 }

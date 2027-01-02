@@ -712,7 +712,7 @@
           "type": "object"
         },
         {
-          "description": "A protocol gave up guarantees it used to keep (`@unverified`, or its\nset growing): peers relied on them.",
+          "description": "A protocol gave up guarantees it used to keep (`@waives`, or its\nset growing): peers relied on them.",
           "properties": {
             "guarantees": {
               "items": {
@@ -1128,7 +1128,7 @@
           "$ref": "#/definitions/Acceptance"
         },
         "causes": {
-          "description": "Why it's given up, one entry per cause ([`unverified::causes`]).\nEmpty when held.",
+          "description": "Why it's given up, one entry per cause ([`waiver::causes`]).\nEmpty when held.",
           "items": {
             "type": "string"
           },
@@ -1151,14 +1151,14 @@
           "type": "boolean"
         },
         "reason": {
-          "description": "The `@unverified` reason, when it's given up and the marker carries\none: the plain form's, or the keyed form's for this guarantee. The\npackage's, where it acknowledges the guarantee and the marker has none.",
+          "description": "The `@waives` reason, when it's given up and the marker carries\none: the plain form's, or the keyed form's for this guarantee. The\npackage's, where it acknowledges the guarantee and the marker has none.",
           "type": [
             "string",
             "null"
           ]
         },
         "unproven": {
-          "description": "What it's held on trust for, one entry each ([`unverified::unproven`]):\na custom format or envelope ships vectors, and no run of an\nimplementation against them is recorded. Absent when there's nothing,\nand when it's given up.",
+          "description": "What it's held on trust for, one entry each ([`waiver::unproven`]):\na custom format or envelope ships vectors, and no run of an\nimplementation against them is recorded. Absent when there's nothing,\nand when it's given up.",
           "items": {
             "type": "string"
           },
@@ -1768,8 +1768,8 @@
           "description": "The schema it's in (`api`, or `billing::api` for a dependency's).",
           "type": "string"
         },
-        "unverified": {
-          "description": "Whether it gives something up: some guarantee isn't held, whether the\nprotocol's own `@unverified` or the package's `unverified` says why.",
+        "waives": {
+          "description": "Whether it gives something up: some guarantee isn't held, whether the\nprotocol's own `@waives` or the package's `waives` says why.",
           "type": "boolean"
         }
       },
@@ -1781,7 +1781,7 @@
         "format",
         "envelope",
         "handshake",
-        "unverified",
+        "waives",
         "guarantees"
       ],
       "type": "object"

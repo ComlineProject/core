@@ -1,6 +1,6 @@
 //! A dependency's pinned `hash` covers its config as well as its schemas
 //! (core#252): what its `config.idp` says about the wire format, the
-//! wire entries it declares and what it leaves unverified is read by whoever
+//! wire entries it declares and what it waives is read by whoever
 //! depends on it, so a change to any of it has to fail the pin.
 
 use std::path::Path;
@@ -30,7 +30,7 @@ const HANDSHAKE: &str = r#"{ "name": "com.acme.hello@1", "kind": "handshake", "f
 const SCHEMA: &str = "struct Thing {\n    id: u64\n}\n";
 
 const SETTINGS: &str =
-    "settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }\n";
+    "settings = { annotations = { envelope = { allowed = true } waives = { allowed = true } } }\n";
 
 /// The start of a `wire`, for a test to say its format and close.
 const ENCODINGS: &str = r#"wire = { declares = {
@@ -43,7 +43,7 @@ const ENCODINGS: &str = r#"wire = { declares = {
 #[derive(Clone)]
 struct Config {
     wire_format: &'static str,
-    unverified: Option<&'static str>,
+    waives: Option<&'static str>,
     /// Written between the entries, which changes nothing it says.
     noise: &'static str,
 }
@@ -52,19 +52,19 @@ impl Config {
     fn base() -> Self {
         Config {
             wire_format: "json@1",
-            unverified: None,
+            waives: None,
             noise: "",
         }
     }
 
     fn text(&self) -> String {
-        let unverified = self
-            .unverified
-            .map(|r| format!("unverified = \"{r}\"\n"))
+        let waives = self
+            .waives
+            .map(|r| format!("waives = \"{r}\"\n"))
             .unwrap_or_default();
         format!(
             "congregation acme\nspecification_version = 1\n{noise}\n\
-             {SETTINGS}{noise}{ENCODINGS} format = \"{format}\" }}\n{unverified}",
+             {SETTINGS}{noise}{ENCODINGS} format = \"{format}\" }}\n{waives}",
             noise = self.noise,
             format = self.wire_format,
         )
@@ -92,7 +92,7 @@ fn write(dir: &Path, config: &Config, handshake: &str, vectors: bool) {
 fn dependency(path: &str, pin: Option<&str>) -> DependencyConfig {
     DependencyConfig {
         name: "acme".to_string(),
-        accept_unverified: Default::default(),
+        accept_waivers: Default::default(),
         source: DependencySource::Path {
             path: path.into(),
             hash: pin.map(str::to_string),
@@ -182,16 +182,16 @@ fn adding_or_removing_vectors_fails_the_pin() {
 }
 
 #[test]
-fn a_changed_package_scope_unverified_fails_the_pin() {
+fn a_changed_package_scope_waiver_fails_the_pin() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("acme");
     let pins: Vec<String> = [None, Some("a legacy peer"), Some("another reason")]
         .into_iter()
-        .map(|unverified| {
+        .map(|waives| {
             write(
                 &dir,
                 &Config {
-                    unverified,
+                    waives,
                     ..Config::base()
                 },
                 HANDSHAKE,
@@ -207,13 +207,13 @@ fn a_changed_package_scope_unverified_fails_the_pin() {
     write(
         &dir,
         &Config {
-            unverified: Some("a legacy peer"),
+            waives: Some("a legacy peer"),
             ..Config::base()
         },
         HANDSHAKE,
         true,
     );
-    let err = resolve_pinned(tmp.path(), "acme", &pins[0]).expect_err("unverified added");
+    let err = resolve_pinned(tmp.path(), "acme", &pins[0]).expect_err("a waiver added");
     assert!(err.contains("hash mismatch"), "{err}");
 }
 

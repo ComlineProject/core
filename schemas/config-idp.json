@@ -540,8 +540,8 @@
                 }
               },
               {
-                "description": "Guarantees the set's wire gives up, with a reason.\n\nAcknowledges the guarantees the set's own `wire` gives up: one reason, or a reason for each guarantee, `unverified = { version_honesty = \"...\" }`. What the set takes from the package's `wire` is the package's to acknowledge.",
-                "key": "unverified",
+                "description": "Guarantees the set's wire gives up, with a reason.\n\nAcknowledges the guarantees the set's own `wire` gives up: one reason, or a reason for each guarantee, `waives = { version_honesty = \"...\" }`. What the set takes from the package's `wire` is the package's to acknowledge.",
+                "key": "waives",
                 "summary": "Guarantees the set's wire gives up, with a reason",
                 "value": {
                   "alternatives": [
@@ -605,8 +605,8 @@
       }
     },
     {
-      "description": "Guarantees the package gives up, with a reason.\n\nAcknowledges, for the whole package, the guarantees its protocols give up through the package's handshake, wire or settings: one reason, `unverified = \"the gateway pins schemas by contract\"`, or a reason for each guarantee, `unverified = { schema_agreement = \"...\" }`. A protocol's own `@unverified` wins where both say.",
-      "key": "unverified",
+      "description": "Guarantees the package gives up, with a reason.\n\nAcknowledges, for the whole package, the guarantees its protocols give up through the package's handshake, wire or settings: one reason, `waives = \"the gateway pins schemas by contract\"`, or a reason for each guarantee, `waives = { schema_agreement = \"...\" }`. A protocol's own `@waives` wins where both say.",
+      "key": "waives",
       "summary": "Guarantees the package gives up, with a reason",
       "value": {
         "alternatives": [
@@ -786,9 +786,9 @@
                 }
               },
               {
-                "description": "The dependency's unverified protocols this package accepts.\n\nEach is pinned to the chain to every cause of every guarantee it gives up. A chain is a list of hops, written as core prints them (`shop::orders::Order.blob`, the package, the schema, the type and, after a dot, the field; `blobs#1a2b3c4d::api::Blob` where two packages on the chain share a name), or, where it has no hops, one quoted cause: `\"wire.handshake = none\"`, `\"envelope com.acme.fr@1\"`, or for a value written in an argument its entry, `\"Orders.send(note)\"`: `accept_unverified = { Orders = { bounded_size = [[shop::orders::Order.blob, blobs::api::Blob], [\"Orders.send(note)\"]] schema_agreement = [[\"wire.handshake = none\"]] } }`. If the dependency gives up through a cause that isn't listed, the build stops until it's accepted again; a chain listed that it no longer has is only a warning. `comline deps accept` writes it, and nobody is expected to type it. The older form, `Billing = [\"schema_agreement\"]`, accepts the guarantees alone and pins no chain: it keeps working while format 3 is current.",
-                "key": "accept_unverified",
-                "summary": "The dependency's unverified protocols this package accepts",
+                "description": "The waivers of the dependency's protocols this package accepts.\n\nEach is pinned to the chain to every cause of every guarantee it gives up. A chain is a list of hops, written as core prints them (`shop::orders::Order.blob`, the package, the schema, the type and, after a dot, the field; `blobs#1a2b3c4d::api::Blob` where two packages on the chain share a name), or, where it has no hops, one quoted cause: `\"wire.handshake = none\"`, `\"envelope com.acme.fr@1\"`, or for a value written in an argument its entry, `\"Orders.send(note)\"`: `accept_waivers = { Orders = { bounded_size = [[shop::orders::Order.blob, blobs::api::Blob], [\"Orders.send(note)\"]] schema_agreement = [[\"wire.handshake = none\"]] } }`. If the dependency gives up through a cause that isn't listed, the build stops until it's accepted again; a chain listed that it no longer has is only a warning. `comline deps accept` writes it, and nobody is expected to type it. The older form, `Billing = [\"schema_agreement\"]`, accepts the guarantees alone and pins no chain: it keeps working while format 3 is current.",
+                "key": "accept_waivers",
+                "summary": "The waivers of the dependency's protocols this package accepts",
                 "value": {
                   "entry": {
                     "description": "What is accepted of one protocol of the dependency.\n\nEach guarantee with the chains to its causes (`{ bounded_size = [[shop::orders::Order.blob]] }`), or in the older form the list of guarantees (`[\"schema_agreement\"]`).",

@@ -1,6 +1,6 @@
 congregation app
 specification_version = 1
-settings = { annotations = { envelope = { allowed = true } unverified = { allowed = true } } }
+settings = { annotations = { envelope = { allowed = true } waives = { allowed = true } } }
 dependencies = {
     acme = { path = "../acme" }
 }

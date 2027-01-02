@@ -170,7 +170,7 @@ impl ProjectContext {
         &self,
         namespace: &[String],
         protocol: &str,
-    ) -> Option<crate::schema::ir::unverified::chain::Chains> {
+    ) -> Option<crate::schema::ir::waiver::chain::Chains> {
         self.protocol_chains_as(namespace, protocol, None)
     }
 
@@ -184,8 +184,8 @@ impl ProjectContext {
         namespace: &[String],
         protocol: &str,
         alias: Option<&str>,
-    ) -> Option<crate::schema::ir::unverified::chain::Chains> {
-        use crate::schema::ir::unverified::chain::PackageRef;
+    ) -> Option<crate::schema::ir::waiver::chain::Chains> {
+        use crate::schema::ir::waiver::chain::PackageRef;
 
         let schema = self.schema_contexts.iter().find(|s| s.borrow().namespace == namespace)?;
         let chains = schema.borrow().protocol_chains.borrow().get(protocol).cloned()?;
@@ -199,7 +199,7 @@ impl ProjectContext {
                 id_of(self.config_frozen.as_deref().unwrap_or(&[])),
             ),
         };
-        Some(crate::schema::ir::unverified::chain::Chains {
+        Some(crate::schema::ir::waiver::chain::Chains {
             chains: chains.chains.into_iter().map(|chain| chain.rebased(&package)).collect(),
             truncated: chains.truncated,
         })

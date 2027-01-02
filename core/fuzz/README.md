@@ -26,22 +26,22 @@ takes `&str`), and check two things:
 | `ids_parse` | `schema::idl::parse::parse_schema`: the parser, the depth and integer-range checks, and the typed document. |
 | `ids_compile` | `parse_schema`, then `IncrementalInterpreter::check_and_from_declarations` on what parses: aliases, bounds and settings checked, the frozen units built. |
 | `idp_parse` | `package::config::idl::parse::parse_config` (what `ProjectInterpreter::from_config_source` calls: the syntax and value depth checks, then the parser), then `interpret_context` on what parses. |
-| `unverified_oracle` | A graph of packages drawn from the bytes, built with `compile_package` and checked against an oracle (below). |
+| `waiver_oracle` | A graph of packages drawn from the bytes, built with `compile_package` and checked against an oracle (below). |
 | `store_migrate` | A blob of a store of a real IR format, from arbitrary bytes or from a value of the frozen types, through the codec and the migration engine's chain (below). |
 
-### `unverified_oracle`
+### `waiver_oracle`
 
 The one target whose input isn't text: the bytes are read as a package graph
 (`core/oracle`'s `Spec`: one to three packages, their schemas, structs and
-protocols, handshakes, `@unverified` markers, the package's own `unverified`,
-each consumer's `accept_unverified`, and an upstream change between two
+protocols, handshakes, `@waives` markers, the package's own `waives`,
+each consumer's `accept_waivers`, and an upstream change between two
 builds). It writes the graph as `config.idp` and `.ids` files, builds the root
 the way `comline package build` does, and checks the guarantee-safety invariant
 (core#223): the build succeeds exactly when the oracle, working from the rules
 alone, says every guarantee given up anywhere a protocol reaches was
 acknowledged and accepted, and then each protocol's frozen given-up set is the
 oracle's. It is the same check as the property test in
-`tests/package/unverified_oracle.rs`; the graph, the oracle and the
+`tests/package/waiver_oracle.rs`; the graph, the oracle and the
 `harness.rs` that builds with core are shared. A finding prints the graph as
 its files. The oracle (`core/oracle`) has no dependency on `comline-core`; it
 is its own small crate because the test and this target are in different
@@ -104,7 +104,7 @@ without nightly.
 [`.github/workflows/fuzz.yml`](../../.github/workflows/fuzz.yml):
 
 - **A pull request that touches the compiler:** each target runs for 60
-  seconds, seeded from the repo (`unverified_oracle` needs no seed or
+  seconds, seeded from the repo (`waiver_oracle` needs no seed or
   dictionary).
 - **A push to `master` that touches it, nightly, and by hand:** each target
   runs for 10 minutes on a corpus cached between runs, with a process on every

@@ -8,28 +8,28 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_unverified = { Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_waivers = { Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@unverified = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@waives = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "a",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Upload": [
                                     "bounded_size"
                                 ]
@@ -39,7 +39,7 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_waivers = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -49,7 +49,7 @@
                     "dependencies": [
                         {
                             "name": "b",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Wrap": [
                                     "bounded_size"
                                 ],
@@ -78,28 +78,28 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_unverified = { Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_waivers = { Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@unverified = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@waives = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "a",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Upload": [
                                     "bounded_size"
                                 ]
@@ -109,17 +109,17 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_waivers = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use b::api::Wrapper\n\n@unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(w: Wrapper);\n}\n"
+                            "text": "use b::api::Wrapper\n\n@waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "b",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Wrap": [
                                     "bounded_size"
                                 ],
@@ -151,7 +151,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -163,28 +163,28 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_unverified = { Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n        accept_waivers = { Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@unverified = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@waives = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "a",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Upload": [
                                     "bounded_size"
                                 ]
@@ -194,17 +194,17 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Wrap = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_waivers = { Wrap = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use b::api::Wrapper\n\n@unverified = \"orders carry the upload\"\nprotocol Orders {\n    function send(w: Wrapper);\n}\n"
+                            "text": "use b::api::Wrapper\n\n@waives = \"orders carry the upload\"\nprotocol Orders {\n    function send(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "b",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Wrap": [
                                     "bounded_size"
                                 ]
@@ -218,7 +218,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Upload` is unverified, giving up bounded size"
+                    "protocol `Upload` waives bounded size"
                 ]
             }
         },
@@ -228,22 +228,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "struct Blob {\n    data: string\n}\n\n@unverified = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
+                            "text": "struct Blob {\n    data: string\n}\n\n@waives = \"the uploader streams whatever it's given\"\nprotocol Upload {\n    function put(b: Blob);\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@unverified = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Wrapper {\n    blob: Blob\n}\n\n@waives = \"wrapping uploads\"\nprotocol Wrap {\n    function wrap(w: Wrapper);\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -254,7 +254,7 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_waivers = { Wrap = [\"bounded_size\"] Upload = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -264,7 +264,7 @@
                     "dependencies": [
                         {
                             "name": "b",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Wrap": [
                                     "bounded_size"
                                 ],
@@ -281,7 +281,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Upload` is unverified, giving up bounded size"
+                    "protocol `Upload` waives bounded size"
                 ]
             }
         },
@@ -291,22 +291,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -317,11 +317,11 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                            "text": "use b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -376,7 +376,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -388,22 +388,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n\n@unverified(bounded_size = \"free text from the old CRM\")\ntype Note = string\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n\n@waives(bounded_size = \"free text from the old CRM\")\ntype Note = string\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\nuse a::api::Note\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nstruct Memo {\n    @unverified(bounded_size = \"memos are a's notes\")\n    text: Note\n}\n"
+                            "text": "use a::api::Blob\nuse a::api::Note\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nstruct Memo {\n    @waives(bounded_size = \"memos are a's notes\")\n    text: Note\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -414,11 +414,11 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use b::api::Memo\nuse b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n    memo: Memo\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                            "text": "use b::api::Memo\nuse b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n    memo: Memo\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -445,22 +445,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -471,7 +471,7 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -502,18 +502,18 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -544,22 +544,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Upload {\n    @unverified(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    @waives(bounded_size = \"uploads pass through whatever a gives us\")\n    data: Blob\n}\n\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -608,7 +608,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -620,22 +620,22 @@
             "packages": [
                 {
                     "name": "a",
-                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation a\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
+                            "text": "@waives(bounded_size = \"legacy gateway, sized by the gateway\")\ntype Blob = u8[]\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "b",
-                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
+                    "config": "congregation b\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    a = {\n        path = \"../a\"\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use a::api::Blob\n\nstruct Upload {\n    data: Blob\n}\n\n@unverified = \"b's uploader hands the blob on\"\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
+                            "text": "use a::api::Blob\n\nstruct Upload {\n    data: Blob\n}\n\n@waives = \"b's uploader hands the blob on\"\nprotocol Uploader {\n    function put(u: Upload);\n}\n"
                         }
                     ],
                     "dependencies": [
@@ -646,17 +646,17 @@
                 },
                 {
                     "name": "c",
-                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_unverified = { Uploader = [\"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation c\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\ndependencies = {\n    b = {\n        path = \"../b\"\n        accept_waivers = { Uploader = [\"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "use b::api::Upload\n\nstruct Order {\n    @unverified(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
+                            "text": "use b::api::Upload\n\nstruct Order {\n    @waives(bounded_size = \"orders carry uploads as they are\")\n    blob: Upload\n}\n\nprotocol Orders {\n    function send(o: Order);\n}\n"
                         }
                     ],
                     "dependencies": [
                         {
                             "name": "b",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Uploader": [
                                     "bounded_size"
                                 ]
@@ -710,7 +710,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -722,11 +722,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified(bounded_size = \"trees\")\nstruct Node {\n    children: Node[max 4]\n    data: string\n}\n\nprotocol P {\n    function f(n: Node);\n}\n"
+                            "text": "@waives(bounded_size = \"trees\")\nstruct Node {\n    children: Node[max 4]\n    data: string\n}\n\nprotocol P {\n    function f(n: Node);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -783,7 +783,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]

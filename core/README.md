@@ -38,7 +38,7 @@ compiler must be available on the build host.
 
 With `default-features = false` the crate is the IR alone: the frozen schema
 and config units, the CBOR helpers, the IR format stamp, the annotation names
-and `unverified`. That's what a generator needs, and it has no tree-sitter in
+and `waives`. That's what a generator needs, and it has no tree-sitter in
 it, so it builds for `wasm32-wasip1` and `wasm32-unknown-unknown`. Module
 paths are the same with or without `compiler`.
 

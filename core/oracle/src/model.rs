@@ -71,8 +71,8 @@ pub enum Handshake {
 }
 
 /// A marker below the protocol, which can only be about `bounded_size`: the
-/// plain form (`@unverified = "..."`) or the keyed one
-/// (`@unverified(bounded_size = "...")`). Either names it, so either covers
+/// plain form (`@waives = "..."`) or the keyed one
+/// (`@waives(bounded_size = "...")`). Either names it, so either covers
 /// what it is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inner {
@@ -85,7 +85,7 @@ pub enum Inner {
 /// be told from any other marker's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Site {
-    /// The protocol's own `@unverified`.
+    /// The protocol's own `@waives`.
     Protocol(ProtocolId),
     /// On its function (a protocol has one, `f`).
     Function(ProtocolId),
@@ -164,7 +164,7 @@ impl Struct {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Protocol {
     pub handshake: Handshake,
-    /// `@unverified`.
+    /// `@waives`.
     pub marker: Option<Ack>,
     /// The arguments of its one function.
     pub args: Vec<Ty>,
@@ -222,12 +222,12 @@ pub struct Dep {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Package {
-    /// `settings = { annotations = { unverified = { allowed = true } } }`.
+    /// `settings = { annotations = { waives = { allowed = true } } }`.
     pub gate: bool,
     /// `wire = { handshake = ... }` in config.idp.
     pub handshake: Handshake,
-    /// `unverified = ...` in config.idp.
-    pub unverified: Option<Ack>,
+    /// `waives = ...` in config.idp.
+    pub waives: Option<Ack>,
     pub schemas: Vec<Schema>,
     pub deps: Vec<Dep>,
 }
@@ -287,7 +287,7 @@ impl Model {
 
 // ---- Rendering ----
 
-/// The reason the package's `unverified` gives; a marker's is its [`Site`]'s.
+/// The reason the package's `waives` gives; a marker's is its [`Site`]'s.
 const REASON: &str = "because";
 
 /// The `id` of package `p<pkg>`: 32 lowercase hex digits, fixed.
@@ -316,8 +316,8 @@ fn key_text(key: &Key) -> &'static str {
 /// A marker below the protocol, as written.
 fn inner_text(mark: Inner, site: &Site) -> String {
     match mark {
-        Inner::Plain => format!("@unverified = \"{}\"", site.reason()),
-        Inner::Keyed => format!("@unverified(bounded_size = \"{}\")", site.reason()),
+        Inner::Plain => format!("@waives = \"{}\"", site.reason()),
+        Inner::Keyed => format!("@waives(bounded_size = \"{}\")", site.reason()),
     }
 }
 
@@ -369,11 +369,11 @@ impl Model {
         if let Some(h) = handshake_text(package.handshake) {
             out += &format!("wire = {{ handshake = {h} }}\n");
         }
-        match &package.unverified {
+        match &package.waives {
             None => {}
-            Some(Ack::Plain) => out += &format!("unverified = \"{REASON}\"\n"),
+            Some(Ack::Plain) => out += &format!("waives = \"{REASON}\"\n"),
             Some(Ack::Keyed(keys)) => {
-                out += "unverified = {\n";
+                out += "waives = {\n";
                 for key in keys {
                     out += &format!("    {} = \"{REASON}\"\n", key_text(key));
                 }
@@ -381,7 +381,7 @@ impl Model {
             }
         }
         if package.gate {
-            out += "settings = { annotations = { unverified = { allowed = true } } }\n";
+            out += "settings = { annotations = { waives = { allowed = true } } }\n";
         }
         if !package.deps.is_empty() {
             out += "dependencies = {\n";
@@ -405,7 +405,7 @@ impl Model {
                         each.insert(name, format!("{name} = {{ {} }}", chains.join(" ")));
                     }
                     let each: Vec<String> = each.into_values().collect();
-                    out += &format!("        accept_unverified = {{ {} }}\n", each.join(" "));
+                    out += &format!("        accept_waivers = {{ {} }}\n", each.join(" "));
                 }
                 out += "    }\n";
             }
@@ -459,10 +459,10 @@ impl Model {
             let why = Site::Protocol(id).reason();
             match &p.marker {
                 None => {}
-                Some(Ack::Plain) => out += &format!("@unverified = \"{why}\"\n"),
+                Some(Ack::Plain) => out += &format!("@waives = \"{why}\"\n"),
                 Some(Ack::Keyed(keys)) => {
                     let each: Vec<String> = keys.iter().map(|k| format!("{} = \"{why}\"", key_text(k))).collect();
-                    out += &format!("@unverified = {{ {} }}\n", each.join(", "));
+                    out += &format!("@waives = {{ {} }}\n", each.join(", "));
                 }
             }
             let args: Vec<String> = p

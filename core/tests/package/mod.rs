@@ -13,11 +13,11 @@ mod from_sources;
 mod handshake;
 mod package_wire;
 mod provider;
-mod unverified;
-mod unverified_cycles;
-mod unverified_inner;
-mod unverified_strict;
+mod waiver_cycles;
+mod waiver_inner;
+mod waiver_strict;
 #[cfg(feature = "deps")]
-mod unverified_oracle;
+mod waiver_oracle;
+mod waivers;
 mod wire;
 mod schema_loading;

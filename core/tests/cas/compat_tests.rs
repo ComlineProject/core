@@ -1182,12 +1182,12 @@ fn a_thrown_error_of_a_dependency_is_read_in_its_own_schema() {
 fn handshake_config(dir: &Path, written: &str) {
     fs::write(
         dir.join("config.idp"),
-        format!("congregation test\nid = \"{ID}\"\nspecification_version = 1\nwire = {{ handshake = {written} }}\nsettings = {{ annotations = {{ unverified = {{ allowed = true }} }} }}\n"),
+        format!("congregation test\nid = \"{ID}\"\nspecification_version = 1\nwire = {{ handshake = {written} }}\nsettings = {{ annotations = {{ waives = {{ allowed = true }} }} }}\n"),
     )
     .unwrap();
 }
 
-const MARKED: &str = "@unverified = \"rolling out\"\nprotocol P {\n    function f();\n}\n";
+const MARKED: &str = "@waives = \"rolling out\"\nprotocol P {\n    function f();\n}\n";
 const UNMARKED: &str = "protocol P {\n    function f();\n}\n";
 
 fn handshake_facts(written: &str) -> compat::WireEntryFacts {
@@ -1302,7 +1302,7 @@ fn a_stricter_or_neutral_policy_is_a_patch_and_moves_no_line() {
     assert_eq!(line, "0.1.0");
 }
 
-/// `warn` needs `@unverified` to build at all; marked, it's major, as giving up
+/// `warn` needs `@waives` to build at all; marked, it's major, as giving up
 /// any guarantee is, but no wire change, so peers on the line stay.
 #[test]
 fn giving_up_version_honesty_is_major_and_moves_no_line() {

@@ -44,7 +44,7 @@ pub const FIXTURES: &[Fixture] = &[
         package: ".",
         deps: false,
     },
-    // `@unverified` at each scope, `handshake = "none"` and a `wire`.
+    // `@waives` at each scope, `handshake = "none"` and a `wire`.
     Fixture {
         name: "unverified",
         source: "migrations/corpus/unverified",

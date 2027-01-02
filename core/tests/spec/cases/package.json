@@ -8,7 +8,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -44,11 +44,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -60,7 +60,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = \"the gateway pins schemas by contract\"\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = \"the gateway pins schemas by contract\"\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -96,11 +96,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -112,7 +112,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -127,7 +127,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::missing-marker",
+                        "code": "waiver::missing-marker",
                         "severity": "error"
                     }
                 ]
@@ -139,11 +139,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "protocol P {\n    function f();\n}\n\n@handshake = \"none\"\n@unverified = \"Q talks to the gateway directly\"\nprotocol Q {\n    function g();\n}\n"
+                            "text": "protocol P {\n    function f();\n}\n\n@handshake = \"none\"\n@waives = \"Q talks to the gateway directly\"\nprotocol Q {\n    function g();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -194,11 +194,11 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     }
                 ]
@@ -210,7 +210,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nunverified = { bounded_size = \"the gateway pins schemas by contract\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwaives = { bounded_size = \"the gateway pins schemas by contract\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -225,7 +225,7 @@
                 "builds": false,
                 "diagnostics": [
                     {
-                        "code": "unverified::wrong-scope",
+                        "code": "waiver::wrong-scope",
                         "severity": "error"
                     }
                 ]
@@ -237,7 +237,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -258,7 +258,7 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::not-given-up",
+                        "code": "waiver::not-given-up",
                         "severity": "warning"
                     }
                 ]
@@ -266,11 +266,11 @@
         },
         {
             "id": "package/gate-off",
-            "description": "the package's unverified is held to the same gate as the marker",
+            "description": "`waives` in config.idp is held to the same gate as the marker",
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -297,11 +297,11 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = { bounded_size = \"the uploader streams whatever it's given\" }\nprotocol P {\n    function put(s: string);\n}\n"
+                            "text": "@waives = { bounded_size = \"the uploader streams whatever it's given\" }\nprotocol P {\n    function put(s: string);\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -339,15 +339,15 @@
                 "builds": true,
                 "diagnostics": [
                     {
-                        "code": "unverified::schema-agreement",
+                        "code": "waiver::schema-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::wire-agreement",
+                        "code": "waiver::wire-agreement",
                         "severity": "warning"
                     },
                     {
-                        "code": "unverified::bounded-size",
+                        "code": "waiver::bounded-size",
                         "severity": "warning"
                     }
                 ]
@@ -359,7 +359,7 @@
             "packages": [
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation app\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway pins schemas by contract\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",

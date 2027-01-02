@@ -4,7 +4,7 @@
 //! Deliberately naive, and independent of the compiler. It reads only the
 //! [`Model`](crate::model::Model) and walks types by plain depth-first search
 //! (it never says "the compiler's bounds pass does X"). Each rule says where
-//! it comes from: the proposal (docs#162, *Granular `@unverified`*), the
+//! it comes from: the proposal (docs#162, *Granular `@waives`*), the
 //! issue (core#223), or the specification's compiler cases
 //! (`core/tests/spec/cases/*.json`, by id).
 //!
@@ -30,14 +30,14 @@
 //!    include everything it gives up and no key that isn't a guarantee), plus
 //!    what its package covers for it: a cause that comes from the package's
 //!    `handshake`, for a protocol that writes no `@handshake`, if the
-//!    package's `unverified` says it (`package/*`, `marker/*`, `keyed/*`).
-//! 4. **The gate.** `@unverified` and the package's `unverified` need
-//!    `annotations.unverified.allowed = true` in that package
-//!    (`marker/gate-off`, `package/gate-off`). The package's `unverified` can't
+//!    package's `waives` says it (`package/*`, `marker/*`, `keyed/*`).
+//! 4. **The gate.** `@waives` and the package's `waives` need
+//!    `annotations.waives.allowed = true` in that package
+//!    (`marker/gate-off`, `package/gate-off`). The package's `waives` can't
 //!    name `bounded_size` or anything that isn't a guarantee
 //!    (`package/wrong-scope`).
 //! 5. **Acceptance** ([`acceptance_errors`]). A consumer's
-//!    `accept_unverified` under each dependency has to cover what every
+//!    `accept_waivers` under each dependency has to cover what every
 //!    protocol of that dependency's package, and of what it depends on, gives
 //!    up, whenever that is anything (`acceptance/*`, `chain/*`). In the set form
 //!    it has to equal, as a set, the guarantees. Pinned (docs#162, *Pinned to
@@ -62,7 +62,7 @@ pub enum Prediction {
     /// this (frozen with it: empty is nothing frozen).
     Builds(BTreeMap<String, BTreeSet<G>>),
     /// It doesn't, for these reasons (any one is enough), each starting with
-    /// its kind in brackets: `[gate]`, `[package-unverified]`, `[bounds]`,
+    /// its kind in brackets: `[gate]`, `[package-waives]`, `[bounds]`,
     /// `[marker]`, `[acceptance]`.
     Fails(Vec<String>),
 }
@@ -162,19 +162,19 @@ pub fn given_up(m: &Model, p: ProtocolId) -> BTreeSet<G> {
 pub fn bounds_errors(m: &Model, pkg: usize) -> Vec<String> {
     crate::chains::unacknowledged(m, pkg)
         .into_iter()
-        .map(|at| format!("[bounds] {at}: a position without a maximum, and no `@unverified` of the package on the way to it"))
+        .map(|at| format!("[bounds] {at}: a position without a maximum, and no `@waives` of the package on the way to it"))
         .collect()
 }
 
 // ---- 3 and 4. Acknowledgement and the gate ----
 
-/// What the package's `unverified` covers for `p`: a guarantee given up whose
+/// What the package's `waives` covers for `p`: a guarantee given up whose
 /// only cause is a package setting `p` takes, which the package says why of.
 /// `bounded_size` comes from a type, never a setting (docs#162).
 pub fn covered_by_package(m: &Model, p: ProtocolId) -> BTreeSet<G> {
     let package = &m.packages[p.pkg];
     let takes_handshake = m.protocol(p).handshake == Handshake::Default;
-    let says = |g: G| match &package.unverified {
+    let says = |g: G| match &package.waives {
         None => false,
         Some(Ack::Plain) => true,
         Some(Ack::Keyed(keys)) => keys.contains(&Key::Guarantee(g)),
@@ -225,12 +225,12 @@ pub fn package_errors(m: &Model, pkg: usize) -> Vec<String> {
         s.protocols.iter().any(|q| q.marker.is_some() || q.function_mark.is_some() || q.arg_marks.iter().any(Option::is_some))
             || s.structs.iter().any(|st| st.mark.is_some() || st.field_marks.iter().any(Option::is_some))
     });
-    if (marked || package.unverified.is_some()) && !package.gate {
-        errors.push(format!("[gate] p{pkg}: `unverified` used, and the package's settings don't allow it"));
+    if (marked || package.waives.is_some()) && !package.gate {
+        errors.push(format!("[gate] p{pkg}: `waives` used, and the package's settings don't allow it"));
     }
-    if let Some(Ack::Keyed(keys)) = &package.unverified {
+    if let Some(Ack::Keyed(keys)) = &package.waives {
         if keys.contains(&Key::Guarantee(G::BoundedSize)) || keys.contains(&Key::Unknown) {
-            errors.push(format!("[package-unverified] p{pkg}: the package's `unverified` names `bounded_size` or no guarantee"));
+            errors.push(format!("[package-waives] p{pkg}: the package's `waives` names `bounded_size` or no guarantee"));
         }
     }
     errors.extend(bounds_errors(m, pkg));

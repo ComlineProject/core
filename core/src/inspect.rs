@@ -5,7 +5,7 @@
 //! For each protocol, [`protocols`] reports the format, envelope and
 //! handshake it uses, their parameters and where each came from
 //! ([`Source`]), then every [`Guarantee`]: held or given up, why
-//! ([`unverified::causes`]), the `@unverified` reason, and whether it's
+//! ([`waiver::causes`]), the `@waives` reason, and whether it's
 //! been accepted ([`Acceptance`]).
 //!
 //! It reads only what compiling already produced; nothing is written.
@@ -20,7 +20,7 @@
 //!
 //! **Acceptance** is knowable one way only. A package lists, under each
 //! dependency in its `config.idp`, what it accepts of that dependency's
-//! `@unverified` protocols (`accept_unverified`), so for a dependency's
+//! `@waives` protocols (`accept_waivers`), so for a dependency's
 //! protocol the inspected package is the consumer, and it either accepts
 //! it or doesn't. A package can't see its own consumers, so for its own
 //! protocols acceptance is [`Acceptance::Unknown`].
@@ -41,8 +41,8 @@ use crate::schema::idl::annotations::{DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
 use crate::schema::idl::annotations::{DEFAULT_ENVELOPE, DEFAULT_HANDSHAKE};
 use crate::schema::idl::grammar::Declaration;
 use crate::schema::ir::frozen::unit::{property, ConfigValue, FrozenUnit, Guarantee};
-use crate::schema::ir::unverified::chain::{text, Chain, Chains};
-use crate::schema::ir::unverified::{self, WireEntries};
+use crate::schema::ir::waiver::chain::{text, Chain, Chains};
+use crate::schema::ir::waiver::{self, WireEntries};
 use crate::schema::ir::provenance::Provenance;
 
 // External Uses
@@ -65,8 +65,8 @@ pub struct ProtocolSummary {
     pub envelope: Choice,
     pub handshake: Choice,
     /// Whether it gives something up: some guarantee isn't held, whether the
-    /// protocol's own `@unverified` or the package's `unverified` says why.
-    pub unverified: bool,
+    /// protocol's own `@waives` or the package's `waives` says why.
+    pub waives: bool,
     /// Every guarantee, in [`Guarantee::ALL`] order.
     pub guarantees: Vec<GuaranteeRow>,
 }
@@ -119,18 +119,18 @@ pub struct GuaranteeRow {
     #[schemars(with = "String")]
     pub guarantee: Guarantee,
     pub held: bool,
-    /// Why it's given up, one entry per cause ([`unverified::causes`]).
+    /// Why it's given up, one entry per cause ([`waiver::causes`]).
     /// Empty when held.
     pub causes: Vec<String>,
 
-    /// What it's held on trust for, one entry each ([`unverified::unproven`]):
+    /// What it's held on trust for, one entry each ([`waiver::unproven`]):
     /// a custom format or envelope ships vectors, and no run of an
     /// implementation against them is recorded. Absent when there's nothing,
     /// and when it's given up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unproven: Vec<String>,
 
-    /// The `@unverified` reason, when it's given up and the marker carries
+    /// The `@waives` reason, when it's given up and the marker carries
     /// one: the plain form's, or the keyed form's for this guarantee. The
     /// package's, where it acknowledges the guarantee and the marker has none.
     pub reason: Option<String>,
@@ -389,14 +389,14 @@ fn summarize(p: Protocol) -> ProtocolSummary {
 
     let format = match wire_format {
         Some(format) => Choice { value: format.to_string(), params: BTreeMap::new(), source: Source::PackageDefault },
-        None => match unverified::default_format(&envelope.value, p.wire_entries) {
+        None => match waiver::default_format(&envelope.value, p.wire_entries) {
             DEFAULT_FORMAT => Choice { value: DEFAULT_FORMAT.to_string(), params: BTreeMap::new(), source: Source::CoreDefault },
             format => Choice { value: format.to_string(), params: BTreeMap::new(), source: Source::Envelope },
         },
     };
 
     let handshake = {
-        let value = unverified::handshake(p.parameters).to_string();
+        let value = waiver::handshake(p.parameters).to_string();
         let source = if p.written.iter().any(|k| k == "handshake") {
             Source::Annotation
         } else if package_handshake {
@@ -408,15 +408,15 @@ fn summarize(p: Protocol) -> ProtocolSummary {
         Choice { value, params, source }
     };
 
-    let causes = unverified::causes(p.parameters, p.wire_entries);
-    let unproven = unverified::unproven(p.parameters, p.wire_entries);
-    let frozen = unverified::frozen_set(p.parameters);
+    let causes = waiver::causes(p.parameters, p.wire_entries);
+    let unproven = waiver::unproven(p.parameters, p.wire_entries);
+    let frozen = waiver::frozen_set(p.parameters);
     // What an acceptance pinned to chains is held against: this build's, with
     // the packages named as the inspected package names them.
     let live = p
         .chains
         .as_ref()
-        .map(|chains| unverified::pin::live(chains, ""));
+        .map(|chains| waiver::pin::live(chains, ""));
     let guarantees = Guarantee::ALL
         .into_iter()
         .map(|guarantee| {
@@ -425,7 +425,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
             // The frozen set is what the protocol gave up, and the one place
             // `bounded_size` is: `causes` never says it.
             let given_up = frozen.contains(&guarantee);
-            if let Some(cause) = unverified::unrecorded_cause(guarantee).filter(|_| given_up && why.is_empty()) {
+            if let Some(cause) = waiver::unrecorded_cause(guarantee).filter(|_| given_up && why.is_empty()) {
                 why.push(cause.to_string());
             }
             let held = !given_up && why.is_empty();
@@ -449,7 +449,7 @@ fn summarize(p: Protocol) -> ProtocolSummary {
                     .filter(|(g, _)| held && *g == guarantee)
                     .map(|(_, why)| why.clone())
                     .collect(),
-                reason: if held { None } else { unverified::reason_of(p.parameters, guarantee) },
+                reason: if held { None } else { waiver::reason_of(p.parameters, guarantee) },
                 acceptance,
                 chains: p
                     .chains
@@ -470,9 +470,9 @@ fn summarize(p: Protocol) -> ProtocolSummary {
         envelope,
         handshake,
         // What's given up, not who says why: a protocol only the package's
-        // `unverified` covers has no marker. `bounded_size` is in the frozen
+        // `waives` covers has no marker. `bounded_size` is in the frozen
         // set alone.
-        unverified: !frozen.is_empty() || !causes.is_empty(),
+        waives: !frozen.is_empty() || !causes.is_empty(),
         guarantees,
     }
 }
@@ -530,7 +530,7 @@ fn accepted(context: &ProjectContext) -> BTreeMap<String, BTreeMap<String, Entry
     crate::package::config::dependency::DependencyConfig::parse_dependencies(&context.config.assignments)
         .unwrap_or_default()
         .into_iter()
-        .map(|(name, dep)| (name, dep.accept_unverified.into_iter().collect()))
+        .map(|(name, dep)| (name, dep.accept_waivers.into_iter().collect()))
         .collect()
 }
 
@@ -585,7 +585,7 @@ mod tests {
 
         let [plain] = protocols(&context).try_into().unwrap();
         assert_eq!((plain.package.as_str(), plain.schema.as_str(), plain.name.as_str()), ("app", "api", "Plain"));
-        assert!(!plain.dependency && !plain.unverified);
+        assert!(!plain.dependency && !plain.waives);
         for (choice, value) in [(&plain.format, DEFAULT_FORMAT), (&plain.envelope, DEFAULT_ENVELOPE), (&plain.handshake, DEFAULT_HANDSHAKE)] {
             assert_eq!((choice.value.as_str(), choice.source), (value, Source::CoreDefault));
             assert!(choice.params.is_empty());
@@ -604,10 +604,10 @@ mod tests {
         package(
             &app,
             "wire = { envelope = \"comline.call@1\" handshake = \"comline.handshake@1\" }\n\
-             settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } envelope = { allowed = true } } }\n",
             "protocol Defaults {\n    function ping();\n}\n\n\
              @envelope = { name = \"jsonrpc\", method_names = \"qualified\" }\n\
-             @handshake = \"none\"\n@unverified = \"the 2009 gateway\"\n\
+             @handshake = \"none\"\n@waives = \"the 2009 gateway\"\n\
              protocol Own {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
@@ -622,7 +622,7 @@ mod tests {
         assert_eq!(own.envelope.params, BTreeMap::from([("method_names".to_string(), "qualified".to_string())]));
         assert_eq!((own.handshake.value.as_str(), own.handshake.source), ("none", Source::Annotation));
         assert_eq!((own.format.value.as_str(), own.format.source), (crate::schema::idl::annotations::FORMAT_JSON, Source::Envelope));
-        assert!(own.unverified);
+        assert!(own.waives);
         for guarantee in [Guarantee::SchemaAgreement, Guarantee::WireAgreement] {
             let row = row(&own, guarantee);
             assert!(!row.held);
@@ -666,8 +666,8 @@ mod tests {
             package(
                 &app,
                 "wire = { declares = {\n    \"com.acme.f@1\" = { kind = \"envelope\" profile = \"profiles/f.json\" }\n} }\n\
-                 settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
-                "@envelope = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
+                 settings = { annotations = { waives = { allowed = true } envelope = { allowed = true } } }\n",
+                "@envelope = \"com.acme.f@1\"\n@waives = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
             );
             let context = crate::package::build::compile_package(&app).unwrap();
             let [p] = protocols(&context).try_into().unwrap();
@@ -690,8 +690,8 @@ mod tests {
         package(
             &app,
             "wire = { declares = {\n    \"com.acme.f@1\" = { kind = \"envelope\" profile = \"profiles/f.json\" }\n} }\n\
-             settings = { annotations = { unverified = { allowed = true } envelope = { allowed = true } } }\n",
-            "@envelope = \"com.acme.f@1\"\n@unverified = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
+             settings = { annotations = { waives = { allowed = true } envelope = { allowed = true } } }\n",
+            "@envelope = \"com.acme.f@1\"\n@waives = \"no vectors yet\"\nprotocol P {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let [p] = protocols(&context).try_into().unwrap();
@@ -761,14 +761,14 @@ mod tests {
         let billing = tmp.path().join("billing");
         package(
             &billing,
-            "wire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
-            "@unverified = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
+            "wire = { handshake = \"none\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
+            "@waives = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
         );
         let app = tmp.path().join("app");
         package(
             &app,
             "dependencies = {\n    billing = {\n        path = \"../billing\"\n        \
-             accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
+             accept_waivers = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
             "protocol Mine {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
@@ -795,8 +795,8 @@ mod tests {
         let billing = tmp.path().join("billing");
         package(
             &billing,
-            "wire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
-            "@unverified = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
+            "wire = { handshake = \"none\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
+            "@waives = \"checked out of band\"\nprotocol Billing {\n    function charge();\n}\n",
         );
         let app = tmp.path().join("app");
         // Both chains are the package's `handshake = "none"`; only one is pinned,
@@ -806,7 +806,7 @@ mod tests {
                 &app,
                 &format!(
                     "dependencies = {{\n    billing = {{\n        path = \"../billing\"\n        \
-                     accept_unverified = {{ Billing = {{ {pins} }} }}\n    }}\n}}\n"
+                     accept_waivers = {{ Billing = {{ {pins} }} }}\n    }}\n}}\n"
                 ),
                 "protocol Mine {\n    function ping();\n}\n",
             );
@@ -832,20 +832,20 @@ mod tests {
     }
 
     #[test]
-    fn a_protocol_only_the_package_covers_is_unverified_with_the_packages_reasons() {
+    fn a_protocol_only_the_package_covers_waives_with_the_packages_reasons() {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         package(
             &app,
-            "wire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"pinned by contract\"\n    \
+            "wire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"pinned by contract\"\n    \
              wire_agreement = \"one wire entry only\"\n}\n\
-             settings = { annotations = { unverified = { allowed = true } } }\n",
+             settings = { annotations = { waives = { allowed = true } } }\n",
             "protocol Gateway {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let [gateway] = protocols(&context).try_into().unwrap();
-        // No marker of its own, and still unverified.
-        assert!(gateway.unverified);
+        // No marker of its own, and it still gives something up.
+        assert!(gateway.waives);
         assert_eq!(row(&gateway, Guarantee::SchemaAgreement).reason.as_deref(), Some("pinned by contract"));
         assert_eq!(row(&gateway, Guarantee::WireAgreement).reason.as_deref(), Some("one wire entry only"));
         assert!(row(&gateway, Guarantee::VersionHonesty).held);
@@ -857,16 +857,16 @@ mod tests {
         let app = tmp.path().join("app");
         package(
             &app,
-            "settings = { annotations = { unverified = { allowed = true } } }\n",
+            "settings = { annotations = { waives = { allowed = true } } }\n",
             "struct Blob {\n    data: string\n}\n\n\
-             @unverified = \"free-form upload\"\nprotocol Upload {\n    function put(b: Blob);\n}\n",
+             @waives = \"free-form upload\"\nprotocol Upload {\n    function put(b: Blob);\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let [upload] = protocols(&context).try_into().unwrap();
-        assert!(upload.unverified);
+        assert!(upload.waives);
         let size = row(&upload, Guarantee::BoundedSize);
         assert!(!size.held);
-        assert_eq!(size.causes, [unverified::UNBOUNDED_CAUSE]);
+        assert_eq!(size.causes, [waiver::UNBOUNDED_CAUSE]);
         assert_eq!(size.reason.as_deref(), Some("free-form upload"));
         assert_eq!(size.acceptance, Acceptance::Unknown);
         // Only what the frozen set lists is given up.
@@ -882,22 +882,22 @@ mod tests {
         let upload = tmp.path().join("upload");
         package(
             &upload,
-            "settings = { annotations = { unverified = { allowed = true } } }\n",
+            "settings = { annotations = { waives = { allowed = true } } }\n",
             "struct Blob {\n    data: string\n}\n\n\
-             @unverified = \"free-form upload\"\nprotocol Upload {\n    function put(b: Blob);\n}\n",
+             @waives = \"free-form upload\"\nprotocol Upload {\n    function put(b: Blob);\n}\n",
         );
         let app = tmp.path().join("app");
         package(
             &app,
             "dependencies = {\n    upload = {\n        path = \"../upload\"\n        \
-             accept_unverified = { Upload = [\"bounded_size\"] }\n    }\n}\n",
+             accept_waivers = { Upload = [\"bounded_size\"] }\n    }\n}\n",
             "protocol Mine {\n    function ping();\n}\n",
         );
         let context = crate::package::build::compile_package(&app).unwrap();
         let upload = protocol(&context, "upload::api", "Upload").unwrap();
         let size = row(&upload, Guarantee::BoundedSize);
         assert!(!size.held);
-        assert_eq!(size.causes, [unverified::UNBOUNDED_CAUSE]);
+        assert_eq!(size.causes, [waiver::UNBOUNDED_CAUSE]);
         assert_eq!(size.acceptance, Acceptance::Accepted("app".to_string()));
     }
 }

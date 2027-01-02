@@ -29,7 +29,7 @@ use crate::schema::idl::annotations;
 use crate::wire::WireKind;
 
 /// The most levels of nested dictionaries a configuration value may have: a
-/// `settings` dictionary in `config.idp`, an `unverified` one, or a dotted
+/// `settings` dictionary in `config.idp`, a `waives` one, or a dotted
 /// `settings` key in a schema (`a.b.c = 1` is three levels). Both parsers
 /// refuse a deeper one with a diagnostic (`parse::value-too-deep`), and
 /// nothing deeper reaches the store.
@@ -47,7 +47,7 @@ use crate::wire::WireKind;
 /// `parameters` array, the property's variant and its struct), so the
 /// deepest a value can be written is `3 * 64 + 1 + 8 = 201`, 55 below the
 /// limit. Without this a `ConfigValue` of 85 levels (`3 * 85 + 1 + 2` in a
-/// config's `unverified`) or a `SettingsDict` of 128 (`2 * 128 + 2`) could be
+/// config's `waives`) or a `SettingsDict` of 128 (`2 * 128 + 2`) could be
 /// written to the store and not read back.
 pub const MAX_VALUE_DEPTH: usize = 64;
 

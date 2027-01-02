@@ -4,15 +4,15 @@
     "cases": [
         {
             "id": "acceptance/not-accepted",
-            "description": "an unverified protocol of a dependency has to be accepted",
+            "description": "a dependency's protocol that waives a guarantee has to be accepted",
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
                         }
                     ],
                     "dependencies": []
@@ -38,7 +38,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` is unverified, giving up schema agreement and wire agreement",
+                    "protocol `Billing` waives schema agreement and wire agreement",
                     "the 2009 gateway"
                 ]
             }
@@ -49,18 +49,18 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_waivers = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -70,7 +70,7 @@
                     "dependencies": [
                         {
                             "name": "billing",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Billing": [
                                     "schema_agreement",
                                     "wire_agreement"
@@ -93,18 +93,18 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_waivers = { Billing = [\"schema_agreement\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -114,7 +114,7 @@
                     "dependencies": [
                         {
                             "name": "billing",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Billing": [
                                     "schema_agreement"
                                 ]
@@ -139,18 +139,18 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@handshake = \"none\"\n@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
+                            "text": "@handshake = \"none\"\n@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\", \"bounded_size\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_waivers = { Billing = [\"schema_agreement\", \"wire_agreement\", \"bounded_size\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -160,7 +160,7 @@
                     "dependencies": [
                         {
                             "name": "billing",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Billing": [
                                     "schema_agreement",
                                     "wire_agreement",
@@ -186,7 +186,7 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nunverified = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nwaives = {\n    schema_agreement = \"the gateway pins schemas by contract\"\n    wire_agreement = \"the gateway only speaks one encoding\"\n}\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -216,7 +216,7 @@
                 "builds": false,
                 "diagnostics": [],
                 "error_contains": [
-                    "protocol `Billing` is unverified, giving up schema agreement and wire agreement",
+                    "protocol `Billing` waives schema agreement and wire agreement",
                     "schema agreement \"the gateway pins schemas by contract\"",
                     "wire agreement \"the gateway only speaks one encoding\""
                 ]
@@ -228,18 +228,18 @@
             "packages": [
                 {
                     "name": "billing",
-                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { unverified = { allowed = true } } }\n",
+                    "config": "congregation billing\nspecification_version = 1\nwire = { handshake = \"none\" }\nsettings = { annotations = { waives = { allowed = true } } }\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
-                            "text": "@unverified = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
+                            "text": "@waives = \"the 2009 gateway\"\nprotocol Billing {\n    function charge();\n}\n"
                         }
                     ],
                     "dependencies": []
                 },
                 {
                     "name": "app",
-                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_unverified = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
+                    "config": "congregation app\nspecification_version = 1\ndependencies = {\n    billing = {\n        path = \"../billing\"\n        accept_waivers = { Billing = [\"schema_agreement\", \"wire_agreement\"] }\n    }\n}\n",
                     "schemas": [
                         {
                             "path": "src/api.ids",
@@ -249,7 +249,7 @@
                     "dependencies": [
                         {
                             "name": "billing",
-                            "accept_unverified": {
+                            "accept_waivers": {
                                 "Billing": [
                                     "schema_agreement",
                                     "wire_agreement"

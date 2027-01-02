@@ -419,7 +419,7 @@ impl<C> ChangelogEntry<C> {
 /// or [`frozen_config`]) and the wire entries it sees (a commit's configs,
 /// [`StoredConfigs::wire entries`](crate::package::config::ir::frozen::cas::blob::StoredConfigs::wire entries),
 /// or a compiled context's,
-/// [`WireEntries::of`](crate::schema::ir::unverified::WireEntries::of)). `from` and `to` label them.
+/// [`WireEntries::of`](crate::schema::ir::waiver::WireEntries::of)). `from` and `to` label them.
 ///
 /// The config's `wire` decides which format-dependent rules apply, as
 /// `comline store diff` applies them: under `json@1` an optional field added is a
@@ -427,7 +427,7 @@ impl<C> ChangelogEntry<C> {
 /// core's defaults. Where the package sets no `wire.format`, its envelope
 /// decides, and an envelope a dependency declares is read from the wire entries
 /// (as `comline inspect` reads it): ones that aren't
-/// [complete](crate::schema::ir::unverified::WireEntries::complete) leave what an envelope they don't hold
+/// [complete](crate::schema::ir::waiver::WireEntries::complete) leave what an envelope they don't hold
 /// writes unknown, which is the strictest reading.
 pub fn changelog(
     from: &str,
@@ -1064,13 +1064,13 @@ fn flatten(prefix: &str, dict: &SettingsDict, out: &mut Vec<SettingsEntry>) {
 }
 
 /// A unit's annotations, as written. `@validators = [...]` is one entry per
-/// validator; what `@unverified` gives up is in the protocol's `wire`.
+/// validator; what `@waives` gives up is in the protocol's `wire`.
 fn annotations(parameters: &[FrozenUnit]) -> Vec<Annotation> {
     parameters
         .iter()
         .filter_map(|p| match p {
             // Where each guarantee was acknowledged is the protocol's `wire`'s.
-            FrozenUnit::Property { name, .. } if name == crate::schema::ir::unverified::SCOPES_KEY => None,
+            FrozenUnit::Property { name, .. } if name == crate::schema::ir::waiver::ALL_KEY => None,
             FrozenUnit::Property { name, value } => Some(Annotation {
                 key: name.clone(),
                 value: (!value.is_marker()).then(|| value.source_text()),
@@ -1107,7 +1107,7 @@ fn annotations(parameters: &[FrozenUnit]) -> Vec<Annotation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::ir::unverified::WireEntries;
+    use crate::schema::ir::waiver::WireEntries;
     use std::path::{Path, PathBuf};
 
     const CONFIG: &str = "//! A small package for testing the documentation model.\n\
